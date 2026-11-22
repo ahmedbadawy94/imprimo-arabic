@@ -1871,6 +1871,13 @@ impl App {
                 ui.set_img_w((vw * k).max(1.0) as f32);
                 ui.set_img_h((vh * k).max(1.0) as f32);
             }
+            // another sheet is on screen than the one being rendered: show nothing of it
+            Some(_) => {
+                ui.set_img_x(0.0);
+                ui.set_img_y(0.0);
+                ui.set_img_w(0.01);
+                ui.set_img_h(0.01);
+            }
             _ => {
                 ui.set_img_x(0.0);
                 ui.set_img_y(0.0);
@@ -2120,7 +2127,7 @@ impl App {
         }
     }
 
-    fn update_nav(&self, ui: &AppWindow) {
+    fn update_nav(&mut self, ui: &AppWindow) {
         match &self.plan {
             Some(p) => {
                 let n = p.sides.len();
@@ -2130,13 +2137,13 @@ impl App {
                 let sd = &p.sides[self.side_idx.min(n - 1)];
                 let label = if sd.is_back { t("side_back") } else { t("side_front") };
                 ui.set_side_label(ss(tf("side_label", &[("n", &sd.sheet_no), ("total", &p.n_sheets), ("side", &label)])));
+                // frame the pages of this sheet side only (and remember it, so the old frames go)
                 let on_side: Vec<usize> = sd.items.iter().filter_map(|it| it.page).collect();
-                for (i, th) in self.pages.iter().enumerate() {
+                for (i, th) in self.pages.iter_mut().enumerate() {
                     let cur = on_side.contains(&i);
                     if th.current != cur {
-                        let mut t2 = th.clone();
-                        t2.current = cur;
-                        self.pages_model.set_row_data(i, t2);
+                        th.current = cur;
+                        self.pages_model.set_row_data(i, th.clone());
                     }
                 }
             }

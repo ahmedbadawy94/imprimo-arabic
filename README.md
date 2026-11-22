@@ -33,7 +33,7 @@ Texts (SK + EN) are in `crates/imprimo-core/assets/strings.json`, exported from 
   picker, layers, gang run, crease PDF, presets (save, manage, import, export), cover, spot
   colors, lessons, about, report, update check, light / dark, SK / EN, drag and drop.
 - **Packages**: `tools/package_mac.sh` (universal .app, macOS 11+); Windows and Linux via
-  GitHub Actions (`packaging/github-build.yml` → `.github/workflows/build.yml`, needs a token with the `workflow` scope; run by hand).
+  GitHub Actions (`.github/workflows/build.yml`, run by hand).
 
 Not yet: opening PDFs from Finder (“Open With”, Dock icon), JPEG proxies for very heavy
 pages in the preview, splash screen, Windows exe icon, Linux .desktop entry.

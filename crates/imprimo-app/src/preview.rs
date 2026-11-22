@@ -140,7 +140,22 @@ struct Raster {
     media: Rect,
 }
 
+/// IMPRIMO_TIMING=1 prints how long every part of the preview takes (stderr).
+fn timing() -> bool {
+    static T: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *T.get_or_init(|| std::env::var_os("IMPRIMO_TIMING").is_some())
+}
+
+#[derive(Default)]
+struct Stats {
+    renders: usize,
+    render_ms: f64,
+    compose_ms: f64,
+    overlay_ms: f64,
+}
+
 struct Worker {
+    stats: Stats,
     b: Box<dyn PdfiumLibraryBindings>,
     docs: HashMap<PathBuf, Doc>,
     cache: Vec<((PathBuf, usize, u32), Raster)>, // LRU: oldest first; level as ‰
@@ -149,7 +164,7 @@ struct Worker {
 
 fn worker(b: Box<dyn PdfiumLibraryBindings>, rx: Receiver<Request>, on_reply: impl Fn(Reply)) {
     unsafe { b.FPDF_InitLibrary() };
-    let mut w = Worker { b, docs: HashMap::new(), cache: vec![], size: 0 };
+    let mut w = Worker { stats: Stats::default(), b, docs: HashMap::new(), cache: vec![], size: 0 };
     while let Ok(first) = rx.recv() {
         // only the newest request of each kind counts
         let mut sheet = None;
@@ -176,12 +191,16 @@ fn worker(b: Box<dyn PdfiumLibraryBindings>, rx: Receiver<Request>, on_reply: im
             }
         }
         if let Some(Request::Overview { frame, size, token }) = overview {
+            let t0 = std::time::Instant::now();
             for i in 0..frame.plan.sides.len() {
                 // a newer request waits: stop drawing old thumbnails
                 let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| w.thumb(&frame, i, size)));
                 if let Ok(Ok(img)) = res {
                     on_reply(Reply::Thumb { index: i, img, token });
                 }
+            }
+            if timing() {
+                eprintln!("overview {} thumbnails: {:.0} ms", frame.plan.sides.len(), t0.elapsed().as_secs_f64() * 1000.0);
             }
         }
     }
@@ -228,6 +247,7 @@ impl Worker {
             return Ok(out);
         }
         let doc = self.doc(path)?;
+        let t0 = std::time::Instant::now();
         let b = &self.b;
         let (pix, media) = unsafe {
             let pg = b.FPDF_LoadPage(doc, page as i32);
@@ -246,6 +266,12 @@ impl Worker {
             (pix, media)
         };
         let pix = Arc::new(pix.ok_or("pdfium: bitmap")?);
+        let ms = t0.elapsed().as_secs_f64() * 1000.0;
+        self.stats.renders += 1;
+        self.stats.render_ms += ms;
+        if timing() {
+            eprintln!("  pdfium page {} at {level} px/pt ({}×{} px): {ms:.0} ms", page + 1, pix.width(), pix.height());
+        }
         self.size += pix.data().len();
         self.cache.push((key, Raster { img: pix.clone(), media }));
         while self.size > BUDGET && self.cache.len() > 1 {
@@ -323,8 +349,24 @@ impl Worker {
         let plan = frame.plan.clone();
         let sd = plan.sides.get(side).ok_or("side")?;
         paper(&mut pix, s2w, plan.sheet_w, plan.sheet_h);
+        self.stats = Stats::default();
+        let t0 = std::time::Instant::now();
         self.compose_side(frame, sd, &mut pix, s2w)?;
+        let t1 = std::time::Instant::now();
         self.overlay(frame, side, &mut pix, s2w)?;
+        let t2 = std::time::Instant::now();
+        if timing() {
+            let st = &self.stats;
+            let comp = (t1 - t0).as_secs_f64() * 1000.0 - st.render_ms;
+            eprintln!(
+                "sheet {} {w}×{h}: pdfium {} pages {:.0} ms · compose {comp:.0} ms · marks {:.0} ms · total {:.0} ms",
+                side + 1,
+                st.renders,
+                st.render_ms,
+                (t2 - t1).as_secs_f64() * 1000.0,
+                (t2 - t0).as_secs_f64() * 1000.0
+            );
+        }
         Ok(pix)
     }
 

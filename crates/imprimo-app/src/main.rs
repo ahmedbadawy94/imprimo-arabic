@@ -314,6 +314,43 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
+    // IMPRIMO_BENCH=1: zoom in, pan and step through sheets like a user (with IMPRIMO_TIMING)
+    if std::env::var_os("IMPRIMO_BENCH").is_some() {
+        let w = ui.as_weak();
+        let step = std::rc::Rc::new(std::cell::Cell::new(0u32));
+        let timer = slint::Timer::default();
+        timer.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(250), move || {
+            let Some(ui) = w.upgrade() else { return };
+            let i = step.get();
+            step.set(i + 1);
+            let (vw, vh) = (ui.get_view_w() as f64, ui.get_view_h() as f64);
+            with_app(|a| match i {
+                8..=17 => {
+                    eprintln!("[bench] zoom in {}", i - 7);
+                    a.zoom_by(&ui, 1.25, Some((vw * 0.4, vh * 0.4)));
+                }
+                18..=27 => {
+                    eprintln!("[bench] pan {}", i - 17);
+                    a.scroll(&ui, 40.0, 25.0, false, vw / 2.0, vh / 2.0);
+                }
+                28..=32 => {
+                    eprintln!("[bench] next sheet");
+                    a.step(&ui, 1);
+                }
+                33 => {
+                    eprintln!("[bench] fit");
+                    a.zoom_fit(&ui);
+                }
+                40 => {
+                    eprintln!("[bench] done");
+                    let _ = slint::quit_event_loop();
+                }
+                _ => {}
+            });
+        });
+        std::mem::forget(timer);
+    }
+
     // a newer version? (at most once a day, silent otherwise)
     {
         let w = ui.as_weak();

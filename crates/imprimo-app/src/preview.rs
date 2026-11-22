@@ -308,8 +308,9 @@ fn worker(b: Box<dyn PdfiumLibraryBindings>, rx: Receiver<Request>, on_reply: im
     unsafe { b.FPDF_InitLibrary() };
     let mut w = Worker { stats: Stats::default(), wanted: vec![], b, docs: HashMap::new(), proxies: HashMap::new(), cache: vec![], size: 0 };
     let mut pending: Vec<Request> = vec![];
+    let mut page_job: Option<(PreviewSource, u32, u64, usize)> = None;
     loop {
-        if pending.is_empty() {
+        if pending.is_empty() && page_job.is_none() {
             match rx.recv() {
                 Ok(r) => pending.push(r),
                 Err(_) => return,
@@ -331,6 +332,9 @@ fn worker(b: Box<dyn PdfiumLibraryBindings>, rx: Receiver<Request>, on_reply: im
         }
         if clear {
             w.clear();
+            if pages.is_none() {
+                page_job = None;
+            }
         }
         if let Some(Request::Sheet { frame, side, w: pw, h: ph, s2w, bg, token }) = sheet {
             w.wanted.clear();
@@ -362,19 +366,6 @@ fn worker(b: Box<dyn PdfiumLibraryBindings>, rx: Receiver<Request>, on_reply: im
                 }
             }
         }
-        if let Some(Request::Pages { source, size, token }) = pages {
-            for (i, info) in source.infos.iter().enumerate() {
-                pending.extend(rx.try_iter());
-                if pending.iter().any(|r| matches!(r, Request::Pages { .. } | Request::Clear)) {
-                    break;
-                }
-                let lv = (size as f64 / info.vis_w.max(info.vis_h)).min(8.0);
-                let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| w.page_thumb(&source, info, lv)));
-                if let Ok(Ok(img)) = res {
-                    on_reply(Reply::Page { index: i, img, token });
-                }
-            }
-        }
         if let Some(Request::Overview { frame, size, token, first }) = overview {
             let t0 = std::time::Instant::now();
             let n = frame.plan.sides.len();
@@ -395,6 +386,28 @@ fn worker(b: Box<dyn PdfiumLibraryBindings>, rx: Receiver<Request>, on_reply: im
             }
             if timing() {
                 eprintln!("overview {done}/{n} thumbnails: {:.0} ms", t0.elapsed().as_secs_f64() * 1000.0);
+            }
+        }
+        // source page thumbnails (left panel): lowest priority, resumed after every newer request
+        if let Some(Request::Pages { source, size, token }) = pages {
+            page_job = Some((source, size, token, 0));
+        }
+        if let Some((source, size, token, mut next)) = page_job.take() {
+            while next < source.infos.len() {
+                pending.extend(rx.try_iter());
+                if !pending.is_empty() {
+                    break;
+                }
+                let info = &source.infos[next];
+                let lv = (size as f64 / info.vis_w.max(info.vis_h)).min(8.0);
+                let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| w.page_thumb(&source, info, lv)));
+                if let Ok(Ok(img)) = res {
+                    on_reply(Reply::Page { index: next, img, token });
+                }
+                next += 1;
+            }
+            if next < source.infos.len() {
+                page_job = Some((source, size, token, next));
             }
         }
     }

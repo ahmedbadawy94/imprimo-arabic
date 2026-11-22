@@ -1,7 +1,7 @@
 // Imprimo main window: panel with the steps on the left, preview on the right.
 
 import { Palette } from "std-widgets.slint";
-import { T, Theme, Icon, Hint, Label, StepHeader, Section, Row, Button, IconButton, CheckBox, Switch, ComboBox, LineEdit, NumField, IntField, ToolBtn, Segmented, SegItem, Tabs, ScrollView, CheckItem, CheckList } from "widgets.slint";
+import { T, Tip, Theme, Icon, Hint, Label, StepHeader, Section, Row, Button, IconButton, CheckBox, Switch, ComboBox, LineEdit, NumField, IntField, ToolBtn, Segmented, SegItem, Tabs, ScrollView, CheckItem, CheckList } from "widgets.slint";
 
 import { InputDialog, PresetsDialog, CoverDialog, SpotsDialog, SpotRow, ExamplesDialog, Lesson, AboutDialog, TextDialog } from "dialogs.slint";
 
@@ -554,17 +554,20 @@ export component AppWindow inherits Window {
                         spacing: 2px;
                         IconButton {
                             icon: @image-url("icons/undo-2.svg");
+                            tip: T.t("tip_undo");
                             enabled: root.can-undo;
                             clicked => { root.undo(); }
                         }
                         IconButton {
                             icon: @image-url("icons/redo-2.svg");
+                            tip: T.t("tip_redo");
                             enabled: root.can-redo;
                             clicked => { root.redo(); }
                         }
                         Rectangle { width: 6px; }
                         IconButton {
                             icon: @image-url("icons/folder-open.svg");
+                            tip: T.t("open_action");
                             clicked => { root.open-file(); }
                         }
                     }
@@ -691,17 +694,20 @@ export component AppWindow inherits Window {
                                 spacing: 2px;
                                 IconButton {
                                     icon: @image-url("icons/square.svg");
+                                    tip: T.t("view_sheet");
                                     checked: !root.overview-mode;
                                     clicked => { root.view-mode(false); }
                                 }
                                 IconButton {
                                     icon: @image-url("icons/layout-grid.svg");
+                                    tip: T.t("view_overview");
                                     checked: root.overview-mode;
                                     clicked => { root.view-mode(true); }
                                 }
                                 Rectangle { width: 10px; }
                                 IconButton {
                                     icon: @image-url("icons/chevron-left.svg");
+                                    tip: T.t("tip_prev");
                                     enabled: root.can-prev;
                                     clicked => { root.step(-1); }
                                 }
@@ -714,12 +720,14 @@ export component AppWindow inherits Window {
                                 }
                                 IconButton {
                                     icon: @image-url("icons/chevron-right.svg");
+                                    tip: T.t("tip_next");
                                     enabled: root.can-next;
                                     clicked => { root.step(1); }
                                 }
                                 Rectangle { width: 10px; }
                                 IconButton {
                                     icon: @image-url("icons/zoom-out.svg");
+                                    tip: T.t("zoom_out");
                                     clicked => { root.zoom(0.8); }
                                 }
                                 Text {
@@ -731,10 +739,12 @@ export component AppWindow inherits Window {
                                 }
                                 IconButton {
                                     icon: @image-url("icons/zoom-in.svg");
+                                    tip: T.t("zoom_in");
                                     clicked => { root.zoom(1.25); }
                                 }
                                 IconButton {
                                     icon: @image-url("icons/maximize.svg");
+                                    tip: T.t("zoom_fit");
                                     clicked => { root.zoom-fit(); }
                                 }
                                 ToolBtn {
@@ -750,6 +760,7 @@ export component AppWindow inherits Window {
                                 spacing: 2px;
                                 IconButton {
                                     icon: @image-url("icons/scan-line.svg");
+                                    tip: T.t("guides");
                                     checked: root.guides;
                                     clicked => {
                                         root.guides = !root.guides;
@@ -758,6 +769,7 @@ export component AppWindow inherits Window {
                                 }
                                 IconButton {
                                     icon: @image-url("icons/hash.svg");
+                                    tip: T.t("page_numbers");
                                     checked: root.numbers;
                                     clicked => {
                                         root.numbers = !root.numbers;
@@ -872,6 +884,15 @@ export component AppWindow inherits Window {
                                     border-color: Theme.accent;
                                     border-radius: 3px;
                                 }
+                                Rectangle {
+                                    x: 0;
+                                    y: 0;
+                                    width: th.w;
+                                    height: th.h;
+                                    background: Theme.panel;
+                                    border-width: 1px;
+                                    border-color: Theme.border;
+                                }
                                 Image {
                                     x: 0;
                                     y: 0;
@@ -907,17 +928,24 @@ export component AppWindow inherits Window {
                                 width: parent.width - 80px;
                             }
                         }
+                        // rendering takes a while: a small spinner in the corner (shown after 250 ms)
                         if root.busy: Rectangle {
-                            x: parent.width - 110px;
-                            y: 10px;
-                            width: 100px;
-                            height: 22px;
-                            border-radius: 11px;
-                            background: #000000a0;
-                            Text {
-                                text: "⏳";
-                                color: white;
-                                font-size: 11px;
+                            x: parent.width - 42px;
+                            y: 12px;
+                            width: 30px;
+                            height: 30px;
+                            border-radius: 15px;
+                            background: Theme.panel.with-alpha(0.92);
+                            border-width: 1px;
+                            border-color: Theme.border;
+                            drop-shadow-blur: 8px;
+                            drop-shadow-color: #00000060;
+                            Image {
+                                source: @image-url("icons/loader-circle.svg");
+                                colorize: Theme.accent;
+                                width: 18px;
+                                height: 18px;
+                                rotation-angle: mod(animation-tick() / 2.4ms, 360) * 1deg;
                             }
                         }
                         }
@@ -1873,4 +1901,28 @@ export component AppWindow inherits Window {
     }
 
     in property <string> std-keep-name;
+
+    // tooltip (see Tip in widgets.slint)
+    Timer {
+        interval: 450ms;
+        running: Tip.pending != "" && Tip.text == "";
+        triggered => { Tip.text = Tip.pending; }
+    }
+    if Tip.text != "": Rectangle {
+        x: clamp(Tip.x - (tipl.preferred-width + 16px) / 2, 4px, root.width - tipl.preferred-width - 20px);
+        y: Tip.y;
+        width: tipl.preferred-width + 16px;
+        height: 24px;
+        border-radius: 5px;
+        background: #121315;
+        border-width: 1px;
+        border-color: Theme.border;
+        drop-shadow-blur: 8px;
+        drop-shadow-color: #00000080;
+        tipl := Text {
+            text: Tip.text;
+            color: Theme.text;
+            font-size: 11px;
+        }
+    }
 }

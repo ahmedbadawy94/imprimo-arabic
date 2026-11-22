@@ -138,6 +138,9 @@ pub struct App {
     preview: Option<Preview>,
     timer: slint::Timer,
     pub status_timer: slint::Timer,
+    busy_timer: slint::Timer,
+    waiting: bool,
+    overview_left: usize,
 }
 
 pub type Shared = Rc<RefCell<App>>;
@@ -194,6 +197,9 @@ impl App {
             preview: None,
             timer: slint::Timer::default(),
             status_timer: slint::Timer::default(),
+            busy_timer: slint::Timer::default(),
+            waiting: false,
+            overview_left: 0,
         }));
         // preview worker: replies come back on the UI thread
         let weak = Rc::downgrade(&app);
@@ -1632,6 +1638,20 @@ impl App {
             let n = frame.plan.sides.len();
             self.layout_thumbs(ui, n);
             let size = self.thumb_px(ui);
+            self.overview_left = n;
+            self.waiting = true;
+            let (weak, tok) = (self.ui.clone(), self.token);
+            self.busy_timer.start(slint::TimerMode::SingleShot, std::time::Duration::from_millis(250), move || {
+                if let Some(ui) = weak.upgrade() {
+                    let r = with_app(|a| (a.token, a.waiting));
+                    if std::env::var_os("IMPRIMO_TIMING").is_some() {
+                        eprintln!("busy check: token {tok} app {r:?}");
+                    }
+                    if r.is_some_and(|(t, w)| t == tok && w) {
+                        ui.set_busy(true);
+                    }
+                }
+            });
             if let Some(p) = &self.preview {
                 p.send(Request::Overview { frame, size, token: self.token, first: self.side_idx });
             }
@@ -1644,7 +1664,20 @@ impl App {
             let s2w = self.s2w(ui, dpr);
             self.update_rulers(ui, &s2w, dpr);
             let bg = if ui.global::<crate::Theme>().get_dark() { [0x1d, 0x1e, 0x21] } else { [0x4a, 0x4c, 0x52] };
-            ui.set_busy(true);
+            // the spinner only when rendering takes longer (no flicker while zooming)
+            let (weak, tok) = (self.ui.clone(), self.token);
+            self.busy_timer.start(slint::TimerMode::SingleShot, std::time::Duration::from_millis(250), move || {
+                if let Some(ui) = weak.upgrade() {
+                    let r = with_app(|a| (a.token, a.waiting));
+                    if std::env::var_os("IMPRIMO_TIMING").is_some() {
+                        eprintln!("busy check: token {tok} app {r:?}");
+                    }
+                    if r.is_some_and(|(t, w)| t == tok && w) {
+                        ui.set_busy(true);
+                    }
+                }
+            });
+            self.waiting = true;
             self.sent.push((self.token, s2w, self.side_idx));
             if self.sent.len() > 64 {
                 self.sent.remove(0);
@@ -1668,6 +1701,8 @@ impl App {
         match reply {
             Reply::Sheet { img, token } => {
                 if token == self.token {
+                    self.waiting = false;
+                    self.busy_timer.stop();
                     ui.set_busy(false);
                 }
                 ui.set_preview(to_image(img));
@@ -1686,6 +1721,12 @@ impl App {
                     th.img = to_image(img);
                     self.thumbs_model.set_row_data(index, th.clone());
                 }
+                self.overview_left = self.overview_left.saturating_sub(1);
+                if self.overview_left == 0 {
+                    self.waiting = false;
+                    self.busy_timer.stop();
+                    ui.set_busy(false);
+                }
             }
             Reply::Page { index, img, token } => {
                 if token != self.page_token {
@@ -1697,6 +1738,7 @@ impl App {
                 }
             }
             Reply::Error(e) => {
+                self.waiting = false;
                 ui.set_busy(false);
                 ui.set_preview_message(ss(tf("preview_fail", &[("err", &e)])));
             }

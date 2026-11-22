@@ -53,6 +53,25 @@ export global Theme {
     out property <length> font-small: 11px;
 }
 
+// One tooltip for the whole window: controls report what is under the mouse, the window
+// draws it on top of everything after a short delay.
+export global Tip {
+    in-out property <string> pending;
+    in-out property <string> text;
+    in-out property <length> x;
+    in-out property <length> y;
+    public function hover(on: bool, t: string, x: length, y: length) {
+        if on && t != "" {
+            self.pending = t;
+            self.x = x;
+            self.y = y;
+        } else if self.pending == t {
+            self.pending = "";
+            self.text = "";
+        }
+    }
+}
+
 export component Icon inherits Image {
     in property <color> tint: Theme.text-dim;
     colorize: self.tint;
@@ -250,7 +269,13 @@ export component IconButton inherits Rectangle {
     ta := TouchArea {
         enabled: root.enabled;
         mouse-cursor: pointer;
-        clicked => { root.clicked(); }
+        clicked => {
+            Tip.hover(false, root.tip, 0, 0);
+            root.clicked();
+        }
+        changed has-hover => {
+            Tip.hover(self.has-hover, root.tip, root.absolute-position.x + root.width / 2, root.absolute-position.y + root.height + 6px);
+        }
     }
 }
 
@@ -623,6 +648,9 @@ export component Segmented inherits Rectangle {
             clicked => {
                 root.current = i;
                 root.selected(i);
+            }
+            changed has-hover => {
+                Tip.hover(self.has-hover, it.tip, root.absolute-position.x + 2px + (i + 0.5) * root.cell, root.absolute-position.y + root.height + 6px);
             }
         }
     }

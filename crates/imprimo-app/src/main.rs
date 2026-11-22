@@ -1,3 +1,373 @@
-fn main() {
-    println!("Hello, world!");
+//! Imprimo desktop app (Slint).
+
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+slint::include_modules!();
+
+mod app;
+mod dialogs;
+mod preview;
+mod store;
+
+use app::{with_app, App, APP};
+use imprimo_core::i18n::{self, t};
+use slint::ComponentHandle;
+
+pub fn set_theme(ui: &AppWindow, mode: &str) {
+    let scheme = match mode {
+        "light" => slint::language::ColorScheme::Light,
+        "dark" => slint::language::ColorScheme::Dark,
+        _ => slint::language::ColorScheme::Unknown,
+    };
+    ui.global::<Palette>().set_color_scheme(scheme);
+}
+
+/// Open a file or folder in the system (Finder, Explorer, default PDF viewer).
+pub fn open_path(path: &str) {
+    #[cfg(target_os = "macos")]
+    let _ = std::process::Command::new("open").arg(path).spawn();
+    #[cfg(windows)]
+    let _ = std::process::Command::new("explorer").arg(path).spawn();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let _ = std::process::Command::new("xdg-open").arg(path).spawn();
+}
+
+fn main() -> Result<(), slint::PlatformError> {
+    let ui = AppWindow::new()?;
+
+    // translations for the .slint texts
+    let tr = ui.global::<T>();
+    tr.on_tr(|_rev, key| i18n::t(&key).into());
+    tr.on_trf(|_rev, key, params| {
+        let pairs: Vec<(String, String)> = params
+            .split('|')
+            .filter_map(|p| p.split_once('=').map(|(a, b)| (a.to_string(), b.to_string())))
+            .collect();
+        let refs: Vec<(&str, &dyn std::fmt::Display)> = pairs.iter().map(|(a, b)| (a.as_str(), b as &dyn std::fmt::Display)).collect();
+        app::strip_tags(&i18n::tf(&key, &refs)).into()
+    });
+    tr.on_fmt_num(|v, dec, comma| {
+        let s = format!("{:.*}", dec.max(0) as usize, v);
+        if comma { s.replace('.', ",").into() } else { s.into() }
+    });
+    tr.on_parse_num(|text, fallback| {
+        let s: String = text.trim().replace(',', ".").chars().take_while(|c| c.is_ascii_digit() || *c == '.' || *c == '-').collect();
+        s.parse::<f32>().unwrap_or(fallback)
+    });
+
+    let app = App::new(&ui);
+    APP.with(|a| *a.borrow_mut() = Some(app));
+
+    macro_rules! on {
+        ($setter:ident, |$ui:ident, $a:ident $(, $arg:ident : $ty:ty)*| $body:expr) => {{
+            let w = ui.as_weak();
+            ui.$setter(move |$($arg: $ty),*| {
+                let Some($ui) = w.upgrade() else { return Default::default() };
+                with_app(|$a| $body).unwrap_or_default()
+            });
+        }};
+    }
+
+    on!(on_changed, |ui, a| a.changed(&ui));
+    on!(on_sheet_changed, |ui, a| a.sheet_changed(&ui));
+    on!(on_open_file, |ui, a| {
+        if let Some(p) = dialogs::open_pdf(&t("open_title"), &a.last_dir.clone()) {
+            a.open_file(&ui, &p);
+        }
+    });
+    on!(on_open_recent, |ui, a, i: i32| {
+        if let Some(p) = a.recent().get(i as usize).cloned() {
+            a.open_file(&ui, &p);
+        }
+    });
+    on!(on_clear_recent, |ui, a| {
+        a.store.set("recent_files", Vec::<String>::new());
+        a.fill_recent(&ui);
+    });
+    on!(on_save, |ui, a| a.save(&ui));
+    on!(on_quit_app, |ui, a| {
+        a.store_settings(&ui);
+        a.cleanup();
+        let _ = slint::quit_event_loop();
+    });
+    on!(on_job_chosen, |ui, a, i: i32| a.job_chosen(&ui, i));
+    on!(on_job_save, |ui, a| {
+        let suggest = a.current_user_preset_name(&ui);
+        let w = ui.as_weak();
+        ask_text(&t("job_save_title"), &t("job_save_prompt"), &suggest, move |name| {
+            if let Some(ui) = w.upgrade() {
+                with_app(|a| a.save_job_preset(&ui, &name));
+            }
+        });
+    });
+    on!(on_job_manage, |ui, a| manage_presets(&ui, a));
+    on!(on_job_import, |ui, a| {
+        let Some(p) = rfd::FileDialog::new().set_title(t("job_import_action")).set_directory(&a.last_dir).add_filter("JSON", &["json"]).pick_file() else {
+            return;
+        };
+        let res = std::fs::read_to_string(&p).map_err(|e| e.to_string()).and_then(|txt| imprimo_core::presets::loads(&txt));
+        match res {
+            Ok(new) if !new.is_empty() => {
+                let (merged, n) = imprimo_core::presets::merge(&a.job_presets, new);
+                a.job_presets = merged;
+                a.store_jobs(&ui);
+                dialogs::info(&i18n::tf("job_imported", &[("n", &n)]));
+            }
+            Ok(_) => dialogs::warn(&i18n::tf("job_import_fail", &[("err", &p.display())])),
+            Err(e) => dialogs::warn(&i18n::tf("job_import_fail", &[("err", &e)])),
+        }
+    });
+    on!(on_job_export, |ui, a| {
+        if a.job_presets.is_empty() {
+            dialogs::info(&t("job_none_to_export"));
+            return;
+        }
+        let Some(p) = rfd::FileDialog::new()
+            .set_title(t("job_export_action"))
+            .set_directory(&a.last_dir)
+            .set_file_name("imprimo-predvolby.json")
+            .add_filter("JSON", &["json"])
+            .save_file()
+        else {
+            return;
+        };
+        let mut path = p.to_string_lossy().into_owned();
+        if !path.to_lowercase().ends_with(".json") {
+            path += ".json";
+        }
+        match std::fs::write(&path, imprimo_core::presets::file_text(&a.job_presets)) {
+            Ok(_) => a.status(&ui, &i18n::tf("job_exported", &[("n", &a.job_presets.len()), ("path", &path)]), 8),
+            Err(e) => dialogs::warn(&i18n::tf("save_fail", &[("err", &e)])),
+        }
+    });
+    on!(on_manual_toggled, |ui, a, on: bool| a.manual_toggled(&ui, on));
+    on!(on_gutter_double, |ui, a| {
+        let mut f = ui.get_form();
+        f.gutter_x = 2.0 * f.bleed;
+        f.gutter_y = 2.0 * f.bleed;
+        ui.set_form(f);
+        a.changed(&ui);
+    });
+    on!(on_picked, |ui, a, c: i32, r: i32| a.picked(&ui, c, r));
+    on!(on_picker_hover, |ui, a, c: i32, r: i32| a.picker_hover(&ui, c, r));
+    on!(on_tile_target_chosen, |ui, a, i: i32| a.tile_target_chosen(&ui, i));
+    on!(on_icc_chosen, |ui, a, i: i32| a.icc_chosen(&ui, i));
+    on!(on_crease_pick, |ui, a| a.choose_crease_pdf(&ui));
+    on!(on_crease_clear, |ui, a| a.remove_crease_pdf(&ui));
+    on!(on_add_layer, |ui, a| a.add_layer(&ui));
+    on!(on_layer_changed, |ui, a, i: i32, d: LayerData| a.layer_changed(&ui, i as usize, d));
+    on!(on_layer_removed, |ui, a, i: i32| a.layer_removed(&ui, i as usize));
+    on!(on_add_jobs, |ui, a| {
+        let paths = dialogs::open_pdfs(&t("gang_add"), &a.last_dir.clone());
+        if !paths.is_empty() {
+            a.add_jobs(&ui, paths);
+        }
+    });
+    on!(on_job_qty, |ui, a, i: i32, v: i32| a.job_qty(&ui, i as usize, v.max(1) as usize));
+    on!(on_job_remove, |ui, a, i: i32| a.job_remove(&ui, i as usize));
+    on!(on_section_toggled, |ui, a, i: i32, o: bool| {
+        let _ = &ui;
+        a.section_toggled(i as usize, o)
+    });
+    on!(on_view_mode, |ui, a, all: bool| a.set_view_mode(&ui, all));
+    on!(on_step, |ui, a, d: i32| a.step(&ui, d));
+    on!(on_zoom, |ui, a, f: f32| a.zoom_by(&ui, f as f64, None));
+    on!(on_zoom_fit, |ui, a| a.zoom_fit(&ui));
+    on!(on_zoom_actual, |ui, a| a.zoom_actual(&ui));
+    on!(on_view_resized, |ui, a| a.render_current(&ui));
+    on!(on_view_pointer, |ui, a, k: i32, x: f32, y: f32| a.pointer(&ui, k, x as f64, y as f64));
+    on!(on_view_scroll, |ui, a, dx: f32, dy: f32, z: bool, x: f32, y: f32| a.scroll(&ui, dx as f64, dy as f64, z, x as f64, y as f64));
+    on!(on_view_double, |ui, a, x: f32, y: f32| a.toggle_zoom(&ui, x as f64, y as f64));
+    on!(on_thumb_clicked, |ui, a, i: i32| a.open_side(&ui, i as usize));
+    on!(on_guides_toggled, |ui, a| a.render_current(&ui));
+    on!(on_numbers_toggled, |ui, a| {
+        a.store.set("page_numbers", ui.get_numbers());
+        a.render_current(&ui);
+    });
+    on!(on_language, |ui, a, i: i32| {
+        let langs = i18n::languages();
+        let Some((code, _)) = langs.get(i as usize) else { return };
+        if *code == i18n::get_language() {
+            return;
+        }
+        let s = a.read_settings(&ui);
+        let key = a.sheet_key(&ui);
+        i18n::set_language(code);
+        a.store.set("language", code.as_str());
+        let tr = ui.global::<T>();
+        tr.set_rev(tr.get_rev() + 1);
+        a.build_texts(&ui);
+        a.apply_settings(&ui, &s, Some(&key));
+        a.refresh(&ui);
+    });
+    on!(on_theme, |ui, a, i: i32| {
+        let mode = ["system", "light", "dark"][i.clamp(0, 2) as usize];
+        a.store.set("theme", mode);
+        ui.set_theme_index(i);
+        set_theme(&ui, mode);
+        a.render_current(&ui);
+    });
+    on!(on_github, |ui, a| {
+        let _ = (&ui, &a);
+        open_path(app::REPO_URL)
+    });
+    on!(on_support, |ui, a| {
+        let _ = (&ui, &a);
+        open_path(app::SUPPORT_URL)
+    });
+    on!(on_show_about, |ui, a| {
+        let _ = (&ui, &a);
+        dialogs::info(&format!(
+            "{} {}\n\n{}",
+            imprimo_core::APP_NAME,
+            imprimo_core::VERSION,
+            app::strip_tags(&t("about_text"))
+        ));
+    });
+    on!(on_license, |ui, a| {
+        let _ = (&ui, &a);
+        open_path("https://www.gnu.org/licenses/gpl-3.0.html")
+    });
+    on!(on_check_updates, |ui, a| {
+        let _ = (&ui, &a);
+        open_path(app::WEBSITE)
+    });
+    on!(on_report, |ui, a| {
+        let _ = (&ui, &a);
+        open_path(&format!("{}/issues", app::REPO_URL))
+    });
+    on!(on_examples, |ui, a| {
+        let _ = (&ui, &a);
+        open_path(&format!("{}/tree/main/examples", app::REPO_URL))
+    });
+    on!(on_cover, |ui, a| {
+        let _ = (&ui, &a);
+        dialogs::info(&t("cover_action"))
+    });
+    on!(on_spots, |ui, a| {
+        let _ = (&ui, &a);
+        dialogs::info(&t("spots_action"))
+    });
+
+    // the theme menu shows the stored choice
+    with_app(|a| {
+        let i = ["system", "light", "dark"].iter().position(|m| *m == a.store.str("theme", "system")).unwrap_or(0);
+        ui.set_theme_index(i as i32);
+    });
+
+    // a PDF given on the command line (or by the system: “Open with”)
+    if let Some(p) = std::env::args().nth(1).filter(|p| std::path::Path::new(p).exists()) {
+        let w = ui.as_weak();
+        slint::Timer::single_shot(std::time::Duration::from_millis(50), move || {
+            if let Some(ui) = w.upgrade() {
+                with_app(|a| a.open_file(&ui, &p));
+            }
+        });
+    } else {
+        with_app(|a| a.refresh(&ui));
+    }
+
+    ui.window().on_close_requested({
+        let w = ui.as_weak();
+        move || {
+            if let Some(ui) = w.upgrade() {
+                with_app(|a| {
+                    a.store_settings(&ui);
+                    a.cleanup();
+                });
+            }
+            slint::CloseRequestResponse::HideWindow
+        }
+    });
+
+    ui.run()
+}
+
+/// A small window asking for one line of text.
+fn ask_text(title: &str, prompt: &str, value: &str, done: impl Fn(String) + 'static) {
+    let Ok(d) = InputDialog::new() else { return };
+    d.set_dlg_title(title.into());
+    d.set_prompt(prompt.into());
+    d.set_value(value.into());
+    let w = d.as_weak();
+    d.on_accept(move |v| {
+        done(v.to_string());
+        if let Some(d) = w.upgrade() {
+            let _ = d.hide();
+        }
+    });
+    let w = d.as_weak();
+    d.on_cancel(move || {
+        if let Some(d) = w.upgrade() {
+            let _ = d.hide();
+        }
+    });
+    let _ = d.show();
+}
+
+/// Rename, delete and reorder the user's job presets.
+fn manage_presets(ui: &AppWindow, a: &mut app::App) {
+    let Ok(d) = PresetsDialog::new() else { return };
+        let refill = |d: &PresetsDialog, a: &app::App, sel: i32| {
+        let names = preset_items(a);
+        let n = names.len() as i32;
+        d.set_items(slint::ModelRc::new(slint::VecModel::from(names)));
+        d.set_current(if n == 0 { -1 } else { sel.clamp(0, n - 1) });
+    };
+    refill(&d, a, 0);
+    let (dw, uw) = (d.as_weak(), ui.as_weak());
+    d.on_rename(move |r| {
+        let (Some(d), Some(ui)) = (dw.upgrade(), uw.upgrade()) else { return };
+        let old = with_app(|a| a.job_presets.get(r as usize).map(|p| p.name.clone())).flatten();
+        let Some(old) = old else { return };
+        let (dw2, uw2) = (d.as_weak(), ui.as_weak());
+        ask_text(&t("job_rename"), &t("job_save_prompt"), &old.clone(), move |name| {
+            let name = name.trim().to_string();
+            let (Some(d), Some(ui)) = (dw2.upgrade(), uw2.upgrade()) else { return };
+            with_app(|a| {
+                if !name.is_empty() && name != old {
+                    let taken: Vec<String> = a.job_presets.iter().map(|p| p.name.clone()).collect();
+                    a.job_presets[r as usize].name = imprimo_core::presets::unique_name(&name, &taken);
+                    a.store_jobs(&ui);
+                }
+                d.set_items(slint::ModelRc::new(slint::VecModel::from(preset_items(a))));
+            });
+        });
+    });
+    let (dw, uw) = (d.as_weak(), ui.as_weak());
+    d.on_delete(move |r| {
+        let (Some(d), Some(ui)) = (dw.upgrade(), uw.upgrade()) else { return };
+        with_app(|a| {
+            let Some(name) = a.job_presets.get(r as usize).map(|p| p.name.clone()) else { return };
+            if dialogs::ask(&i18n::tf("job_delete_q", &[("name", &name)])) {
+                a.job_presets.remove(r as usize);
+                a.store_jobs(&ui);
+                refill(&d, a, r);
+            }
+        });
+    });
+    let (dw, uw) = (d.as_weak(), ui.as_weak());
+    d.on_move(move |r, delta| {
+        let (Some(d), Some(ui)) = (dw.upgrade(), uw.upgrade()) else { return };
+        with_app(|a| {
+            let (r, n) = (r as usize, a.job_presets.len());
+            let to = r as i32 + delta;
+            if r < n && to >= 0 && (to as usize) < n {
+                a.job_presets.swap(r, to as usize);
+                a.store_jobs(&ui);
+                refill(&d, a, to);
+            }
+        });
+    });
+    let dw = d.as_weak();
+    d.on_close_dialog(move || {
+        if let Some(d) = dw.upgrade() {
+            let _ = d.hide();
+        }
+    });
+    let _ = d.show();
+}
+
+fn preset_items(a: &app::App) -> Vec<slint::StandardListViewItem> {
+    a.job_presets.iter().map(|p| slint::StandardListViewItem::from(slint::SharedString::from(p.name.as_str()))).collect()
 }

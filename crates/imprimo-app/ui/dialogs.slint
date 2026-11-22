@@ -1,0 +1,91 @@
+// Small windows: a line of text, managing job presets.
+
+import { Button, LineEdit, StandardListView, Palette } from "std-widgets.slint";
+import { T } from "widgets.slint";
+
+export component InputDialog inherits Window {
+    in property <string> dlg-title;
+    in property <string> prompt;
+    in-out property <string> value;
+    callback accept(string);
+    callback cancel();
+    title: root.dlg-title;
+    width: 420px;
+    VerticalLayout {
+        padding: 16px;
+        spacing: 10px;
+        Text {
+            text: root.prompt;
+            wrap: word-wrap;
+        }
+        le := LineEdit {
+            text <=> root.value;
+            accepted(t) => { root.accept(t); }
+        }
+        HorizontalLayout {
+            alignment: end;
+            spacing: 8px;
+            Button {
+                text: T.t("cancel");
+                clicked => { root.cancel(); }
+            }
+            Button {
+                text: "OK";
+                primary: true;
+                clicked => { root.accept(le.text); }
+            }
+        }
+    }
+    init => { le.focus(); }
+}
+
+export component PresetsDialog inherits Window {
+    in property <[StandardListViewItem]> items;
+    in-out property <int> current: 0;
+    callback rename(int);
+    callback delete(int);
+    callback move(int, int);
+    callback close-dialog();
+    title: T.t("job_manage_title");
+    width: 440px;
+    height: 380px;
+    VerticalLayout {
+        padding: 12px;
+        spacing: 8px;
+        Text {
+            text: T.t("job_manage_hint");
+            wrap: word-wrap;
+        }
+        StandardListView {
+            vertical-stretch: 1;
+            model: root.items;
+            current-item <=> root.current;
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            Button {
+                text: T.t("job_rename");
+                enabled: root.current >= 0;
+                clicked => { root.rename(root.current); }
+            }
+            Button {
+                text: T.t("job_delete");
+                enabled: root.current >= 0;
+                clicked => { root.delete(root.current); }
+            }
+            Button {
+                text: "↑";
+                clicked => { root.move(root.current, -1); }
+            }
+            Button {
+                text: "↓";
+                clicked => { root.move(root.current, 1); }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Button {
+                text: T.t("close");
+                clicked => { root.close-dialog(); }
+            }
+        }
+    }
+}

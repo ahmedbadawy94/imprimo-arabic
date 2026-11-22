@@ -1,6 +1,24 @@
 [package]
 name = "imprimo-app"
-version = "0.1.0"
-edition = "2024"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "imprimo"
+path = "src/main.rs"
 
 [dependencies]
+imprimo-core.workspace = true
+lopdf.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+slint = "1.19"
+pdfium-render = "0.9"
+tiny-skia = "0.11"
+rfd = "0.18"
+directories = "6"
+
+[build-dependencies]
+slint-build = "1.19"

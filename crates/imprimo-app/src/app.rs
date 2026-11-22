@@ -1,0 +1,2157 @@
+//! Main window logic (the Python MainWindow): panel ↔ Settings, plan, preview, saving.
+
+use std::cell::RefCell;
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::Arc;
+
+use imprimo_core::analyze::{analyze, fmt_g, parse_range, spread_pages, PageInfo};
+use imprimo_core::crease::{crease_spec, detect_any, format_positions, parse_positions, Detected, PRESETS as CREASE_PRESETS};
+use imprimo_core::export::{export_outputs, open_pdf, output_paths, resolve_export, ExportWants, LoadedLayer};
+use imprimo_core::geom::{mm, to_mm, Matrix};
+use imprimo_core::i18n::{self, get_language, t, tf};
+use imprimo_core::pdf::{inherited, page_ids, Copier};
+use imprimo_core::pdfinfo::{detect_profile, icc_from_file, system_cmyk_profiles, SourceProfile};
+use imprimo_core::plan::{build_plan, gang_letter, tile_name, GangJob, Plan};
+use imprimo_core::preflight::{evaluate, evaluate_layer, scan, Findings, Level};
+use imprimo_core::presets::{self, Preset};
+use imprimo_core::render::{Layer, PageMap, LAYER_KINDS};
+use imprimo_core::settings::{Settings, MODES, SHEET_PRESETS};
+use imprimo_core::spots::kind_of;
+use imprimo_core::{ImposeError, APP_NAME, VERSION};
+use lopdf::{Dictionary, Document, Object};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
+
+use crate::preview::{Frame, Preview, PreviewSource, Reply, Request};
+use crate::store::Store;
+use crate::{AppWindow, CheckItem, FileLine, JobRow, LayerData, PickCell, Thumb};
+
+pub const TILE_TARGETS: [(&str, f64, f64); 7] =
+    [("custom", 0.0, 0.0), ("A3", 297.0, 420.0), ("A2", 420.0, 594.0), ("A1", 594.0, 841.0), ("A0", 841.0, 1189.0), ("B2", 500.0, 707.0), ("B1", 707.0, 1000.0)];
+const STD_KEYS: [&str; 7] = ["keep", "none", "x1a2001", "x1a2003", "x32002", "x32003", "x4"];
+const LAYER_COMBO: [&str; 5] = ["varnish", "white", "diecut", "foil", "custom"];
+const CHOOSE: &str = "__choose__";
+const RECENT_MAX: usize = 10;
+pub const REPO_URL: &str = "https://github.com/imprimo-imposition/imprimo";
+pub const SUPPORT_URL: &str = "https://ko-fi.com/imprimo";
+pub const WEBSITE: &str = "https://imprimo-imposition.github.io/imprimo/";
+
+fn sheet_keys() -> Vec<String> {
+    let mut v: Vec<String> = SHEET_PRESETS.iter().map(|p| p.0.to_string()).collect();
+    v.push("custom".into());
+    v.push("fit".into());
+    v
+}
+
+fn ss(s: impl Into<SharedString>) -> SharedString {
+    s.into()
+}
+
+fn model<T: Clone + 'static>(v: Vec<T>) -> ModelRc<T> {
+    ModelRc::new(VecModel::from(v))
+}
+
+fn basename(p: &str) -> String {
+    Path::new(p).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+/// `{v:g}` with a decimal comma in Slovak.
+pub fn num(v: f64) -> String {
+    let s = fmt_g((v * 1e6).round() / 1e6);
+    if get_language() == "sk" { s.replace('.', ",") } else { s }
+}
+
+pub struct LayerEntry {
+    pub layer: Layer,
+    pub doc: Arc<Document>,
+    pub infos: Arc<Vec<PageInfo>>,
+    pub findings: Findings,
+}
+
+struct Job {
+    path: String,
+    doc: Arc<Document>,
+    qty: usize,
+    main: bool,
+}
+
+struct Gang {
+    key: Vec<String>,
+    assume: f64,
+    doc: Arc<Document>,
+    path: PathBuf,
+    pages: Vec<Vec<usize>>,
+    infos: Arc<Vec<PageInfo>>,
+    findings: Findings,
+}
+
+#[derive(Clone, Copy)]
+pub struct View {
+    pub zoom: f64, // relative to fit
+    pub cx: f64,   // sheet point in the middle of the view
+    pub cy: f64,
+    pub fit: bool,
+    drag: Option<(f64, f64, f64, f64)>, // start x, y, cx, cy
+}
+
+pub struct App {
+    pub ui: slint::Weak<AppWindow>,
+    pub store: Store,
+    pub path: Option<String>,
+    pub src: Option<Arc<Document>>,
+    pub profile: Option<SourceProfile>,
+    main_findings: Option<Findings>,
+    findings: Option<Findings>,
+    infos: Option<Arc<Vec<PageInfo>>>,
+    infos_key: Option<(u64, bool)>,
+    pub layers: Vec<LayerEntry>,
+    jobs: Vec<Job>,
+    gang: Option<Gang>,
+    gang_active: bool,
+    crease_detected: Option<Detected>,
+    crease_from_print: bool,
+    crease_key: Option<(Option<String>, Option<String>)>,
+    pub plan: Option<Arc<Plan>>,
+    side_idx: usize,
+    pub view: View,
+    pub overview: bool,
+    thumbs: Vec<Thumb>,
+    token: u64,
+    loading: bool,
+    pub last_dir: String,
+    icc_values: Vec<String>,
+    icc_prev: i32,
+    pub job_presets: Vec<Preset>,
+    preview: Option<Preview>,
+    timer: slint::Timer,
+    pub status_timer: slint::Timer,
+}
+
+pub type Shared = Rc<RefCell<App>>;
+
+impl App {
+    pub fn new(ui: &AppWindow) -> Shared {
+        let store = Store::open();
+        let mut lang = store.str("language", "");
+        if lang.is_empty() {
+            let sys = std::env::var("LANG").unwrap_or_default();
+            lang = if sys.starts_with("sk") || sys.starts_with("cs") || sys_locale_sk() { "sk".into() } else { "en".into() };
+        }
+        i18n::set_language(&lang);
+        let job_presets = presets::loads(&store.str("job_presets", "[]")).unwrap_or_default();
+        let last_dir = store.str("last_dir", &dirs_home());
+        let app = Rc::new(RefCell::new(App {
+            ui: ui.as_weak(),
+            store,
+            path: None,
+            src: None,
+            profile: None,
+            main_findings: None,
+            findings: None,
+            infos: None,
+            infos_key: None,
+            layers: vec![],
+            jobs: vec![],
+            gang: None,
+            gang_active: false,
+            crease_detected: None,
+            crease_from_print: false,
+            crease_key: None,
+            plan: None,
+            side_idx: 0,
+            view: View { zoom: 1.0, cx: 0.0, cy: 0.0, fit: true, drag: None },
+            overview: false,
+            thumbs: vec![],
+            token: 0,
+            loading: false,
+            last_dir,
+            icc_values: vec![],
+            icc_prev: 0,
+            job_presets,
+            preview: None,
+            timer: slint::Timer::default(),
+            status_timer: slint::Timer::default(),
+        }));
+        // preview worker: replies come back on the UI thread
+        let weak = Rc::downgrade(&app);
+        let ui_weak = ui.as_weak();
+        let started = Preview::start(move |reply| {
+            let ui_weak = ui_weak.clone();
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(ui) = ui_weak.upgrade() {
+                    APP.with(|a| {
+                        if let Some(app) = a.borrow().as_ref() {
+                            app.borrow_mut().on_reply(&ui, reply);
+                        }
+                    });
+                }
+            });
+        });
+        let _ = weak;
+        match started {
+            Ok(p) => app.borrow_mut().preview = Some(p),
+            Err(e) => ui.set_preview_message(ss(format!("{}\n{e}", t("preview_fail").replace("{err}", "")))),
+        }
+        {
+            let mut a = app.borrow_mut();
+            a.overview = a.store.str("view_mode", "sheet") == "all";
+            ui.set_overview_mode(a.overview);
+            ui.set_numbers(a.store.bool("page_numbers", false));
+            let theme = a.store.str("theme", "system");
+            crate::set_theme(ui, &theme);
+            a.build_texts(ui);
+            a.load_sections(ui);
+            a.load_settings(ui);
+        }
+        app
+    }
+
+    // ------------------------------------------------------------ texts and lists
+
+    /// Lists that depend on the language (preset names, ICC names, languages, recent files).
+    pub fn build_texts(&mut self, ui: &AppWindow) {
+        ui.global::<crate::T>().set_decimal_comma(get_language() == "sk");
+        let langs = i18n::languages();
+        ui.set_languages(model(langs.iter().map(|(_, n)| ss(n.as_str())).collect()));
+        ui.set_language_index(langs.iter().position(|(k, _)| *k == get_language()).unwrap_or(0) as i32);
+        self.fill_job_combo(ui);
+        self.fill_icc(ui);
+        self.fill_recent(ui);
+        ui.set_std_keep_name(ss(self.profile.as_ref().and_then(|p| p.pdfx.clone()).unwrap_or_else(|| t("src_no_std"))));
+        ui.window().set_size(ui.window().size());
+        ui.set_app_title(ss(format!("{APP_NAME} {VERSION}")));
+    }
+
+    fn fill_job_combo(&self, ui: &AppWindow) {
+        let mut names = vec![ss(t("job_custom"))];
+        for p in presets::builtins() {
+            names.push(ss(format!("★ {}", t(&p.builtin))));
+        }
+        for p in &self.job_presets {
+            names.push(ss(p.name.as_str()));
+        }
+        ui.set_job_presets(model(names));
+    }
+
+    fn job_at(&self, index: i32) -> Option<Preset> {
+        if index <= 0 {
+            return None;
+        }
+        let b = presets::builtins();
+        let i = (index - 1) as usize;
+        if i < b.len() { Some(b[i].clone()) } else { self.job_presets.get(i - b.len()).cloned() }
+    }
+
+    fn fill_icc(&mut self, ui: &AppWindow) {
+        let keep_label = self
+            .profile
+            .as_ref()
+            .and_then(|p| p.pdfx_intent().map(|o| o.label()))
+            .unwrap_or_else(|| t("icc_none"));
+        let mut names = vec![ss(tf("icc_keep", &[("icc", &keep_label)])), ss(t("icc_bundled"))];
+        let mut values = vec!["keep".to_string(), "bundled".to_string()];
+        let extra: Vec<String> = self.icc_values.iter().skip(2).filter(|v| *v != CHOOSE).cloned().collect();
+        let mut seen = vec![];
+        for info in system_cmyk_profiles() {
+            if let Some(p) = &info.path {
+                names.push(ss(info.desc.as_str()));
+                values.push(p.clone());
+                seen.push(p.clone());
+            }
+        }
+        for p in extra {
+            if !seen.contains(&p) {
+                if let Some(info) = icc_from_file(&p) {
+                    names.push(ss(info.desc.as_str()));
+                    values.push(p);
+                }
+            }
+        }
+        names.push(ss(t("icc_file")));
+        values.push(CHOOSE.into());
+        self.icc_values = values;
+        ui.set_icc_names(model(names));
+    }
+
+    fn add_icc(&mut self, ui: &AppWindow, path: &str) -> i32 {
+        if let Some(i) = self.icc_values.iter().position(|v| v == path) {
+            return i as i32;
+        }
+        if icc_from_file(path).is_none() {
+            return -1;
+        }
+        let at = self.icc_values.len() - 1;
+        self.icc_values.insert(at, path.to_string());
+        let cur = ui.get_form().icc;
+        self.fill_icc(ui);
+        let mut f = ui.get_form();
+        f.icc = cur;
+        ui.set_form(f);
+        self.icc_values.iter().position(|v| v == path).map(|i| i as i32).unwrap_or(-1)
+    }
+
+    pub fn fill_recent(&self, ui: &AppWindow) {
+        let files: Vec<SharedString> = self.recent().iter().map(|p| ss(basename(p))).collect();
+        ui.set_recent(model(files));
+    }
+
+    pub fn recent(&self) -> Vec<String> {
+        self.store.strings("recent_files").into_iter().filter(|p| Path::new(p).exists()).collect()
+    }
+
+    fn add_recent(&mut self, path: &str) {
+        let abs = std::fs::canonicalize(path).map(|p| p.to_string_lossy().into_owned()).unwrap_or(path.into());
+        let mut lst = vec![abs.clone()];
+        lst.extend(self.store.strings("recent_files").into_iter().filter(|p| *p != abs));
+        lst.truncate(RECENT_MAX);
+        self.store.set("recent_files", lst);
+    }
+
+    fn load_sections(&self, ui: &AppWindow) {
+        let keys = SECTION_KEYS;
+        let get = |i: usize| self.store.get(&format!("section/{}", keys[i])).and_then(|v| v.as_bool()).unwrap_or(true);
+        ui.set_sec0(get(0));
+        ui.set_sec1(get(1));
+        ui.set_sec2(get(2));
+        ui.set_sec3(get(3));
+        ui.set_sec4(get(4));
+        ui.set_sec5(get(5));
+        ui.set_sec6(get(6));
+        ui.set_sec7(get(7));
+        ui.set_sec8(get(8));
+        ui.set_sec9(get(9));
+        ui.set_sec10(get(10));
+        ui.set_sec11(get(11));
+        ui.set_sec12(get(12));
+        ui.set_sec13(get(13));
+    }
+
+    pub fn section_toggled(&mut self, i: usize, open: bool) {
+        self.store.set(&format!("section/{}", SECTION_KEYS[i]), open);
+    }
+
+    // ------------------------------------------------------------ settings ↔ panel
+
+    pub fn read_settings(&self, ui: &AppWindow) -> Settings {
+        let f = ui.get_form();
+        let keys = sheet_keys();
+        let key = keys.get(f.sheet as usize).cloned().unwrap_or_default();
+        let manual = f.manual;
+        let pick = |list: &[&str], i: i32| list.get(i as usize).copied().unwrap_or(list[0]).to_string();
+        let mode = pick(&MODES, f.mode);
+        let mut s = Settings {
+            mode: mode.clone(),
+            fit_sheet: key == "fit",
+            sheet_w: f.sheet_w as f64,
+            sheet_h: f.sheet_h as f64,
+            orientation: pick(&["auto", "portrait", "landscape"], f.orientation),
+            margin: f.margin as f64,
+            cols: if manual { f.cols as i64 } else { 0 },
+            rows: if manual { f.rows as i64 } else { 0 },
+            gutter_x: f.gutter_x as f64,
+            gutter_y: f.gutter_y as f64,
+            rotation: pick(&["auto", "0", "90"], f.rotation),
+            bleed: f.bleed as f64,
+            bleed_fill: pick(&["off", "mirror", "stretch"], f.bleed_fill),
+            assume_bleed: f.assume as f64,
+            duplex: f.duplex,
+            duplex_flip: pick(&["long", "short"], f.flip),
+            back_orientation: pick(&["book", "calendar"], f.back_or),
+            crop_marks: f.crop,
+            mark_offset: f.mark_off as f64,
+            mark_length: f.mark_len as f64,
+            mark_weight: f.mark_w as f64,
+            reg_marks: f.reg,
+            slug: f.slug,
+            creep: f.creep as f64,
+            blanks: pick(&["end", "before_back"], if mode == "signatures" { f.sig_blanks } else { f.blanks }),
+            page_range: f.range.to_string(),
+            split_spreads: f.split,
+            export_print: f.out_print,
+            export_layers: f.out_layers,
+            export_combined: f.out_combined,
+            pdf_standard: pick(&STD_KEYS, f.std),
+            icc_profile: {
+                let v = self.icc_values.get(f.icc as usize).cloned().unwrap_or("keep".into());
+                if v == CHOOSE { "keep".into() } else { v }
+            },
+            crease: pick(&CREASE_PRESETS, f.crease),
+            crease_dir: pick(&["v", "h"], f.crease_dir),
+            crease_pos: f.crease_pos.trim().to_string(),
+            crease_marks: f.crease_marks,
+            tile_scale: f.tile_scale as f64,
+            tile_overlap: f.tile_overlap as f64,
+            sig_pages: [0, 4, 8, 16, 32].get(f.sig_pages as usize).copied().unwrap_or(0),
+            binding: pick(&["perfect", "sewn"], f.binding),
+            milling: f.milling as f64,
+            collation_marks: f.collation,
+            export_dummy: f.out_dummy,
+        };
+        // creases: what the preset / the detected PDF gives
+        if s.crease == "pdf" {
+            match &self.crease_detected {
+                Some(det) if det.found() => {
+                    s.crease_dir = if det.main_vertical() { "v".into() } else { "h".into() };
+                    s.crease_pos = format_positions(if det.main_vertical() { &det.vertical } else { &det.horizontal });
+                }
+                _ => s.crease_pos.clear(),
+            }
+        } else if s.crease != "custom" {
+            s.crease_pos.clear();
+        }
+        s
+    }
+
+    pub fn sheet_key(&self, ui: &AppWindow) -> String {
+        sheet_keys().get(ui.get_form().sheet as usize).cloned().unwrap_or_default()
+    }
+
+    pub fn apply_settings(&mut self, ui: &AppWindow, s: &Settings, sheet_key: Option<&str>) {
+        self.loading = true;
+        let mut f = ui.get_form();
+        let idx = |list: &[&str], v: &str| list.iter().position(|x| *x == v).map(|i| i as i32);
+        if let Some(i) = idx(&MODES, &s.mode) {
+            f.mode = i;
+        }
+        if let Some(k) = sheet_key {
+            if let Some(i) = sheet_keys().iter().position(|x| x == k) {
+                f.sheet = i as i32;
+            }
+        }
+        f.sheet_w = s.sheet_w as f32;
+        f.sheet_h = s.sheet_h as f32;
+        f.orientation = idx(&["auto", "portrait", "landscape"], &s.orientation).unwrap_or(0);
+        f.margin = s.margin as f32;
+        let manual = s.cols > 0 && s.rows > 0;
+        f.manual = manual;
+        if manual {
+            f.cols = s.cols as f32;
+            f.rows = s.rows as f32;
+        }
+        f.gutter_x = s.gutter_x as f32;
+        f.gutter_y = s.gutter_y as f32;
+        f.rotation = idx(&["auto", "0", "90"], &s.rotation).unwrap_or(0);
+        f.bleed = s.bleed as f32;
+        f.bleed_fill = idx(&["off", "mirror", "stretch"], &s.bleed_fill).unwrap_or(0);
+        f.tile_scale = s.tile_scale as f32;
+        f.tile_overlap = s.tile_overlap as f32;
+        f.assume = s.assume_bleed as f32;
+        f.duplex = s.duplex;
+        f.flip = idx(&["long", "short"], &s.duplex_flip).unwrap_or(0);
+        f.back_or = idx(&["book", "calendar"], &s.back_orientation).unwrap_or(0);
+        f.crop = s.crop_marks;
+        f.mark_off = s.mark_offset as f32;
+        f.mark_len = s.mark_length as f32;
+        f.mark_w = s.mark_weight as f32;
+        f.reg = s.reg_marks;
+        f.slug = s.slug;
+        f.creep = s.creep as f32;
+        f.blanks = idx(&["end", "before_back"], &s.blanks).unwrap_or(0);
+        f.sig_blanks = f.blanks;
+        f.sig_pages = [0i64, 4, 8, 16, 32].iter().position(|v| *v == s.sig_pages).unwrap_or(0) as i32;
+        f.binding = idx(&["perfect", "sewn"], &s.binding).unwrap_or(0);
+        f.milling = s.milling as f32;
+        f.collation = s.collation_marks;
+        f.out_dummy = s.export_dummy;
+        f.crease = idx(&CREASE_PRESETS, &s.crease).unwrap_or(0);
+        f.crease_dir = idx(&["v", "h"], &s.crease_dir).unwrap_or(0);
+        f.crease_pos = ss(if s.crease == "custom" { s.crease_pos.as_str() } else { "" });
+        f.crease_marks = s.crease_marks;
+        f.range = ss(s.page_range.as_str());
+        f.split = s.split_spreads;
+        f.out_print = s.export_print;
+        f.out_layers = s.export_layers;
+        f.out_combined = s.export_combined;
+        f.std = idx(&STD_KEYS, &s.pdf_standard).unwrap_or(0);
+        ui.set_form(f);
+        let icc = if s.icc_profile != "keep" && s.icc_profile != "bundled" && !self.icc_values.contains(&s.icc_profile) {
+            self.add_icc(ui, &s.icc_profile)
+        } else {
+            self.icc_values.iter().position(|v| *v == s.icc_profile).map(|i| i as i32).unwrap_or(0)
+        };
+        let mut f = ui.get_form();
+        f.icc = icc.max(0);
+        ui.set_form(f);
+        self.icc_prev = icc.max(0);
+        self.loading = false;
+        self.sheet_changed(ui);
+    }
+
+    fn load_settings(&mut self, ui: &AppWindow) {
+        let mut s: Settings = self.store.get("settings").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
+        s.page_range.clear();
+        let key = self.store.str("sheet_key", SHEET_PRESETS[0].0);
+        self.apply_settings(ui, &s, Some(&key));
+    }
+
+    pub fn store_settings(&mut self, ui: &AppWindow) {
+        let s = self.read_settings(ui);
+        let key = self.sheet_key(ui);
+        self.store.set("settings", serde_json::to_value(&s).unwrap_or_default());
+        self.store.set("sheet_key", key);
+        let d = self.last_dir.clone();
+        self.store.set("last_dir", d);
+    }
+
+    pub fn sheet_changed(&mut self, ui: &AppWindow) {
+        let key = self.sheet_key(ui);
+        if let Some((_, w, h)) = SHEET_PRESETS.iter().find(|p| p.0 == key) {
+            let mut f = ui.get_form();
+            f.sheet_w = *w as f32;
+            f.sheet_h = *h as f32;
+            ui.set_form(f);
+        }
+        self.changed(ui);
+    }
+
+    // ------------------------------------------------------------ changes
+
+    pub fn changed(&mut self, ui: &AppWindow) {
+        if self.loading {
+            return;
+        }
+        self.update_visibility(ui);
+        self.sync_job(ui);
+        let weak = self.ui.clone();
+        self.timer.start(slint::TimerMode::SingleShot, std::time::Duration::from_millis(180), move || {
+            if let Some(ui) = weak.upgrade() {
+                with_app(|a| a.refresh(&ui));
+            }
+        });
+    }
+
+    fn update_visibility(&mut self, ui: &AppWindow) {
+        let f = ui.get_form();
+        let mode = MODES.get(f.mode as usize).copied().unwrap_or("repeat");
+        let mut st = ui.get_st();
+        let sig = mode == "signatures";
+        st.milling_visible = f.binding == 0;
+        st.dummy_enabled = mode == "booklet" || sig;
+        st.mode_hint = ss(t(&format!("mode_hint_{mode}")));
+        let booklet = mode == "booklet" || sig;
+        let tile = mode == "tile";
+        let gang = mode == "gang";
+        st.range_enabled = !gang;
+        if gang {
+            self.ensure_jobs(ui);
+        }
+        st.duplex_enabled = !booklet && !tile;
+        st.duplex_text = ss(if booklet { t("duplex_booklet") } else { t("duplex") });
+        st.two_sided = booklet || f.duplex;
+        st.booklet_like = booklet;
+        let key = self.sheet_key(ui);
+        st.sheet_editable = key == "custom";
+        st.orientation_enabled = key != "fit";
+        if key == "fit" && !f.manual {
+            let mut f2 = ui.get_form();
+            f2.manual = true;
+            ui.set_form(f2);
+        }
+        st.has_layers = !self.layers.is_empty();
+        ui.set_st(st);
+        self.update_crease_panel(ui);
+        self.update_summaries(ui);
+    }
+
+    fn update_summaries(&self, ui: &AppWindow) {
+        let f = ui.get_form();
+        let mut st = ui.get_st();
+        let sep = " · ";
+        let combo = |list: &[SharedString], i: i32| list.get(i as usize).map(|s| s.to_string()).unwrap_or_default();
+        st.s_file = ss(match (&self.path, &self.infos) {
+            (Some(p), Some(infos)) if !infos.is_empty() => {
+                let i0 = &infos[0];
+                format!(
+                    "{}{sep}{}{sep}{} × {} mm",
+                    basename(p),
+                    tf("sum_pages", &[("n", &infos.len())]),
+                    num((to_mm(i0.vis_w) * 10.0).round() / 10.0),
+                    num((to_mm(i0.vis_h) * 10.0).round() / 10.0)
+                )
+            }
+            (Some(p), _) => basename(p),
+            _ => t("no_file"),
+        });
+        let modes: Vec<SharedString> = MODES.iter().map(|m| ss(t(&format!("mode_{m}")))).collect();
+        let rng = f.range.trim().to_string();
+        st.s_mode = ss(combo(&modes, f.mode) + &if !rng.is_empty() && st.range_enabled { format!("{sep}{rng}") } else { String::new() });
+        st.s_gang = ss(tf("sum_jobs", &[("n", &self.jobs.len())]));
+        st.s_booklet = ss(tf("sum_creep", &[("mm", &num(f.creep as f64))]));
+        let sigp = [t("sig_auto"), "4".into(), "8".into(), "16".into(), "32".into()];
+        let bind = [t("binding_perfect"), t("binding_sewn")];
+        st.s_sig = ss(format!("{}{sep}{}", sigp.get(f.sig_pages as usize).cloned().unwrap_or_default(), bind.get(f.binding as usize).cloned().unwrap_or_default()));
+        let tt = if f.tile_target == 0 { t("tile_target_custom") } else { TILE_TARGETS[f.tile_target as usize].0.to_string() };
+        st.s_tile = ss(format!("{tt}{sep}{} %", num(f.tile_scale as f64)));
+        let key = self.sheet_key(ui);
+        let sheet = match key.as_str() {
+            "custom" => format!("{} × {} mm", num(f.sheet_w as f64), num(f.sheet_h as f64)),
+            "fit" => t("sheet_fit"),
+            k => k.to_string(),
+        };
+        let mut parts = vec![sheet];
+        if f.orientation != 0 {
+            parts.push([t("or_auto"), t("or_portrait"), t("or_landscape")][f.orientation as usize].clone());
+        }
+        parts.push(tf("sum_margin", &[("mm", &num(f.margin as f64))]));
+        st.s_sheet = ss(parts.join(sep));
+        let mut parts = vec![if f.manual { t("sum_manual") } else { t("sum_auto") }];
+        if let Some(p) = &self.plan {
+            if p.cols > 0 {
+                parts.push(format!("{} × {}", p.cols, p.rows));
+            }
+        }
+        if f.gutter_x > 0.0 || f.gutter_y > 0.0 {
+            parts.push(tf("sum_gaps", &[("x", &num(f.gutter_x as f64)), ("y", &num(f.gutter_y as f64))]));
+        }
+        st.s_grid = ss(parts.join(sep));
+        let flips = [t("flip_long"), t("flip_short")];
+        st.s_duplex = ss(if !st.duplex_enabled && f.mode == 5 {
+            t("sum_off")
+        } else if f.duplex || !st.duplex_enabled {
+            flips[f.flip as usize].clone()
+        } else {
+            t("sum_off")
+        });
+        let mut parts = vec![format!("{} mm", num(f.bleed as f64))];
+        if f.bleed_fill != 0 {
+            parts.push([t("bleed_fill_off"), t("bleed_fill_mirror"), t("bleed_fill_stretch")][f.bleed_fill as usize].clone());
+        }
+        st.s_bleed = ss(parts.join(sep));
+        let marks: Vec<String> = [("sum_crop", f.crop), ("sum_reg", f.reg), ("sum_slug", f.slug)].iter().filter(|(_, on)| *on).map(|(k, _)| t(k)).collect();
+        st.s_marks = ss(if marks.is_empty() { t("sum_none") } else { marks.join(sep) });
+        let mut cr = t(&format!("crease_{}", CREASE_PRESETS[f.crease as usize]));
+        if f.crease != 0 && !f.crease_pos.trim().is_empty() {
+            cr += &format!("{sep}{} mm", f.crease_pos.trim());
+        }
+        st.s_crease = ss(cr);
+        let names: Vec<String> = self.layers.iter().filter(|e| e.layer.kind != "crease").map(|e| e.layer.display_name()).collect();
+        st.s_layers = ss(if names.is_empty() { t("sum_none") } else { names.join(sep) });
+        let stds: Vec<String> = vec![
+            tf("std_keep", &[("std", &self.profile.as_ref().and_then(|p| p.pdfx.clone()).unwrap_or_else(|| t("src_no_std")))]),
+            t("std_none"),
+            "PDF/X-1a:2001".into(),
+            "PDF/X-1a:2003".into(),
+            "PDF/X-3:2002".into(),
+            "PDF/X-3:2003".into(),
+            "PDF/X-4".into(),
+        ];
+        st.s_export = ss(stds.get(f.std as usize).cloned().unwrap_or_default());
+        ui.set_st(st);
+    }
+
+    // ------------------------------------------------------------ job presets
+
+    pub fn job_chosen(&mut self, ui: &AppWindow, index: i32) {
+        let Some(p) = self.job_at(index) else { return };
+        let mut s = p.to_settings();
+        s.page_range = ui.get_form().range.to_string();
+        self.apply_settings(ui, &s, Some(&p.sheet_key));
+        self.crease_key = None;
+        self.changed(ui);
+        let name = if p.builtin.is_empty() { p.name.clone() } else { t(&p.builtin) };
+        self.status(ui, &tf("job_applied", &[("name", &name)]), 6);
+    }
+
+    fn sync_job(&self, ui: &AppWindow) {
+        let cur = self.read_settings(ui);
+        let key = self.sheet_key(ui);
+        let n = 1 + presets::builtins().len() + self.job_presets.len();
+        let mut m = 0;
+        for i in 1..n as i32 {
+            if let Some(p) = self.job_at(i) {
+                if p.sheet_key == key && presets::same(&p.to_settings(), &cur) {
+                    m = i;
+                    break;
+                }
+            }
+        }
+        if ui.get_job_index() != m {
+            ui.set_job_index(m);
+        }
+    }
+
+    pub fn store_jobs(&mut self, ui: &AppWindow) {
+        let t = presets::dumps(&self.job_presets);
+        self.store.set("job_presets", t);
+        self.fill_job_combo(ui);
+        self.sync_job(ui);
+    }
+
+    pub fn current_user_preset_name(&self, ui: &AppWindow) -> String {
+        match self.job_at(ui.get_job_index()) {
+            Some(p) if p.builtin.is_empty() => p.name,
+            _ => String::new(),
+        }
+    }
+
+    pub fn save_job_preset(&mut self, ui: &AppWindow, name: &str) {
+        let name = name.trim();
+        if name.is_empty() {
+            return;
+        }
+        let new = presets::from_settings(name, &self.read_settings(ui), &self.sheet_key(ui));
+        if let Some(i) = self.job_presets.iter().position(|p| p.name == name) {
+            if !crate::dialogs::ask(&tf("job_overwrite", &[("name", &name)])) {
+                return;
+            }
+            self.job_presets[i] = new;
+        } else {
+            self.job_presets.push(new);
+        }
+        self.store_jobs(ui);
+        self.status(ui, &tf("job_saved", &[("name", &name)]), 6);
+    }
+
+    // ------------------------------------------------------------ status line
+
+    pub fn status(&mut self, ui: &AppWindow, text: &str, secs: u64) {
+        ui.set_status(ss(text));
+        let weak = self.ui.clone();
+        self.status_timer.start(slint::TimerMode::SingleShot, std::time::Duration::from_secs(secs.max(1)), move || {
+            if let Some(ui) = weak.upgrade() {
+                ui.set_status(ss(""));
+            }
+        });
+    }
+
+    // ------------------------------------------------------------ files
+
+    pub fn open_file(&mut self, ui: &AppWindow, path: &str) {
+        let doc = match open_pdf(path) {
+            Ok(d) => d,
+            Err(e) => {
+                crate::dialogs::warn(&e.0);
+                return;
+            }
+        };
+        let doc = Arc::new(doc);
+        self.src = Some(doc.clone());
+        self.path = Some(path.to_string());
+        if let Some(d) = Path::new(path).parent() {
+            self.last_dir = d.to_string_lossy().into_owned();
+        }
+        self.add_recent(path);
+        self.fill_recent(ui);
+        self.infos = None;
+        self.infos_key = None;
+        self.crease_key = None;
+        self.reset_jobs();
+        self.layers.clear();
+        self.gang_active = false;
+        if let Some(p) = &self.preview {
+            p.send(Request::Clear);
+        }
+        self.profile = Some(detect_profile(&doc));
+        let f = scan(&doc, None);
+        self.findings = Some(f.clone());
+        self.main_findings = Some(f);
+        self.side_idx = 0;
+        self.view.fit = true;
+        self.view.zoom = 1.0;
+        let mut form = ui.get_form();
+        form.range = ss("");
+        ui.set_form(form);
+        self.describe_source(ui);
+        self.rebuild_layer_rows(ui);
+        self.refresh(ui);
+    }
+
+    fn describe_source(&mut self, ui: &AppWindow) {
+        let (Some(doc), Some(path), Some(pr)) = (&self.src, &self.path, &self.profile) else { return };
+        let raw = match analyze(doc, 0.0, false) {
+            Ok(r) => r,
+            Err(e) => {
+                ui.set_file_lines(model(vec![FileLine { text: ss(e.0), bold: false, gray: false }]));
+                return;
+            }
+        };
+        let spreads = spread_pages(&raw);
+        let mut st = ui.get_st();
+        st.show_split = !spreads.is_empty();
+        ui.set_st(st);
+        let p = if spreads.is_empty() {
+            raw[0].clone()
+        } else {
+            raw.iter().cloned().fold(raw[0].clone(), |a, b| if b.vis_w < a.vis_w { b } else { a })
+        };
+        let pages_txt = if !spreads.is_empty() {
+            tf("src_spreads", &[("n", &(raw.len() + spreads.len())), ("pdf", &raw.len()), ("s", &spreads.len())])
+        } else {
+            let n = raw.len();
+            tf(if n == 1 { "src_page_one" } else if n < 5 { "src_pages_few" } else { "src_pages" }, &[("n", &n)])
+        };
+        let trim = if p.has_trim { t("src_trim_ok") } else { t("src_trim_no") };
+        let std = pr.pdfx.clone().or(pr.pdfa.clone()).unwrap_or_else(|| t("src_no_std"));
+        let intent = pr.pdfx_intent().map(|o| o.label()).unwrap_or_else(|| t("src_no_intent"));
+        let app = pr.app();
+        let mut lines = vec![
+            FileLine { text: ss(basename(path)), bold: true, gray: false },
+            FileLine { text: ss(format!("{pages_txt} · {:.1} × {:.1} mm", to_mm(p.vis_w), to_mm(p.vis_h))), bold: false, gray: false },
+            FileLine { text: ss(format!("{trim} · {}", tf("src_bleed", &[("mm", &format!("{:.1}", to_mm(p.bleed_avail)))]))), bold: false, gray: false },
+            FileLine { text: ss(format!("{std} · {intent} · PDF {}", pr.pdf_version)), bold: false, gray: false },
+        ];
+        if !app.is_empty() {
+            lines.push(FileLine { text: ss(tf("src_made", &[("app", &app)])), bold: false, gray: true });
+        }
+        ui.set_file_lines(model(lines));
+        ui.set_std_keep_name(ss(pr.pdfx.clone().unwrap_or_else(|| t("src_no_std"))));
+        let cur = ui.get_form().icc;
+        self.fill_icc(ui);
+        let mut f = ui.get_form();
+        f.icc = cur;
+        ui.set_form(f);
+    }
+
+    // ------------------------------------------------------------ gang run
+
+    fn reset_jobs(&mut self) {
+        self.jobs.clear();
+        self.gang = None;
+    }
+
+    fn ensure_jobs(&mut self, ui: &AppWindow) {
+        if let (Some(doc), Some(path)) = (&self.src, &self.path) {
+            if self.jobs.is_empty() {
+                self.jobs.push(Job { path: path.clone(), doc: doc.clone(), qty: 100, main: true });
+                self.rebuild_job_rows(ui);
+            }
+        }
+    }
+
+    pub fn rebuild_job_rows(&self, ui: &AppWindow) {
+        let rows: Vec<JobRow> = self
+            .jobs
+            .iter()
+            .enumerate()
+            .map(|(i, j)| JobRow { letter: ss(gang_letter(i)), name: ss(basename(&j.path)), qty: j.qty as i32, main: j.main })
+            .collect();
+        ui.set_jobs(model(rows));
+    }
+
+    pub fn add_jobs(&mut self, ui: &AppWindow, paths: Vec<String>) {
+        if self.src.is_none() {
+            crate::dialogs::info(&t("drop_here"));
+            return;
+        }
+        self.ensure_jobs(ui);
+        for p in paths {
+            match open_pdf(&p) {
+                Ok(d) => {
+                    let qty = self.jobs[0].qty;
+                    self.jobs.push(Job { path: p, doc: Arc::new(d), qty, main: false });
+                }
+                Err(e) => crate::dialogs::warn(&e.0),
+            }
+        }
+        self.rebuild_job_rows(ui);
+        self.changed(ui);
+    }
+
+    pub fn job_qty(&mut self, ui: &AppWindow, i: usize, v: usize) {
+        if let Some(j) = self.jobs.get_mut(i) {
+            j.qty = v.max(1);
+        }
+        self.changed(ui);
+    }
+
+    pub fn job_remove(&mut self, ui: &AppWindow, i: usize) {
+        if i < self.jobs.len() && !self.jobs[i].main {
+            self.jobs.remove(i);
+        }
+        self.rebuild_job_rows(ui);
+        self.changed(ui);
+    }
+
+    /// Merges the jobs (their first one or two pages) into one PDF, so preview, export and
+    /// preflight work with a single source (written to a temporary file for pdfium).
+    fn gang_build(&mut self, s: &Settings) -> Result<Vec<GangJob>, ImposeError> {
+        let key: Vec<String> = self.jobs.iter().map(|j| format!("{}#{:p}", j.path, Arc::as_ptr(&j.doc))).collect();
+        let stale = self.gang.as_ref().is_none_or(|g| g.key != key || g.assume != s.assume_bleed);
+        if stale {
+            let mut out = Document::with_version("1.6");
+            let pages_id = out.new_object_id();
+            let mut kids = vec![];
+            let mut pages = vec![];
+            for j in &self.jobs {
+                let start = kids.len();
+                let ids = page_ids(&j.doc);
+                let mut cp = Copier::new(&j.doc);
+                for pid in ids.iter().take(2) {
+                    let Ok(pd) = j.doc.get_dictionary(*pid) else { continue };
+                    let mut nd = cp.copy_dict(&mut out, pd);
+                    for k in [&b"MediaBox"[..], b"CropBox", b"Rotate", b"Resources"] {
+                        if !nd.has(k) {
+                            if let Some(v) = inherited(&j.doc, *pid, k) {
+                                let v = cp.copy(&mut out, &v.clone());
+                                nd.set(k.to_vec(), v);
+                            }
+                        }
+                    }
+                    nd.set("Parent", Object::Reference(pages_id));
+                    nd.remove(b"Annots");
+                    kids.push(Object::Reference(out.add_object(nd)));
+                }
+                pages.push((start..kids.len()).collect());
+            }
+            let mut pd = Dictionary::new();
+            pd.set("Type", Object::Name(b"Pages".to_vec()));
+            pd.set("Count", Object::Integer(kids.len() as i64));
+            pd.set("Kids", Object::Array(kids));
+            out.objects.insert(pages_id, Object::Dictionary(pd));
+            let mut cat = Dictionary::new();
+            cat.set("Type", Object::Name(b"Catalog".to_vec()));
+            cat.set("Pages", Object::Reference(pages_id));
+            let cat = out.add_object(cat);
+            out.trailer.set("Root", Object::Reference(cat));
+            let path = std::env::temp_dir().join(format!("imprimo-gang-{}.pdf", std::process::id()));
+            out.save(&path).map_err(|e| ImposeError(e.to_string()))?;
+            if let Some(p) = &self.preview {
+                p.send(Request::Clear);
+            }
+            let infos = Arc::new(analyze(&out, s.assume_bleed, false)?);
+            let findings = scan(&out, None);
+            self.gang = Some(Gang { key, assume: s.assume_bleed, doc: Arc::new(out), path, pages, infos, findings });
+        }
+        let g = self.gang.as_ref().unwrap();
+        Ok(self.jobs.iter().zip(&g.pages).map(|(j, pg)| GangJob { name: basename(&j.path), pages: pg.clone(), qty: j.qty }).collect())
+    }
+
+    fn gang_job_of(&self, page: usize) -> Option<usize> {
+        self.gang.as_ref()?.pages.iter().position(|p| p.contains(&page))
+    }
+
+    fn hark(n: usize) -> String {
+        if n == 1 {
+            t("sheets_1")
+        } else if (2..=4).contains(&n) {
+            t("sheets_2")
+        } else {
+            t("sheets_5")
+        }
+    }
+
+    fn update_gang_info(&self, ui: &AppWindow) {
+        let mut st = ui.get_st();
+        st.gang_info = ss("");
+        if let (true, Some(p)) = (self.gang_active, &self.plan) {
+            if !p.gang.is_empty() {
+                let slots = |k: usize| {
+                    let form = if k == 1 {
+                        "1"
+                    } else if (2..=4).contains(&(k % 100)) && !(12..=14).contains(&(k % 100)) {
+                        "2"
+                    } else {
+                        "5"
+                    };
+                    tf(&format!("gang_slots_{form}"), &[("k", &k)])
+                };
+                let mut rows = vec![];
+                for (i, (_n, qty, k, made)) in p.gang.iter().enumerate() {
+                    let extra = if made > qty { format!(" (+{})", made - qty) } else { String::new() };
+                    rows.push(strip_tags(&tf("gang_row", &[("l", &gang_letter(i)), ("slots", &slots(*k)), ("made", made), ("extra", &extra)])));
+                }
+                let n = p.n_sheets;
+                rows.push(tf("gang_total", &[("sheets", &format!("{n} {}", Self::hark(n))), ("slots", &slots(p.per_sheet))]));
+                st.gang_info = ss(rows.join("\n"));
+            }
+        }
+        ui.set_st(st);
+    }
+
+    // ------------------------------------------------------------ poster
+
+    pub fn tile_target_chosen(&mut self, ui: &AppWindow, index: i32) {
+        let Some((key, tw, th)) = TILE_TARGETS.get(index as usize).copied() else { return };
+        if key == "custom" {
+            return;
+        }
+        let Some(infos) = &self.infos else { return };
+        let f = ui.get_form();
+        let rf = parse_range(&f.range, infos.len()).ok().and_then(|r| r.first().cloned()).map(|i| &infos[i]).unwrap_or(&infos[0]);
+        let (w, h) = (to_mm(rf.vis_w), to_mm(rf.vis_h));
+        let (tw, th) = if (w > h) != (tw > th) { (th, tw) } else { (tw, th) };
+        let mut f = ui.get_form();
+        f.tile_scale = (((tw / w).min(th / h) * 1000.0).round() / 10.0) as f32;
+        ui.set_form(f);
+        self.changed(ui);
+    }
+
+    fn update_tile_info(&self, ui: &AppWindow, s: &Settings) {
+        let Some(p) = &self.plan else { return };
+        if s.mode != "tile" {
+            return;
+        }
+        let k = s.tile_scale / 100.0;
+        let (pw, ph) = (to_mm(p.page_w) * k, to_mm(p.page_h) * k);
+        let mut st = ui.get_st();
+        st.tile_info = ss(strip_tags(&tf(
+            "tile_info",
+            &[
+                ("c", &p.cols),
+                ("r", &p.rows),
+                ("n", &(p.cols * p.rows)),
+                ("w", &format!("{pw:.0}")),
+                ("h", &format!("{ph:.0}")),
+                ("sw", &format!("{:.0}", to_mm(p.sheet_w))),
+                ("sh", &format!("{:.0}", to_mm(p.sheet_h))),
+            ],
+        )));
+        ui.set_st(st);
+        let (big, small) = (pw.max(ph), pw.min(ph));
+        let mut idx = 0;
+        for (j, (_, tw, th)) in TILE_TARGETS.iter().enumerate().skip(1) {
+            let (tb, ts) = (tw.max(*th), tw.min(*th));
+            if big <= tb + 1.0 && small <= ts + 1.0 && ((big - tb).abs() < 1.0 || (small - ts).abs() < 1.0) {
+                idx = j as i32;
+                break;
+            }
+        }
+        let mut f = ui.get_form();
+        if f.tile_target != idx {
+            f.tile_target = idx;
+            ui.set_form(f);
+        }
+    }
+
+    // ------------------------------------------------------------ creasing
+
+    fn crease_entry(&self) -> Option<&LayerEntry> {
+        self.layers.iter().find(|e| e.layer.kind == "crease")
+    }
+
+    fn detect_creases(&mut self) {
+        let key = (self.path.clone(), self.crease_entry().map(|e| e.layer.path.clone()));
+        if Some(&key) == self.crease_key.as_ref() {
+            return;
+        }
+        self.crease_key = Some(key);
+        self.crease_detected = None;
+        self.crease_from_print = false;
+        if let Some(ce) = self.crease_entry() {
+            self.crease_detected = Some(detect_any(&ce.doc, &ce.infos));
+        } else if let (Some(doc), Some(infos)) = (&self.src, &self.infos) {
+            let d = detect_any(doc, infos);
+            self.crease_from_print = d.found();
+            self.crease_detected = Some(d);
+        }
+    }
+
+    pub fn choose_crease_pdf(&mut self, ui: &AppWindow) {
+        if self.src.is_none() {
+            crate::dialogs::info(&t("drop_here"));
+            return;
+        }
+        let Some(path) = crate::dialogs::open_pdf(&t("crease_pick_title"), &self.last_dir) else { return };
+        match self.load_layer(ui, &path, "crease") {
+            Ok(e) => self.set_crease_entry(ui, e),
+            Err(e) => crate::dialogs::warn(&e),
+        }
+    }
+
+    fn set_crease_entry(&mut self, ui: &AppWindow, mut entry: LayerEntry) {
+        if entry.infos.len() == 1 && self.src.as_ref().is_some_and(|d| page_ids(d).len() > 1) {
+            entry.layer.pages = "first".into();
+        }
+        self.layers.retain(|e| e.layer.kind != "crease");
+        self.layers.push(entry);
+        self.crease_key = None;
+        let mut f = ui.get_form();
+        f.crease = CREASE_PRESETS.iter().position(|p| *p == "pdf").unwrap() as i32;
+        ui.set_form(f);
+        self.rebuild_layer_rows(ui);
+        self.changed(ui);
+    }
+
+    pub fn remove_crease_pdf(&mut self, ui: &AppWindow) {
+        self.layers.retain(|e| e.layer.kind != "crease");
+        self.crease_key = None;
+        self.changed(ui);
+    }
+
+    fn update_crease_panel(&mut self, ui: &AppWindow) {
+        let f = ui.get_form();
+        let preset = CREASE_PRESETS[f.crease as usize];
+        let mode = MODES[f.mode as usize];
+        let booklet = mode == "booklet" || mode == "signatures";
+        let on = preset != "off" && !booklet;
+        let from_pdf = on && preset == "pdf";
+        let det = if from_pdf { self.crease_detected.clone() } else { None };
+        let found = det.as_ref().is_some_and(|d| d.found());
+        let ce_path = self.crease_entry().map(|e| e.layer.path.clone());
+        let mut st = ui.get_st();
+        st.crease_enabled = !booklet;
+        st.crease_from_pdf = from_pdf;
+        st.crease_rows = !from_pdf || found;
+        st.crease_dir_enabled = on && preset != "pdf";
+        st.crease_pos_enabled = on && preset == "custom";
+        st.crease_marks_enabled = on && (!from_pdf || found);
+        if from_pdf {
+            st.crease_src = ss(match (&ce_path, found) {
+                (Some(p), _) => basename(p),
+                (None, true) => t("crease_src_print"),
+                _ => "–".into(),
+            });
+            st.crease_pick = ss(if ce_path.is_some() { t("crease_change") } else { t("crease_pick") });
+            st.crease_has_file = ce_path.is_some();
+        }
+        let mut msg = vec![];
+        if booklet {
+            msg.push(t("crease_booklet"));
+        } else if from_pdf {
+            if let (true, Some(d)) = (found, &det) {
+                let n = if d.main_vertical() { d.vertical.len() } else { d.horizontal.len() };
+                let spot = if d.spot.is_empty() { "Crease".to_string() } else { d.spot.clone() };
+                msg.push(tf("crease_found_n", &[("n", &n), ("spot", &spot)]));
+                if !d.vertical.is_empty() && !d.horizontal.is_empty() {
+                    msg.push(t("crease_both_dirs"));
+                }
+                if self.crease_from_print {
+                    msg.push(t("crease_in_print_warn"));
+                }
+            } else if let Some(p) = &ce_path {
+                msg.push(tf("crease_none_file", &[("file", &basename(p))]));
+            } else {
+                msg.push(t("crease_none_print"));
+            }
+        }
+        ui.set_st(st);
+        let mut form = ui.get_form();
+        if on && preset != "custom" {
+            let (mut vals, mut vertical) = (vec![], true);
+            if let Some(p) = &self.plan {
+                if let Some(spec) = crease_spec(&self.read_settings(ui), p.page_w, p.page_h) {
+                    vals = spec.positions;
+                    vertical = spec.vertical;
+                }
+            }
+            form.crease_pos = ss(format_positions(&vals));
+            if preset == "pdf" {
+                form.crease_dir = if vertical { 0 } else { 1 };
+            }
+        } else if !on && preset != "custom" {
+            form.crease_pos = ss("");
+        }
+        ui.set_form(form);
+        if on {
+            if let Some(p) = &self.plan {
+                if let Some(spec) = crease_spec(&self.read_settings(ui), p.page_w, p.page_h) {
+                    if !spec.rejected.is_empty() {
+                        msg.push(tf("crease_outside", &[("pos", &format_positions(&spec.rejected))]));
+                    }
+                }
+            }
+            if preset == "custom" {
+                if let Err(tok) = parse_positions(&ui.get_form().crease_pos) {
+                    msg.push(tf("crease_bad", &[("tok", &tok)]));
+                }
+            }
+        }
+        let mut st = ui.get_st();
+        st.crease_status = ss(msg.join("\n"));
+        ui.set_st(st);
+    }
+
+    // ------------------------------------------------------------ layers
+
+    fn load_layer(&self, ui: &AppWindow, path: &str, kind: &str) -> Result<LayerEntry, String> {
+        let doc = open_pdf(path).map_err(|e| e.0)?;
+        let s = self.read_settings(ui);
+        let infos = analyze(&doc, s.assume_bleed, s.split_spreads).map_err(|e| e.0)?;
+        let findings = scan(&doc, None);
+        let kind = if kind.is_empty() { guess_kind(path, findings.spots.keys().map(|s| s.as_str())) } else { kind.to_string() };
+        let layer = Layer::new(path, &kind);
+        Ok(LayerEntry { layer, doc: Arc::new(doc), infos: Arc::new(infos), findings })
+    }
+
+    pub fn add_layer(&mut self, ui: &AppWindow) {
+        if self.src.is_none() {
+            crate::dialogs::info(&t("drop_here"));
+            return;
+        }
+        let Some(path) = crate::dialogs::open_pdf(&t("layer_dialog"), &self.last_dir) else { return };
+        let mut e = match self.load_layer(ui, &path, "") {
+            Ok(e) => e,
+            Err(err) => {
+                crate::dialogs::warn(&tf("cant_open", &[("err", &err)]));
+                return;
+            }
+        };
+        if e.layer.kind == "crease" {
+            // crease lines are not a printed layer – they belong to the Creasing section
+            self.set_crease_entry(ui, e);
+            ui.set_sec11(true);
+            self.status(ui, &t("crease_moved"), 8);
+            return;
+        }
+        if e.infos.len() == 1 && self.src.as_ref().is_some_and(|d| page_ids(d).len() > 1) {
+            e.layer.pages = "first".into();
+        }
+        self.layers.push(e);
+        self.rebuild_layer_rows(ui);
+        self.changed(ui);
+    }
+
+    fn printed_layers(&self) -> Vec<usize> {
+        self.layers.iter().enumerate().filter(|(_, e)| e.layer.kind != "crease").map(|(i, _)| i).collect()
+    }
+
+    pub fn layer_changed(&mut self, ui: &AppWindow, row: usize, d: LayerData) {
+        let Some(&i) = self.printed_layers().get(row) else { return };
+        let first_spot = self.layers[i].findings.spots.keys().next().cloned().unwrap_or_default();
+        let ly = &mut self.layers[i].layer;
+        let new_kind = LAYER_COMBO.get(d.kind as usize).copied().unwrap_or("varnish").to_string();
+        if new_kind != ly.kind {
+            // follow the defaults of the new type unless the user changed the position
+            let old_def = LAYER_KINDS.iter().find(|k| k.0 == ly.kind).map(|k| k.2).unwrap_or("above");
+            if ly.position == old_def {
+                ly.position = LAYER_KINDS.iter().find(|k| k.0 == new_kind).map(|k| k.2).unwrap_or("above").to_string();
+            }
+            ly.kind = new_kind;
+        } else {
+            ly.position = if d.pos == 1 { "below".into() } else { "above".into() };
+        }
+        ly.spot = if d.spot_auto { String::new() } else if d.spot.trim().is_empty() { ly.spot.clone() } else { d.spot.trim().to_string() };
+        if !d.spot_auto && ly.spot.is_empty() {
+            ly.spot = first_spot;
+        }
+        ly.overprint = d.overprint;
+        ly.pages = if d.pages == 1 { "first".into() } else { "same".into() };
+        ly.visible = d.visible;
+        self.rebuild_layer_rows(ui);
+        self.changed(ui);
+    }
+
+    pub fn layer_removed(&mut self, ui: &AppWindow, row: usize) {
+        if let Some(&i) = self.printed_layers().get(row) {
+            self.layers.remove(i);
+        }
+        self.rebuild_layer_rows(ui);
+        self.changed(ui);
+    }
+
+    fn rebuild_layer_rows(&self, ui: &AppWindow) {
+        let sel = self.selected_pages(ui, true);
+        let rows: Vec<LayerData> = self
+            .layers
+            .iter()
+            .filter(|e| e.layer.kind != "crease")
+            .map(|e| {
+                let ly = &e.layer;
+                let checks = evaluate_layer(&e.findings, ly, &e.infos, self.infos.as_deref().map(|v| v.as_slice()).unwrap_or(&[]), &sel);
+                LayerData {
+                    title: ss(format!("{} · {}", ly.display_name(), basename(&ly.path))),
+                    kind: LAYER_COMBO.iter().position(|k| *k == ly.kind).unwrap_or(0) as i32,
+                    spot_auto: ly.spot.is_empty(),
+                    spot: ss(ly.spot.as_str()),
+                    spots: model(e.findings.spots.keys().map(|s| ss(s.as_str())).collect()),
+                    pos: if ly.position == "below" { 1 } else { 0 },
+                    overprint: ly.overprint,
+                    pages: if ly.pages == "first" { 1 } else { 0 },
+                    visible: ly.visible,
+                    checks: model(checks.into_iter().map(|(l, t)| CheckItem { level: ss(l.as_str()), text: ss(t) }).collect()),
+                }
+            })
+            .collect();
+        ui.set_layers(model(rows));
+    }
+
+    // ------------------------------------------------------------ grid picker
+
+    pub fn manual_toggled(&mut self, ui: &AppWindow, on: bool) {
+        if on && !self.loading {
+            if let Some(p) = &self.plan {
+                if p.cols > 0 {
+                    let mut f = ui.get_form();
+                    f.cols = p.cols as f32;
+                    f.rows = p.rows as f32;
+                    ui.set_form(f);
+                }
+            }
+        }
+        self.changed(ui);
+    }
+
+    pub fn picked(&mut self, ui: &AppWindow, c: i32, r: i32) {
+        let mut f = ui.get_form();
+        f.cols = c as f32;
+        f.rows = r as f32;
+        f.manual = true;
+        ui.set_form(f);
+        self.changed(ui);
+    }
+
+    pub fn picker_hover(&mut self, ui: &AppWindow, c: i32, r: i32) {
+        let mut st = ui.get_st();
+        if c > 0 && r > 0 {
+            st.picker_label = ss(strip_tags(&tf("picker_hover", &[("c", &c), ("r", &r), ("n", &(c * r))])));
+            ui.set_st(st);
+        } else {
+            ui.set_st(st);
+            self.layout_label(ui);
+        }
+    }
+
+    fn layout_label(&self, ui: &AppWindow) {
+        let mut st = ui.get_st();
+        let mode = MODES[ui.get_form().mode as usize];
+        st.picker_label = ss(match &self.plan {
+            Some(p) if mode != "booklet" && mode != "signatures" => {
+                let mut txt = strip_tags(&tf("layout_result", &[("c", &p.cols), ("r", &p.rows), ("n", &p.per_sheet)]));
+                if let Some((c, r)) = p.cap {
+                    txt += &format!("\n{}", strip_tags(&tf("layout_cap", &[("c", &c), ("r", &r)])));
+                }
+                txt
+            }
+            _ => strip_tags(&t("picker_hint")),
+        });
+        ui.set_st(st);
+    }
+
+    fn update_picker(&self, ui: &AppWindow) {
+        let (w, h) = (350.0f64, 190.0f64); // picker area in the panel (logical px)
+        let mode = MODES[ui.get_form().mode as usize];
+        let (sheet, cell, gap, cap, sel) = match &self.plan {
+            Some(p) if mode != "booklet" && mode != "signatures" && p.cols > 0 => {
+                let (cw, ch) = if p.rot != 0 { (p.page_h, p.page_w) } else { (p.page_w, p.page_h) };
+                let (sheet, cap) = match p.cap {
+                    Some(c) => (Some((p.sheet_w, p.sheet_h)), c),
+                    None => (None, ((p.cols + 1).max(6), (p.rows + 1).max(6))),
+                };
+                (sheet, (cw, ch), p.gutter, cap, (p.cols, p.rows))
+            }
+            _ => (None, (85.0, 55.0), (0.0, 0.0), (0, 0), (0, 0)),
+        };
+        let (cols, rows) = cap;
+        let mut cells = vec![];
+        if cols > 0 && rows > 0 {
+            let (cw, ch) = cell;
+            let (gx, gy) = gap;
+            let bw = cols as f64 * cw + (cols as f64 - 1.0) * gx;
+            let bh = rows as f64 * ch + (rows as f64 - 1.0) * gy;
+            let (sw, sh) = sheet.unwrap_or((bw * 1.15, bh * 1.15));
+            let (aw, ah) = (w - 16.0, h - 16.0);
+            let k = (aw / sw).min(ah / sh);
+            let (pw, ph) = (sw * k, sh * k);
+            let sx = 8.0 + (aw - pw) / 2.0;
+            let sy = 8.0 + (ah - ph) / 2.0;
+            let bx = sx + (pw - bw * k) / 2.0;
+            let by = sy + (ph - bh * k) / 2.0;
+            for r in 0..rows {
+                for c in 0..cols {
+                    cells.push(PickCell {
+                        x: (bx + c as f64 * (cw + gx) * k) as f32,
+                        y: (by + r as f64 * (ch + gy) * k) as f32,
+                        w: (cw * k) as f32,
+                        h: (ch * k) as f32,
+                        c: c as i32,
+                        r: r as i32,
+                    });
+                }
+            }
+            ui.set_pick_sheet_x(sx as f32);
+            ui.set_pick_sheet_y(sy as f32);
+            ui.set_pick_sheet_w(pw as f32);
+            ui.set_pick_sheet_h(ph as f32);
+        } else {
+            ui.set_pick_sheet_w(0.0);
+            ui.set_pick_sheet_h(0.0);
+        }
+        ui.set_pick_sheet_solid(sheet.is_some());
+        ui.set_pick_cells(model(cells));
+        ui.set_pick_sel_c(sel.0 as i32);
+        ui.set_pick_sel_r(sel.1 as i32);
+        if let Some(p) = &self.plan {
+            if !ui.get_form().manual && p.cols > 0 {
+                let mut f = ui.get_form();
+                f.cols = p.cols as f32;
+                f.rows = p.rows as f32;
+                ui.set_form(f);
+            }
+        }
+        self.layout_label(ui);
+    }
+
+    // ------------------------------------------------------------ refresh
+
+    pub fn refresh(&mut self, ui: &AppWindow) {
+        self.update_visibility(ui);
+        self.sync_job(ui);
+        let Some(src) = self.src.clone() else {
+            self.plan = None;
+            self.update_nav(ui);
+            self.update_picker(ui);
+            ui.set_preview_message(ss(t("drop_here")));
+            return;
+        };
+        let mut s = self.read_settings(ui);
+        let res: Result<Plan, ImposeError> = (|| {
+            let mut gang = None;
+            if s.mode == "gang" {
+                self.ensure_jobs(ui);
+                gang = Some(self.gang_build(&s)?);
+                let g = self.gang.as_ref().unwrap();
+                self.infos = Some(g.infos.clone());
+                self.infos_key = None;
+                self.findings = Some(g.findings.clone());
+                self.gang_active = true;
+            } else if self.gang_active {
+                self.gang_active = false;
+                self.infos = None;
+                self.findings = self.main_findings.clone();
+            }
+            let key = ((s.assume_bleed * 1000.0) as u64, s.split_spreads);
+            if !self.gang_active && (self.infos.is_none() || self.infos_key != Some(key)) {
+                self.infos = Some(Arc::new(analyze(&src, s.assume_bleed, s.split_spreads)?));
+                self.infos_key = Some(key);
+                for e in self.layers.iter_mut() {
+                    if let Ok(i) = analyze(&e.doc, s.assume_bleed, s.split_spreads) {
+                        e.infos = Arc::new(i);
+                    }
+                }
+            }
+            if s.crease == "pdf" {
+                self.detect_creases();
+                s = self.read_settings(ui);
+            }
+            build_plan(self.infos.as_ref().unwrap(), &s, gang.as_deref())
+        })();
+        let plan = match res {
+            Ok(p) => p,
+            Err(e) => {
+                self.plan = None;
+                ui.set_preview_message(ss(e.0));
+                ui.set_info_head(ss(""));
+                ui.set_info_tail(ss(""));
+                ui.set_warnings(ss(""));
+                self.update_nav(ui);
+                self.update_picker(ui);
+                return;
+            }
+        };
+        ui.set_preview_message(ss(""));
+        self.side_idx = self.side_idx.min(plan.sides.len().saturating_sub(1));
+        let p = &plan;
+        let harky = Self::hark(p.n_sheets);
+        let head = match s.mode.as_str() {
+            "booklet" => tf("info_booklet", &[("pages", &(p.n_sheets * 4)), ("sheets", &p.n_sheets), ("harky", &harky)]),
+            "signatures" => tf("info_signatures", &[("pages", &p.pages), ("desc", &sig_desc(&p.signatures)), ("sheets", &p.n_sheets), ("harky", &harky)]),
+            _ => tf(
+                "info_grid",
+                &[
+                    ("n", &p.per_sheet),
+                    ("c", &p.cols),
+                    ("r", &p.rows),
+                    ("rot", &if p.rot != 0 { t("info_rot") } else { String::new() }),
+                    ("sheets", &p.n_sheets),
+                    ("harky", &harky),
+                    ("duplex", &if s.duplex { t("info_duplex") } else { String::new() }),
+                ],
+            ),
+        };
+        let tail = tf(
+            "info_tail",
+            &[("w", &format!("{:.1}", to_mm(p.sheet_w))), ("h", &format!("{:.1}", to_mm(p.sheet_h))), ("u", &format!("{:.0}%", p.utilization() * 100.0))],
+        );
+        ui.set_info_head(ss(strip_tags(&head)));
+        ui.set_info_tail(ss(strip_tags(&tail)));
+        ui.set_warnings(ss(p.warnings.iter().map(|w| format!("⚠ {}", strip_tags(w))).collect::<Vec<_>>().join("\n")));
+        self.plan = Some(Arc::new(plan));
+        self.update_crease_panel(ui);
+        self.update_tile_info(ui, &s);
+        self.update_gang_info(ui);
+        self.update_nav(ui);
+        self.update_picker(ui);
+        self.update_preflight(ui, &s);
+        self.update_summaries(ui);
+        self.render_current(ui);
+    }
+
+    fn selected_pages(&self, ui: &AppWindow, logical: bool) -> BTreeSet<usize> {
+        let n = self.infos.as_ref().map(|i| i.len()).or_else(|| self.src.as_ref().map(|d| page_ids(d).len())).unwrap_or(0);
+        let sel = parse_range(&ui.get_form().range, n).unwrap_or_else(|_| (0..n).collect());
+        match (&self.infos, logical) {
+            (Some(infos), false) => sel.iter().filter_map(|i| infos.get(*i)).map(|i| i.pdf_page + 1).collect(),
+            _ => sel.iter().map(|i| i + 1).collect(),
+        }
+    }
+
+    /// (export plan, [(level, text)]) for the current settings.
+    pub fn check(&self, ui: &AppWindow, s: &Settings) -> Option<(imprimo_core::export::ExportPlan, Vec<(Level, String)>)> {
+        let prof = self.profile.as_ref()?;
+        let ex = resolve_export(s, prof);
+        let src_id = prof.pdfx_intent().map(|o| {
+            if !o.identifier.is_empty() { o.identifier.clone() } else { o.icc.as_ref().map(|i| i.condition_id()).unwrap_or_default() }
+        });
+        let mut items: Vec<(Level, String)> = ex.warnings.iter().map(|w| (Level::Warn, w.clone())).collect();
+        let f = self.findings.as_ref()?;
+        let out_id = if ex.intent.as_deref() == Some("icc") { ex.intent_id.clone() } else { None };
+        items.extend(evaluate(f, ex.family.as_deref(), &self.selected_pages(ui, false), src_id.as_deref(), out_id.as_deref(), prof.encrypted));
+        Some((ex, items))
+    }
+
+    fn update_preflight(&self, ui: &AppWindow, s: &Settings) {
+        let mut st = ui.get_st();
+        let Some((ex, mut items)) = self.check(ui, s) else {
+            st.preflight_title = ss("");
+            st.preflight_sub = ss("");
+            ui.set_st(st);
+            ui.set_preflight(model(vec![]));
+            return;
+        };
+        st.preflight_title = ss(match &ex.label {
+            Some(l) => tf("preflight_title", &[("std", l)]),
+            None => t("preflight_title_none"),
+        });
+        st.preflight_sub = ss(if ex.label.is_some() || !ex.icc_desc.is_empty() {
+            format!(
+                "→ {}{}",
+                ex.label.clone().unwrap_or_else(|| t("std_none")),
+                if ex.icc_desc.is_empty() { String::new() } else { format!(" · {}", ex.icc_desc) }
+            )
+        } else {
+            String::new()
+        });
+        ui.set_st(st);
+        if !self.printed_layers().is_empty() && s.export_combined && matches!(ex.family.as_deref(), Some("x1a") | Some("x3")) {
+            items.push((Level::Warn, tf("pf_layers_std", &[("std", &ex.label.clone().unwrap_or_default())])));
+        }
+        ui.set_preflight(model(items.into_iter().map(|(l, t)| CheckItem { level: ss(l.as_str()), text: ss(strip_tags(&t)) }).collect()));
+        self.rebuild_layer_rows(ui);
+    }
+
+    // ------------------------------------------------------------ preview
+
+    fn frame(&self, ui: &AppWindow) -> Option<Frame> {
+        let plan = self.plan.clone()?;
+        let s = self.read_settings(ui);
+        let fill = (s.bleed_fill.clone(), mm(s.bleed.max(0.0)));
+        let main_path = if self.gang_active { self.gang.as_ref()?.path.clone() } else { PathBuf::from(self.path.as_ref()?) };
+        let infos = self.infos.clone()?;
+        let mut sources = vec![];
+        // the crease PDF is drawn as green guides, not as a layer
+        let visible: Vec<&LayerEntry> = if self.gang_active {
+            vec![]
+        } else {
+            self.layers.iter().filter(|e| e.layer.visible && e.layer.kind != "crease").collect()
+        };
+        let lsrc = |e: &LayerEntry| PreviewSource {
+            path: PathBuf::from(&e.layer.path),
+            infos: e.infos.clone(),
+            map: if e.layer.pages == "first" { PageMap::First } else { PageMap::Upto },
+            opacity: 0.6,
+            fill: fill.clone(),
+        };
+        for e in visible.iter().filter(|e| e.layer.position == "below") {
+            sources.push(lsrc(e));
+        }
+        sources.push(PreviewSource { path: main_path, infos, map: PageMap::Same, opacity: 1.0, fill: fill.clone() });
+        for e in visible.iter().filter(|e| e.layer.position != "below") {
+            sources.push(lsrc(e));
+        }
+        Some(Frame { plan, settings: s, sources, guides: ui.get_guides(), filename: self.path.as_deref().map(basename).unwrap_or_default() })
+    }
+
+    pub fn render_current(&mut self, ui: &AppWindow) {
+        let Some(frame) = self.frame(ui) else { return };
+        if self.preview.is_none() {
+            return;
+        }
+        self.token += 1;
+        if self.overview {
+            let n = frame.plan.sides.len();
+            self.layout_thumbs(ui, n);
+            let size = self.thumb_px(ui);
+            if let Some(p) = &self.preview {
+                p.send(Request::Overview { frame, size, token: self.token });
+            }
+        } else {
+            let dpr = ui.window().scale_factor() as f64;
+            let (vw, vh) = (ui.get_view_w() as f64, ui.get_view_h() as f64);
+            if vw < 2.0 || vh < 2.0 {
+                return;
+            }
+            let s2w = self.s2w(ui, dpr);
+            let bg = if ui.global::<crate::Theme>().get_dark() { [0x1d, 0x1e, 0x21] } else { [0x4a, 0x4c, 0x52] };
+            ui.set_busy(true);
+            let Some(preview) = &self.preview else { return };
+            preview.send(Request::Sheet {
+                frame,
+                side: self.side_idx,
+                w: (vw * dpr).round() as u32,
+                h: (vh * dpr).round() as u32,
+                s2w,
+                bg,
+                token: self.token,
+            });
+        }
+        self.zoom_label(ui);
+    }
+
+    fn on_reply(&mut self, ui: &AppWindow, reply: Reply) {
+        match reply {
+            Reply::Sheet { img, token } => {
+                if token == self.token {
+                    ui.set_busy(false);
+                }
+                ui.set_preview(to_image(img));
+            }
+            Reply::Thumb { index, img, token } => {
+                if token != self.token || !self.overview {
+                    return;
+                }
+                if let Some(th) = self.thumbs.get_mut(index) {
+                    th.img = to_image(img);
+                    ui.set_thumbs(model(self.thumbs.clone()));
+                }
+            }
+            Reply::Error(e) => {
+                ui.set_busy(false);
+                ui.set_preview_message(ss(tf("preview_fail", &[("err", &e)])));
+            }
+        }
+    }
+
+    // sheet view: zoom is relative to "fit"; (cx, cy) = the sheet point in the middle
+    fn fit_scale(&self, ui: &AppWindow) -> f64 {
+        let Some(p) = &self.plan else { return 1.0 };
+        let (vw, vh) = (ui.get_view_w() as f64, ui.get_view_h() as f64);
+        let pad = 24.0;
+        ((vw - 2.0 * pad) / p.sheet_w).min((vh - 2.0 * pad) / p.sheet_h).max(0.01)
+    }
+
+    fn scale(&self, ui: &AppWindow) -> f64 {
+        self.fit_scale(ui) * self.view.zoom
+    }
+
+    /// Sheet points → device pixels (y down).
+    fn s2w(&mut self, ui: &AppWindow, dpr: f64) -> Matrix {
+        let Some(p) = self.plan.clone() else { return [1.0, 0.0, 0.0, -1.0, 0.0, 0.0] };
+        if self.view.fit {
+            self.view.cx = p.sheet_w / 2.0;
+            self.view.cy = p.sheet_h / 2.0;
+        }
+        let s = self.scale(ui);
+        let (vw, vh) = (ui.get_view_w() as f64, ui.get_view_h() as f64);
+        // origin of the sheet (its lower-left corner) on screen, y down
+        let ox = vw / 2.0 - self.view.cx * s;
+        let oy = vh / 2.0 + self.view.cy * s;
+        [s * dpr, 0.0, 0.0, -s * dpr, ox * dpr, oy * dpr]
+    }
+
+    fn pt_per_px(&self) -> f64 {
+        // 100 % = real size: 1 pt = 1 logical px on macOS, 96/72 px elsewhere
+        if cfg!(target_os = "macos") { 1.0 } else { 96.0 / 72.0 }
+    }
+
+    pub fn zoom_label(&self, ui: &AppWindow) {
+        if self.plan.is_none() {
+            ui.set_zoom_label(ss("–"));
+            return;
+        }
+        let pct = if self.overview {
+            (self.thumb_px(ui) as f64 / ui.window().scale_factor() as f64 / self.plan.as_ref().map(|p| p.sheet_w.max(p.sheet_h)).unwrap_or(1.0)
+                / self.pt_per_px()
+                * 100.0)
+                .round()
+        } else {
+            (self.scale(ui) / self.pt_per_px() * 100.0).round()
+        };
+        ui.set_zoom_label(ss(format!("{pct} %")));
+    }
+
+    pub fn zoom_by(&mut self, ui: &AppWindow, f: f64, anchor: Option<(f64, f64)>) {
+        if self.plan.is_none() {
+            return;
+        }
+        if self.overview {
+            let cur = self.store.get("overview_size").and_then(|v| v.as_f64()).unwrap_or(240.0);
+            let new = (cur * f).clamp(90.0, 900.0);
+            self.store.set("overview_size", new);
+            self.render_current(ui);
+            return;
+        }
+        let s0 = self.scale(ui);
+        let (vw, vh) = (ui.get_view_w() as f64, ui.get_view_h() as f64);
+        let (ax, ay) = anchor.unwrap_or((vw / 2.0, vh / 2.0));
+        // the sheet point under the anchor stays under it
+        let px = self.view.cx + (ax - vw / 2.0) / s0;
+        let py = self.view.cy - (ay - vh / 2.0) / s0;
+        self.view.zoom = (self.view.zoom * f).clamp(0.2, 60.0);
+        self.view.fit = false;
+        let s1 = self.scale(ui);
+        self.view.cx = px - (ax - vw / 2.0) / s1;
+        self.view.cy = py + (ay - vh / 2.0) / s1;
+        self.render_current(ui);
+    }
+
+    pub fn zoom_fit(&mut self, ui: &AppWindow) {
+        if self.overview {
+            self.store.set("overview_size", 240.0);
+        }
+        self.view.zoom = 1.0;
+        self.view.fit = true;
+        self.render_current(ui);
+    }
+
+    pub fn zoom_actual(&mut self, ui: &AppWindow) {
+        if self.overview {
+            if let Some(p) = &self.plan {
+                let v = p.sheet_w.max(p.sheet_h) * self.pt_per_px();
+                self.store.set("overview_size", v.min(900.0));
+            }
+            self.render_current(ui);
+            return;
+        }
+        let fit = self.fit_scale(ui);
+        let f = self.pt_per_px() / fit / self.view.zoom;
+        self.zoom_by(ui, f, None);
+    }
+
+    pub fn toggle_zoom(&mut self, ui: &AppWindow, x: f64, y: f64) {
+        if self.view.fit || (self.view.zoom - 1.0).abs() < 1e-3 {
+            let f = (self.pt_per_px() / self.fit_scale(ui)).max(2.0) / self.view.zoom;
+            self.zoom_by(ui, f, Some((x, y)));
+        } else {
+            self.zoom_fit(ui);
+        }
+    }
+
+    pub fn pointer(&mut self, ui: &AppWindow, kind: i32, x: f64, y: f64) {
+        match kind {
+            0 => self.view.drag = Some((x, y, self.view.cx, self.view.cy)),
+            1 => {
+                if let Some((x0, y0, cx, cy)) = self.view.drag {
+                    let s = self.scale(ui);
+                    self.view.fit = false;
+                    self.view.cx = cx - (x - x0) / s;
+                    self.view.cy = cy + (y - y0) / s;
+                    self.render_current(ui);
+                }
+            }
+            _ => self.view.drag = None,
+        }
+    }
+
+    pub fn scroll(&mut self, ui: &AppWindow, dx: f64, dy: f64, zoom: bool, x: f64, y: f64) {
+        if self.plan.is_none() {
+            return;
+        }
+        if zoom {
+            self.zoom_by(ui, (1.0018f64).powf(dy), Some((x, y)));
+            return;
+        }
+        let s = self.scale(ui);
+        self.view.fit = false;
+        self.view.cx -= dx / s;
+        self.view.cy += dy / s;
+        self.render_current(ui);
+    }
+
+    fn thumb_px(&self, ui: &AppWindow) -> u32 {
+        let size = self.store.get("overview_size").and_then(|v| v.as_f64()).unwrap_or(240.0);
+        (size * ui.window().scale_factor() as f64) as u32
+    }
+
+    fn layout_thumbs(&mut self, ui: &AppWindow, n: usize) {
+        let Some(p) = &self.plan else { return };
+        let size = self.store.get("overview_size").and_then(|v| v.as_f64()).unwrap_or(240.0);
+        let k = size / p.sheet_w.max(p.sheet_h);
+        let (w, h) = (p.sheet_w * k, p.sheet_h * k);
+        let vw = ui.get_view_w() as f64;
+        let gap = 24.0;
+        let cols = (((vw - gap) / (w + gap)).floor() as usize).max(1);
+        let labels = self.side_labels();
+        let old = std::mem::take(&mut self.thumbs);
+        let total_w = cols as f64 * (w + gap) - gap;
+        let x0 = ((vw - total_w) / 2.0).max(gap);
+        for i in 0..n {
+            let (c, r) = (i % cols, i / cols);
+            self.thumbs.push(Thumb {
+                x: (x0 + c as f64 * (w + gap)) as f32,
+                y: (gap + r as f64 * (h + 22.0 + gap)) as f32,
+                w: w as f32,
+                h: h as f32,
+                img: old.get(i).map(|t| t.img.clone()).unwrap_or_default(),
+                label: ss(labels.get(i).cloned().unwrap_or_default()),
+                current: i == self.side_idx,
+            });
+        }
+        let rows = n.div_ceil(cols);
+        ui.set_thumbs_height((gap + rows as f64 * (h + 22.0 + gap)) as f32);
+        ui.set_thumbs(model(self.thumbs.clone()));
+    }
+
+    fn side_labels(&self) -> Vec<String> {
+        let Some(p) = &self.plan else { return vec![] };
+        p.sides
+            .iter()
+            .map(|sd| {
+                let side = if sd.is_back { t("side_back") } else { t("side_front") };
+                if !p.gang.is_empty() {
+                    let jobs = p.gang.iter().enumerate().map(|(i, g)| format!("{}×{}", gang_letter(i), g.2)).collect::<Vec<_>>().join(" ");
+                    return format!("{} {} · {side} · {jobs}", t("slug_sheet"), sd.sheet_no);
+                }
+                if let Some((r, c, _, _)) = sd.tile {
+                    let pg = sd.items.first().and_then(|i| i.page).map(|p| p + 1).unwrap_or(0);
+                    return format!("{} · {}", tile_name(r, c), tf("ov_pages", &[("pages", &pg)]));
+                }
+                let mut items: Vec<&imprimo_core::plan::Item> = sd.items.iter().collect();
+                items.sort_by(|a, b| (-(a.trim[1].round() as i64), a.trim[0] as i64).cmp(&(-(b.trim[1].round() as i64), b.trim[0] as i64)));
+                let mut pages: Vec<usize> = vec![];
+                for it in items {
+                    if let Some(pg) = it.page {
+                        if !pages.contains(&(pg + 1)) {
+                            pages.push(pg + 1);
+                        }
+                    }
+                }
+                let mut txt = format!("{} {} · {side}", t("slug_sheet"), sd.sheet_no);
+                if !pages.is_empty() {
+                    let mut shown = pages.iter().take(6).map(|p| p.to_string()).collect::<Vec<_>>().join(", ");
+                    if pages.len() > 6 {
+                        shown.push('…');
+                    }
+                    txt += &format!(" · {}", tf("ov_pages", &[("pages", &shown)]));
+                }
+                txt
+            })
+            .collect()
+    }
+
+    pub fn set_view_mode(&mut self, ui: &AppWindow, overview: bool) {
+        self.overview = overview;
+        self.store.set("view_mode", if overview { "all" } else { "sheet" });
+        ui.set_overview_mode(overview);
+        self.render_current(ui);
+    }
+
+    pub fn open_side(&mut self, ui: &AppWindow, i: usize) {
+        self.side_idx = i;
+        self.update_nav(ui);
+        self.set_view_mode(ui, false);
+    }
+
+    pub fn step(&mut self, ui: &AppWindow, d: i32) {
+        let Some(p) = &self.plan else { return };
+        let i = self.side_idx as i64 + d as i64;
+        if i >= 0 && (i as usize) < p.sides.len() {
+            self.side_idx = i as usize;
+            self.update_nav(ui);
+            if self.overview {
+                for (k, th) in self.thumbs.iter_mut().enumerate() {
+                    th.current = k == self.side_idx;
+                }
+                ui.set_thumbs(model(self.thumbs.clone()));
+            } else {
+                self.render_current(ui);
+            }
+        }
+    }
+
+    fn update_nav(&self, ui: &AppWindow) {
+        match &self.plan {
+            Some(p) => {
+                let n = p.sides.len();
+                ui.set_can_prev(self.side_idx > 0);
+                ui.set_can_next(self.side_idx + 1 < n);
+                ui.set_can_save(true);
+                let sd = &p.sides[self.side_idx.min(n - 1)];
+                let label = if sd.is_back { t("side_back") } else { t("side_front") };
+                ui.set_side_label(ss(tf("side_label", &[("n", &sd.sheet_no), ("total", &p.n_sheets), ("side", &label)])));
+            }
+            None => {
+                ui.set_can_prev(false);
+                ui.set_can_next(false);
+                ui.set_can_save(false);
+                ui.set_side_label(ss("–"));
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ ICC
+
+    pub fn icc_chosen(&mut self, ui: &AppWindow, idx: i32) {
+        if self.icc_values.get(idx as usize).map(|s| s.as_str()) == Some(CHOOSE) {
+            let path = rfd::FileDialog::new().set_title(t("icc_dialog")).set_directory(&self.last_dir).add_filter("ICC", &["icc", "icm"]).pick_file();
+            let mut i = self.icc_prev;
+            if let Some(p) = path {
+                let r = self.add_icc(ui, &p.to_string_lossy());
+                if r < 0 {
+                    crate::dialogs::warn(&t("icc_bad"));
+                } else {
+                    i = r;
+                }
+            }
+            let mut f = ui.get_form();
+            f.icc = i;
+            ui.set_form(f);
+        }
+        self.icc_prev = ui.get_form().icc;
+        self.changed(ui);
+    }
+
+    // ------------------------------------------------------------ saving
+
+    pub fn save(&mut self, ui: &AppWindow) {
+        let (Some(plan), Some(src_path)) = (self.plan.clone(), self.path.clone()) else { return };
+        let s = self.read_settings(ui);
+        let printed: Vec<&LayerEntry> = self.layers.iter().filter(|e| e.layer.kind != "crease").collect();
+        let has_layers = !printed.is_empty() && !self.gang_active;
+        let want = ExportWants {
+            print: s.export_print || !has_layers,
+            layers: has_layers && s.export_layers,
+            combined: has_layers && s.export_combined,
+            dummy: s.export_dummy && (s.mode == "booklet" || s.mode == "signatures"),
+        };
+        if !(want.print || want.layers || want.combined) {
+            crate::dialogs::warn(&t("out_none"));
+            return;
+        }
+        let stem = Path::new(&src_path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let dir = Path::new(&src_path).parent().map(|p| p.to_path_buf()).unwrap_or_default();
+        let Some(path) = rfd::FileDialog::new()
+            .set_title(t("save_title"))
+            .set_directory(&dir)
+            .set_file_name(format!("{stem}{}.pdf", t("suffix")))
+            .add_filter("PDF", &["pdf"])
+            .save_file()
+        else {
+            return;
+        };
+        let mut path = path.to_string_lossy().into_owned();
+        if !path.to_lowercase().ends_with(".pdf") {
+            path += ".pdf";
+        }
+        let lys: Vec<&Layer> = printed.iter().map(|e| &e.layer).collect();
+        let paths = output_paths(&path, &lys);
+        let mut targets = vec![];
+        if want.print {
+            targets.push(paths.print.clone());
+        }
+        if want.layers {
+            targets.extend(paths.layers.iter().cloned());
+        }
+        if want.combined {
+            targets.push(paths.combined.clone());
+        }
+        if want.dummy {
+            targets.push(paths.dummy.clone());
+        }
+        let canon = |p: &str| std::fs::canonicalize(p).unwrap_or_else(|_| PathBuf::from(p));
+        let mut src_abs = vec![canon(&src_path)];
+        src_abs.extend(self.layers.iter().map(|e| canon(&e.layer.path)));
+        if targets.iter().any(|p| src_abs.contains(&canon(p))) {
+            crate::dialogs::warn(&t("no_overwrite"));
+            return;
+        }
+        // the dialog already asked about the main file
+        let exists: Vec<String> = targets.iter().filter(|p| Path::new(p).exists() && canon(p) != canon(&path)).map(|p| basename(p)).collect();
+        if !exists.is_empty() && !crate::dialogs::ask(&tf("overwrite", &[("files", &exists.join("\n"))])) {
+            return;
+        }
+        if let Some((ex, items)) = self.check(ui, &s) {
+            let errors: Vec<String> = items.iter().filter(|(l, _)| *l == Level::Error).map(|(_, t)| format!("• {}", strip_tags(t))).collect();
+            if let (Some(label), false) = (&ex.label, errors.is_empty()) {
+                let q = tf("save_confirm", &[("std", label), ("errors", &errors.join("\n"))]);
+                if !crate::dialogs::confirm(&q, &t("save_anyway"), &t("cancel")) {
+                    return;
+                }
+            }
+        }
+        let (src, infos) = if self.gang_active {
+            let g = self.gang.as_ref().unwrap();
+            (g.doc.clone(), g.infos.clone())
+        } else {
+            (self.src.clone().unwrap(), self.infos.clone().unwrap())
+        };
+        let loaded: Vec<LoadedLayer> = if self.gang_active {
+            vec![]
+        } else {
+            printed
+                .iter()
+                .map(|e| LoadedLayer { layer: e.layer.clone(), doc: (*e.doc).clone(), infos: (*e.infos).clone() })
+                .collect()
+        };
+        let prof = self.profile.clone().unwrap_or_default();
+        let res = export_outputs(&src, &infos, &prof, &plan, &s, &loaded, &path, &want, &basename(&src_path));
+        match res {
+            Err(e) => crate::dialogs::error(&tf("save_fail", &[("err", &e)])),
+            Ok(written) => {
+                self.store_settings(ui);
+                let first = written.first().cloned().unwrap_or(path.clone());
+                self.status(ui, &tf("saved_status", &[("path", &first)]), 10);
+                let files = written.iter().map(|p| basename(p)).collect::<Vec<_>>().join("\n");
+                let msg = tf("saved_files", &[("n", &written.len()), ("files", &files)]);
+                match crate::dialogs::three(&msg, &t("open_saved"), &t("open_folder"), &t("close")) {
+                    1 => crate::open_path(&first),
+                    2 => crate::open_path(&Path::new(&path).parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default()),
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    pub fn drop_files(&mut self, ui: &AppWindow, paths: Vec<String>) {
+        let pdfs: Vec<String> = paths.into_iter().filter(|p| is_pdf(p)).collect();
+        if pdfs.is_empty() {
+            return;
+        }
+        if self.src.is_some() && MODES[ui.get_form().mode as usize] == "gang" {
+            self.add_jobs(ui, pdfs);
+            return;
+        }
+        self.open_file(ui, &pdfs[0]);
+    }
+
+    pub fn cleanup(&mut self) {
+        if let Some(g) = &self.gang {
+            let _ = std::fs::remove_file(&g.path);
+        }
+    }
+
+    pub fn plan_book_size(&self, ui: &AppWindow) -> (f64, f64, usize) {
+        let mode = MODES[ui.get_form().mode as usize];
+        if let (Some(p), true) = (&self.plan, mode == "booklet" || mode == "signatures") {
+            return (to_mm(p.page_w), to_mm(p.page_h), if p.pages > 0 { p.pages } else { p.n_sheets * 4 });
+        }
+        if let Some(i) = self.infos.as_ref().and_then(|i| i.first().cloned()) {
+            return (to_mm(i.vis_w), to_mm(i.vis_h), self.infos.as_ref().unwrap().len());
+        }
+        (148.0, 210.0, 64)
+    }
+
+    /// Opens an assembled cover for imposing: one per sheet position, creases on the spine.
+    pub fn open_cover(&mut self, ui: &AppWindow, path: &str, creases: &[f64], two_sided: bool) {
+        self.open_file(ui, path);
+        if self.src.is_none() {
+            return;
+        }
+        self.loading = true;
+        let mut f = ui.get_form();
+        f.mode = 0;
+        f.split = false;
+        f.duplex = two_sided;
+        f.crease = CREASE_PRESETS.iter().position(|p| *p == "custom").unwrap() as i32;
+        f.crease_dir = 0;
+        f.crease_pos = ss(format_positions(creases));
+        f.crease_marks = true;
+        ui.set_form(f);
+        self.loading = false;
+        self.changed(ui);
+        self.status(ui, &tf("cover_status", &[("pos", &format_positions(creases))]), 15);
+    }
+}
+
+pub const SECTION_KEYS: [&str; 14] =
+    ["file", "mode", "gang", "booklet", "signatures", "tile", "sheet", "layout", "duplex", "bleed", "marks", "crease", "layers", "export"];
+
+thread_local! {
+    pub static APP: RefCell<Option<Shared>> = const { RefCell::new(None) };
+}
+
+/// Run `f` with the app (callbacks that arrive after start-up).
+pub fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
+    APP.with(|a| a.borrow().as_ref().map(|app| f(&mut app.borrow_mut())))
+}
+
+fn to_image(p: tiny_skia::Pixmap) -> slint::Image {
+    let (w, h) = (p.width(), p.height());
+    let buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(p.data(), w, h);
+    slint::Image::from_rgba8_premultiplied(buf)
+}
+
+/// Texts in strings.json may contain Qt rich text (<b>, <br>): plain text for Slint.
+pub fn strip_tags(s: &str) -> String {
+    let s = s.replace("<br>", "\n").replace("<br/>", "\n");
+    let mut out = String::new();
+    let mut tag = false;
+    for c in s.chars() {
+        match c {
+            '<' => tag = true,
+            '>' if tag => tag = false,
+            _ if !tag => out.push(c),
+            _ => {}
+        }
+    }
+    out.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+}
+
+/// [16, 16, 16, 8] → “3 × 16 + 8”.
+fn sig_desc(sizes: &[usize]) -> String {
+    let mut out = vec![];
+    let mut i = 0;
+    while i < sizes.len() {
+        let mut j = i;
+        while j < sizes.len() && sizes[j] == sizes[i] {
+            j += 1;
+        }
+        out.push(if j - i > 1 { format!("{} × {}", j - i, sizes[i]) } else { sizes[i].to_string() });
+        i = j;
+    }
+    out.join(" + ")
+}
+
+/// Layer type from the spot color names in the PDF, then from the file name.
+pub fn guess_kind<'a>(path: &str, spots: impl Iterator<Item = &'a str>) -> String {
+    let spots: Vec<&str> = spots.collect();
+    for sp in &spots {
+        let k = match kind_of(sp) {
+            Some("crease") => "crease",
+            Some("cut") | Some("perf") => "diecut",
+            Some("white") => "white",
+            Some("varnish") => "varnish",
+            Some("foil") => "foil",
+            _ => "",
+        };
+        if !k.is_empty() {
+            return k.into();
+        }
+    }
+    let words: [(&str, &[&str]); 5] = [
+        ("crease", &["crease", "bigov", "ryhov", "score", "_big", "-big", " big"]),
+        ("white", &["biel", "white", "wit", "weiss", "weiß"]),
+        ("diecut", &["vysek", "výsek", "cut", "die", "stanz", "kontur"]),
+        ("foil", &["foil", "folia", "fólia", "razba", "ražba", "gold", "silver"]),
+        ("varnish", &["lak", "varnish", "uv", "clear", "gloss", "matt"]),
+    ];
+    let mut texts: Vec<String> = spots.iter().map(|s| s.to_lowercase()).collect();
+    texts.push(basename(path).to_lowercase());
+    for text in texts {
+        for (kind, keys) in words {
+            if keys.iter().any(|w| text.contains(w)) {
+                return kind.into();
+            }
+        }
+    }
+    "varnish".into()
+}
+
+pub fn is_pdf(path: &str) -> bool {
+    if path.to_lowercase().ends_with(".pdf") {
+        return true;
+    }
+    use std::io::Read;
+    let mut head = [0u8; 1024];
+    std::fs::File::open(path).and_then(|mut f| f.read(&mut head)).map(|n| head[..n].windows(5).any(|w| w == b"%PDF-")).unwrap_or(false)
+}
+
+fn dirs_home() -> String {
+    directories::UserDirs::new().map(|d| d.home_dir().to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+fn sys_locale_sk() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(out) = std::process::Command::new("defaults").args(["read", "-g", "AppleLocale"]).output() {
+            let s = String::from_utf8_lossy(&out.stdout);
+            return s.starts_with("sk") || s.starts_with("cs");
+        }
+    }
+    false
+}
+
+#[allow(dead_code)]
+fn _unused(m: &ModelRc<SharedString>) -> usize {
+    m.row_count()
+}

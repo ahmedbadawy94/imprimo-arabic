@@ -1,0 +1,284 @@
+// Shared widgets: translations, collapsible sections, step headers, number fields.
+
+import { LineEdit, Palette } from "std-widgets.slint";
+
+// Texts come from Rust (imprimo_core::i18n); `rev` changes when the language changes,
+// so every text is evaluated again.
+export global T {
+    in property <int> rev;
+    in property <bool> decimal-comma: true;
+    pure callback tr(int, string) -> string;
+    pure callback trf(int, string, string) -> string;      // key, "name=value|name=value"
+    pure callback fmt-num(float, int, bool) -> string;      // value, decimals, decimal comma
+    pure callback parse-num(string, float) -> float;         // text, fallback
+
+    public pure function t(key: string) -> string {
+        return self.tr(self.rev, key);
+    }
+    public pure function f(key: string, params: string) -> string {
+        return self.trf(self.rev, key, params);
+    }
+    public pure function num(v: float, decimals: int) -> string {
+        return self.fmt-num(v, decimals, self.decimal-comma);
+    }
+}
+
+export global Theme {
+    out property <color> accent: #2f7de1;
+    out property <color> ok: #2e9d4f;
+    out property <color> warn: #c26a00;
+    out property <color> error: #d0342c;
+    out property <color> hint: #808080;
+    // the real scheme (the system one too): judged by the window background
+    out property <bool> dark: Palette.background.to-hsv().value < 0.5;
+    out property <color> preview-bg: self.dark ? #1d1e21 : #4a4c52;
+    out property <color> panel-line: self.dark ? #3e4146 : #cfd2d6;
+    out property <color> body-bg: self.dark ? #2a2c30 : #f4f5f7;
+}
+
+export component Hint inherits Text {
+    color: Theme.hint;
+    font-size: 11px;
+    wrap: word-wrap;
+    horizontal-stretch: 1;
+}
+
+// ① Source ─────────
+export component StepHeader inherits HorizontalLayout {
+    in property <int> number;
+    in property <string> title;
+    padding-top: 12px;
+    padding-bottom: 2px;
+    spacing: 8px;
+    Rectangle {
+        width: 20px;
+        height: 20px;
+        border-radius: 10px;
+        background: Theme.accent;
+        Text {
+            text: root.number;
+            color: white;
+            font-size: 11px;
+            font-weight: 700;
+        }
+    }
+    Text {
+        text: root.title;
+        font-weight: 700;
+        vertical-alignment: center;
+    }
+    Rectangle {
+        horizontal-stretch: 1;
+        Rectangle {
+            height: 1px;
+            background: Theme.panel-line;
+        }
+    }
+}
+
+// Collapsible panel section: bold title with an arrow and a gray summary of the
+// current values, so a closed section still tells what is set. `context` = a section
+// that belongs to the chosen mode (a colored bar on the left).
+export component Section inherits VerticalLayout {
+    in property <string> title;
+    in property <string> summary;
+    in property <bool> context;
+    in property <bool> open: true;
+    callback toggled(bool);
+    padding-left: root.context ? 8px : 0px;
+    spacing: 2px;
+    head := Rectangle {
+        height: 26px;
+        TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.toggled(!root.open); }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            if root.context: Rectangle {
+                width: 2px;
+                background: Theme.accent;
+            }
+            Text {
+                text: root.open ? "▾" : "▸";
+                width: 10px;
+                vertical-alignment: center;
+                color: Palette.foreground;
+            }
+            Text {
+                text: root.title;
+                font-weight: 700;
+                font-size: 12px;
+                vertical-alignment: center;
+            }
+            Text {
+                text: root.summary;
+                color: Theme.hint;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+                min-width: 10px;
+            }
+        }
+    }
+    Rectangle {
+        visible: root.open;
+        height: root.open ? body.preferred-height : 0px;
+        clip: true;
+        border-width: 1px;
+        border-color: Theme.panel-line;
+        border-radius: 4px;
+        background: Theme.body-bg;
+        body := VerticalLayout {
+            padding: 10px;
+            spacing: 6px;
+            @children
+        }
+    }
+}
+
+// Label + field in one row (like QFormLayout).
+export component Row inherits HorizontalLayout {
+    in property <string> label;
+    in property <length> label-width: 120px;
+    spacing: 8px;
+    Text {
+        text: root.label;
+        width: root.label-width;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    @children
+}
+
+// A decimal number with a unit (mm, pt, %) – decimal comma in Slovak.
+export component NumField inherits HorizontalLayout {
+    in-out property <float> value;
+    in property <float> minimum: 0;
+    in property <float> maximum: 2000;
+    in property <float> step: 0.5;
+    in property <int> decimals: 1;
+    in property <string> suffix: " mm";
+    in property <bool> enabled: true;
+    callback edited(float);
+    spacing: 2px;
+    horizontal-stretch: 1;
+    min-width: 96px;
+
+    function show() {
+        le.text = T.num(root.value, root.decimals) + root.suffix;
+    }
+    function set(v: float) {
+        let c = clamp(v, root.minimum, root.maximum);
+        if c != root.value {
+            root.value = c;
+            root.edited(c);
+        }
+        root.show();
+    }
+    changed value => { root.show(); }
+    changed decimal-comma-rev => { root.show(); }
+    property <int> decimal-comma-rev: T.rev;
+    init => { root.show(); }
+
+    le := LineEdit {
+        enabled: root.enabled;
+        horizontal-stretch: 1;
+        min-width: 60px;
+        accepted(txt) => { root.set(T.parse-num(txt, root.value)); }
+        changed has-focus => {
+            if !self.has-focus {
+                root.set(T.parse-num(self.text, root.value));
+            }
+        }
+    }
+    VerticalLayout {
+        width: 16px;
+        alignment: center;
+        Rectangle {
+            height: 13px;
+            Text {
+                text: "▴";
+                font-size: 10px;
+                color: root.enabled ? Palette.foreground : Theme.hint;
+            }
+            TouchArea {
+                enabled: root.enabled;
+                clicked => { root.set(root.value + root.step); }
+            }
+        }
+        Rectangle {
+            height: 13px;
+            Text {
+                text: "▾";
+                font-size: 10px;
+                color: root.enabled ? Palette.foreground : Theme.hint;
+            }
+            TouchArea {
+                enabled: root.enabled;
+                clicked => { root.set(root.value - root.step); }
+            }
+        }
+    }
+}
+
+// Whole number field (pieces across / down, quantity).
+export component IntField inherits NumField {
+    decimals: 0;
+    step: 1;
+    suffix: "";
+    minimum: 1;
+    maximum: 99;
+}
+
+// A small button-like text (◀ ▶ − +).
+export component ToolBtn inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    in property <bool> checked;
+    in property <string> tip;
+    callback clicked();
+    min-width: max(26px, label.preferred-width + 14px);
+    height: 24px;
+    border-radius: 4px;
+    border-width: 1px;
+    border-color: Theme.panel-line;
+    background: root.checked ? Theme.accent.with-alpha(0.25) : ta.has-hover && root.enabled ? Palette.alternate-background : transparent;
+    label := Text {
+        text: root.text;
+        font-size: 12px;
+        color: root.enabled ? Palette.foreground : Theme.hint;
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export struct CheckItem {
+    level: string,   // ok | warn | error | info
+    text: string,
+}
+
+// Preflight rows: ✓ / ⚠ / ✗ / • with a color.
+export component CheckList inherits VerticalLayout {
+    in property <[CheckItem]> items;
+    spacing: 2px;
+    for it in root.items: HorizontalLayout {
+        spacing: 6px;
+        Text {
+            text: it.level == "ok" ? "✓" : it.level == "warn" ? "⚠" : it.level == "error" ? "✗" : "•";
+            color: it.level == "ok" ? Theme.ok : it.level == "warn" ? Theme.warn : it.level == "error" ? Theme.error : Theme.hint;
+            width: 12px;
+            vertical-alignment: top;
+        }
+        Text {
+            text: it.text;
+            wrap: word-wrap;
+            horizontal-stretch: 1;
+            font-size: 12px;
+        }
+    }
+}

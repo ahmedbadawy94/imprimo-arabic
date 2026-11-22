@@ -371,6 +371,7 @@ name = "imprimo-cli"
 version = "0.8.1"
 dependencies = [
  "imprimo-core",
+ "serde_json",
 ]
 
 [[package]]

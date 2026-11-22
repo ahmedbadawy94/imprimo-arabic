@@ -28,6 +28,11 @@ fn main() {
                 }
             }
             "--lang" => i18n::set_language(&args.next().unwrap_or_else(|| usage())),
+            "--preflight" => {
+                let path = args.next().unwrap_or_else(|| usage());
+                preflight(&path);
+                return;
+            }
             "-h" | "--help" => usage(),
             _ if a.starts_with("--set=") => {
                 let (k, v) = a[6..].split_once('=').unwrap_or_else(|| usage());
@@ -60,4 +65,27 @@ fn main() {
             std::process::exit(1);
         }
     }
+}
+
+/// Source check as JSON (used by tools/compare.py).
+fn preflight(path: &str) {
+    use imprimo_core::preflight::{evaluate, scan};
+    let doc = match imprimo_core::export::open_pdf(path) {
+        Ok(d) => d,
+        Err(e) => {
+            eprintln!("Error: {e}");
+            std::process::exit(1);
+        }
+    };
+    let f = scan(&doc, None);
+    let sel: std::collections::BTreeSet<usize> = f.scanned.clone();
+    let ev = |fam: Option<&str>| evaluate(&f, fam, &sel, None, None, false).into_iter().map(|(l, t)| format!("{}|{t}", l.as_str())).collect::<Vec<_>>();
+    let ppi: std::collections::BTreeMap<String, i64> = f.min_ppi.iter().map(|(k, v)| (k.to_string(), v.round() as i64)).collect();
+    let out = serde_json::json!({
+        "fonts_missing": f.fonts_missing, "rgb_device": f.rgb_device, "rgb_icc": f.rgb_icc, "lab": f.lab,
+        "transparency": f.transparency, "jpx": f.jpx, "optional_content": f.optional_content,
+        "spots": f.spots, "min_ppi": ppi, "overprint": f.overprint,
+        "eval_none": ev(None), "eval_x1a": ev(Some("x1a")), "eval_x4": ev(Some("x4")),
+    });
+    println!("{out}");
 }

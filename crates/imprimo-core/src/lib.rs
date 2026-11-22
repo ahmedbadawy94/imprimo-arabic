@@ -4,6 +4,7 @@
 //! no rasterizing, no color conversion, no transparency flattening.
 
 pub mod analyze;
+pub mod cover;
 pub mod crease;
 pub mod export;
 pub mod fonts;
@@ -12,6 +13,8 @@ pub mod i18n;
 pub mod pdf;
 pub mod pdfinfo;
 pub mod plan;
+pub mod preflight;
+pub mod presets;
 pub mod render;
 pub mod settings;
 pub mod signatures;

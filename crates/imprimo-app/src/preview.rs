@@ -203,7 +203,7 @@ pub enum Request {
     /// One side at the given view: device px size, sheet→device matrix (y down).
     Sheet { frame: Frame, side: usize, w: u32, h: u32, s2w: Matrix, bg: [u8; 3], token: u64 },
     /// Thumbnails of all sides (each fitted into `size` px).
-    Overview { frame: Frame, size: u32, token: u64 },
+    Overview { frame: Frame, size: u32, token: u64, first: usize },
     /// Forget the cached bitmaps (a file was closed or replaced).
     Clear,
 }
@@ -288,8 +288,12 @@ struct Stats {
     overlay_ms: f64,
 }
 
+type Wanted = (PathBuf, Option<Arc<lopdf::Document>>, usize, f64);
+
 struct Worker {
     stats: Stats,
+    /// sharper bitmaps to render after the first, quick reply
+    wanted: Vec<Wanted>,
     b: Box<dyn PdfiumLibraryBindings>,
     docs: HashMap<PathBuf, Doc>,
     proxies: HashMap<(PathBuf, usize, u32), Option<Doc>>,
@@ -299,17 +303,23 @@ struct Worker {
 
 fn worker(b: Box<dyn PdfiumLibraryBindings>, rx: Receiver<Request>, on_reply: impl Fn(Reply)) {
     unsafe { b.FPDF_InitLibrary() };
-    let mut w = Worker { stats: Stats::default(), b, docs: HashMap::new(), proxies: HashMap::new(), cache: vec![], size: 0 };
-    while let Ok(first) = rx.recv() {
+    let mut w = Worker { stats: Stats::default(), wanted: vec![], b, docs: HashMap::new(), proxies: HashMap::new(), cache: vec![], size: 0 };
+    let mut pending: Vec<Request> = vec![];
+    loop {
+        if pending.is_empty() {
+            match rx.recv() {
+                Ok(r) => pending.push(r),
+                Err(_) => return,
+            }
+        }
+        pending.extend(rx.try_iter());
         // only the newest request of each kind counts
         let mut sheet = None;
         let mut overview = None;
         let mut clear = false;
-        for r in std::iter::once(first).chain(rx.try_iter()) {
+        for r in pending.drain(..) {
             match r {
-                Request::Clear => {
-                    clear = true;
-                }
+                Request::Clear => clear = true,
                 r @ Request::Sheet { .. } => sheet = Some(r),
                 r @ Request::Overview { .. } => overview = Some(r),
             }
@@ -318,24 +328,55 @@ fn worker(b: Box<dyn PdfiumLibraryBindings>, rx: Receiver<Request>, on_reply: im
             w.clear();
         }
         if let Some(Request::Sheet { frame, side, w: pw, h: ph, s2w, bg, token }) = sheet {
+            w.wanted.clear();
             let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| w.sheet(&frame, side, pw, ph, &s2w, bg)));
             match res {
                 Ok(Ok(img)) => on_reply(Reply::Sheet { img, token }),
                 Ok(Err(e)) => on_reply(Reply::Error(e)),
                 Err(_) => on_reply(Reply::Error("preview crashed".into())),
             }
+            // sharpen: render the wanted bitmaps unless the user already moved on
+            let wanted = std::mem::take(&mut w.wanted);
+            if !wanted.is_empty() {
+                let mut sharpened = false;
+                for (path, doc, page, level) in wanted {
+                    pending.extend(rx.try_iter());
+                    if !pending.is_empty() {
+                        break;
+                    }
+                    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| w.raster(&path, doc.as_deref(), page, level)));
+                    sharpened |= matches!(r, Ok(Ok(_)));
+                }
+                pending.extend(rx.try_iter());
+                if sharpened && pending.is_empty() {
+                    let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| w.sheet(&frame, side, pw, ph, &s2w, bg)));
+                    if let Ok(Ok(img)) = res {
+                        on_reply(Reply::Sheet { img, token });
+                    }
+                    w.wanted.clear();
+                }
+            }
         }
-        if let Some(Request::Overview { frame, size, token }) = overview {
+        if let Some(Request::Overview { frame, size, token, first }) = overview {
             let t0 = std::time::Instant::now();
-            for i in 0..frame.plan.sides.len() {
-                // a newer request waits: stop drawing old thumbnails
+            let n = frame.plan.sides.len();
+            let mut done = 0;
+            // the current sheet first, then the ones after it
+            for k in 0..n {
+                let i = (first + k) % n.max(1);
+                // a newer request (zoom, another sheet, new settings) stops the old thumbnails
+                pending.extend(rx.try_iter());
+                if !pending.is_empty() {
+                    break;
+                }
                 let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| w.thumb(&frame, i, size)));
                 if let Ok(Ok(img)) = res {
                     on_reply(Reply::Thumb { index: i, img, token });
                 }
+                done += 1;
             }
             if timing() {
-                eprintln!("overview {} thumbnails: {:.0} ms", frame.plan.sides.len(), t0.elapsed().as_secs_f64() * 1000.0);
+                eprintln!("overview {done}/{n} thumbnails: {:.0} ms", t0.elapsed().as_secs_f64() * 1000.0);
             }
         }
     }
@@ -396,6 +437,30 @@ impl Worker {
         }
     }
 
+    /// The cached bitmap closest to `level` from below (or the smallest above), if any.
+    fn best(&mut self, path: &Path, page: usize, level: f64) -> Option<(Arc<Pixmap>, Rect, f64)> {
+        let mut below: Option<(usize, f64)> = None;
+        let mut above: Option<(usize, f64)> = None;
+        for (i, ((p, pg, lv), _)) in self.cache.iter().enumerate() {
+            if p != path || *pg != page {
+                continue;
+            }
+            let lv = *lv as f64 / 1000.0;
+            if lv <= level + 1e-6 {
+                if below.is_none_or(|b| lv > b.1) {
+                    below = Some((i, lv));
+                }
+            } else if above.is_none_or(|a| lv < a.1) {
+                above = Some((i, lv));
+            }
+        }
+        let (i, lv) = below.or(above)?;
+        let item = self.cache.remove(i);
+        let out = (item.1.img.clone(), item.1.media, lv);
+        self.cache.push(item);
+        Some(out)
+    }
+
     fn raster(&mut self, path: &Path, src: Option<&lopdf::Document>, page: usize, level: f64) -> Result<(Arc<Pixmap>, Rect), String> {
         let key = (path.to_path_buf(), page, (level * 1000.0).round() as u32);
         if let Some(pos) = self.cache.iter().position(|(k, _)| *k == key) {
@@ -450,8 +515,20 @@ impl Worker {
                 let c = translate((it.w - info.vis_w) / 2.0, (it.h - info.vis_h) / 2.0);
                 let r2w = chain(&[info.r, c, it.matrix, *s2w]);
                 let ppt = r2w[0].hypot(r2w[1]);
-                let level = Self::level_for(ppt, &info.media);
-                let (img, media) = self.raster(&src.path, src.doc.as_deref(), info.pdf_page, level)?;
+                let want = Self::level_for(ppt, &info.media);
+                // what is cached now; a sharper bitmap is rendered after the first reply
+                let (img, media, level) = match self.best(&src.path, info.pdf_page, want) {
+                    Some((img, media, lv)) => {
+                        if lv + 1e-6 < want && !self.wanted.iter().any(|w| w.0 == src.path && w.2 == info.pdf_page && w.3 == want) {
+                            self.wanted.push((src.path.clone(), src.doc.clone(), info.pdf_page, want));
+                        }
+                        (img, media, lv)
+                    }
+                    None => {
+                        let (img, media) = self.raster(&src.path, src.doc.as_deref(), info.pdf_page, want)?;
+                        (img, media, want)
+                    }
+                };
                 let i2r: Matrix = [1.0 / level, 0.0, 0.0, -1.0 / level, media[0], media[3]];
                 let ca = map_rect(s2w, &it.clip);
                 let v2w = chain(&[c, it.matrix, *s2w]);

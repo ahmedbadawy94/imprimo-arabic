@@ -117,6 +117,7 @@ pub struct App {
     pub view: View,
     pub overview: bool,
     thumbs: Vec<Thumb>,
+    thumbs_model: Rc<VecModel<Thumb>>,
     token: u64,
     loading: bool,
     pub last_dir: String,
@@ -163,6 +164,7 @@ impl App {
             view: View { zoom: 1.0, cx: 0.0, cy: 0.0, fit: true, drag: None },
             overview: false,
             thumbs: vec![],
+            thumbs_model: Rc::new(VecModel::default()),
             token: 0,
             loading: false,
             last_dir,
@@ -1590,7 +1592,7 @@ impl App {
             self.layout_thumbs(ui, n);
             let size = self.thumb_px(ui);
             if let Some(p) = &self.preview {
-                p.send(Request::Overview { frame, size, token: self.token });
+                p.send(Request::Overview { frame, size, token: self.token, first: self.side_idx });
             }
         } else {
             let dpr = ui.window().scale_factor() as f64;
@@ -1629,7 +1631,7 @@ impl App {
                 }
                 if let Some(th) = self.thumbs.get_mut(index) {
                     th.img = to_image(img);
-                    ui.set_thumbs(model(self.thumbs.clone()));
+                    self.thumbs_model.set_row_data(index, th.clone());
                 }
             }
             Reply::Error(e) => {
@@ -1806,7 +1808,8 @@ impl App {
         }
         let rows = n.div_ceil(cols);
         ui.set_thumbs_height((gap + rows as f64 * (h + 22.0 + gap)) as f32);
-        ui.set_thumbs(model(self.thumbs.clone()));
+        self.thumbs_model.set_vec(self.thumbs.clone());
+        ui.set_thumbs(ModelRc::from(self.thumbs_model.clone()));
     }
 
     fn side_labels(&self) -> Vec<String> {
@@ -1867,9 +1870,11 @@ impl App {
             self.update_nav(ui);
             if self.overview {
                 for (k, th) in self.thumbs.iter_mut().enumerate() {
-                    th.current = k == self.side_idx;
+                    if th.current != (k == self.side_idx) {
+                        th.current = k == self.side_idx;
+                        self.thumbs_model.set_row_data(k, th.clone());
+                    }
                 }
-                ui.set_thumbs(model(self.thumbs.clone()));
             } else {
                 self.render_current(ui);
             }

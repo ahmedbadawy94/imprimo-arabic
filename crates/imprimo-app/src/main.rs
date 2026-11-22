@@ -43,6 +43,8 @@ use imprimo_core::i18n::{self, t};
 use slint::ComponentHandle;
 
 pub fn set_theme(ui: &AppWindow, mode: &str) {
+    // the new design is dark for now (the light one follows)
+    let mode = if mode.is_empty() { "dark" } else { "dark" };
     let scheme = match mode {
         "light" => slint::language::ColorScheme::Light,
         "dark" => slint::language::ColorScheme::Dark,
@@ -71,6 +73,14 @@ fn main() -> Result<(), slint::PlatformError> {
     install_tr!(ui);
 
     let app = App::new(&ui);
+    // window size: the last one, or 1440 × 900 (less on a small screen – the OS fits it)
+    {
+        let st = &app.borrow().store;
+        let w = st.get("window_w").and_then(|v| v.as_f64()).unwrap_or(1440.0).max(1100.0);
+        let h = st.get("window_h").and_then(|v| v.as_f64()).unwrap_or(900.0).max(680.0);
+        ui.window().set_size(slint::LogicalSize::new(w as f32, h as f32));
+        ui.set_tab(st.get("tab").and_then(|v| v.as_i64()).unwrap_or(0).clamp(0, 2) as i32);
+    }
     APP.with(|a| *a.borrow_mut() = Some(app));
 
     macro_rules! on {
@@ -198,6 +208,13 @@ fn main() -> Result<(), slint::PlatformError> {
     });
     on!(on_view_double, |ui, a, x: f32, y: f32| a.toggle_zoom(&ui, x as f64, y as f64));
     on!(on_thumb_clicked, |ui, a, i: i32| a.open_side(&ui, i as usize));
+    on!(on_page_clicked, |ui, a, i: i32| a.page_clicked(&ui, i as usize));
+    on!(on_undo, |ui, a| a.undo_redo(&ui, -1));
+    on!(on_tab_changed, |ui, a, i: i32| {
+        let _ = &ui;
+        a.store.set("tab", i as i64)
+    });
+    on!(on_redo, |ui, a| a.undo_redo(&ui, 1));
     on!(on_guides_toggled, |ui, a| a.render_current(&ui));
     on!(on_numbers_toggled, |ui, a| {
         a.store.set("page_numbers", ui.get_numbers());
@@ -421,6 +438,9 @@ fn main() -> Result<(), slint::PlatformError> {
         move || {
             if let Some(ui) = w.upgrade() {
                 with_app(|a| {
+                    let sz = ui.window().size().to_logical(ui.window().scale_factor());
+                    a.store.set("window_w", sz.width as f64);
+                    a.store.set("window_h", sz.height as f64);
                     a.store_settings(&ui);
                     a.cleanup();
                 });

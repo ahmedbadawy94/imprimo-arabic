@@ -1,0 +1,1876 @@
+// Imprimo main window: panel with the steps on the left, preview on the right.
+
+import { Palette } from "std-widgets.slint";
+import { T, Theme, Icon, Hint, Label, StepHeader, Section, Row, Button, IconButton, CheckBox, Switch, ComboBox, LineEdit, NumField, IntField, ToolBtn, Segmented, SegItem, Tabs, ScrollView, CheckItem, CheckList } from "widgets.slint";
+
+import { InputDialog, PresetsDialog, CoverDialog, SpotsDialog, SpotRow, ExamplesDialog, Lesson, AboutDialog, TextDialog } from "dialogs.slint";
+
+export { T, Theme, CheckItem, SegItem, InputDialog, PresetsDialog, CoverDialog, SpotsDialog, SpotRow, ExamplesDialog, Lesson, AboutDialog, TextDialog, Palette }
+
+// Every value of the panel; Rust turns it into imprimo_core::Settings.
+export struct Form {
+    mode: int,
+    range: string,
+    split: bool,
+    sheet: int,          // SHEET_PRESETS…, custom, fit
+    sheet-w: float,
+    sheet-h: float,
+    orientation: int,    // auto | portrait | landscape
+    margin: float,
+    manual: bool,
+    cols: float,
+    rows: float,
+    rotation: int,       // auto | 0 | 90
+    gutter-x: float,
+    gutter-y: float,
+    creep: float,
+    blanks: int,         // end | before_back
+    sig-pages: int,      // auto | 4 | 8 | 16 | 32
+    binding: int,        // perfect | sewn
+    milling: float,
+    collation: bool,
+    sig-blanks: int,
+    tile-target: int,
+    tile-scale: float,
+    tile-overlap: float,
+    bleed: float,
+    bleed-fill: int,     // off | mirror | stretch
+    assume: float,
+    duplex: bool,
+    flip: int,           // long | short
+    back-or: int,        // book | calendar
+    crop: bool,
+    mark-off: float,
+    mark-len: float,
+    mark-w: float,
+    reg: bool,
+    slug: bool,
+    crease: int,         // off | half | z3 | c3 | custom | pdf
+    crease-dir: int,     // v | h
+    crease-pos: string,
+    crease-marks: bool,
+    std: int,            // keep | none | x1a2001 | x1a2003 | x32002 | x32003 | x4
+    icc: int,            // keep | bundled | system profiles… | choose file
+    out-print: bool,
+    out-layers: bool,
+    out-combined: bool,
+    out-dummy: bool,
+}
+
+// What the panel shows besides the values (filled by Rust after every change).
+export struct Status {
+    s-file: string,
+    s-mode: string,
+    s-gang: string,
+    s-booklet: string,
+    s-sig: string,
+    s-tile: string,
+    s-sheet: string,
+    s-grid: string,
+    s-duplex: string,
+    s-bleed: string,
+    s-marks: string,
+    s-crease: string,
+    s-layers: string,
+    s-export: string,
+    mode-hint: string,
+    show-split: bool,
+    sheet-editable: bool,
+    orientation-enabled: bool,
+    duplex-enabled: bool,
+    duplex-text: string,
+    two-sided: bool,
+    booklet-like: bool,
+    milling-visible: bool,
+    dummy-enabled: bool,
+    has-layers: bool,
+    range-enabled: bool,
+    crease-enabled: bool,
+    crease-from-pdf: bool,
+    crease-rows: bool,
+    crease-dir-enabled: bool,
+    crease-pos-enabled: bool,
+    crease-marks-enabled: bool,
+    crease-src: string,
+    crease-pick: string,
+    crease-has-file: bool,
+    crease-status: string,
+    tile-info: string,
+    gang-info: string,
+    picker-label: string,
+    preflight-title: string,
+    preflight-sub: string,
+}
+
+export struct LayerData {
+    title: string,
+    kind: int,           // varnish | white | diecut | foil | custom
+    spot-auto: bool,
+    spot: string,
+    spots: [string],
+    pos: int,            // above | below
+    overprint: bool,
+    pages: int,          // same | first
+    visible: bool,
+    checks: [CheckItem],
+}
+
+export struct JobRow {
+    letter: string,
+    name: string,
+    qty: int,
+    main: bool,
+}
+
+export struct PickCell {
+    x: length,
+    y: length,
+    w: length,
+    h: length,
+    c: int,
+    r: int,
+}
+
+export struct Thumb {
+    x: length,
+    y: length,
+    w: length,
+    h: length,
+    img: image,
+    label: string,
+    current: bool,
+}
+
+export struct FileLine {
+    text: string,
+    bold: bool,
+    gray: bool,
+}
+
+export struct Tick {
+    pos: length,
+    major: bool,
+    label: string,
+}
+
+export struct MenuEntry {
+    title: string,
+    enabled: bool,
+    checked: bool,
+    separator: bool,
+}
+
+// A drop-down menu in the window (Windows, Linux; macOS uses the system menu bar).
+component DropMenu inherits Rectangle {
+    in property <string> title;
+    in property <[MenuEntry]> entries;
+    callback activated(int);
+    width: tt.preferred-width + 16px;
+    height: 26px;
+    border-radius: 4px;
+    background: ta.has-hover ? Theme.control-hover : transparent;
+    tt := Text {
+        text: root.title;
+        color: Theme.text-dim;
+        font-size: Theme.font;
+    }
+    ta := TouchArea {
+        clicked => { pop.show(); }
+    }
+    pop := PopupWindow {
+        x: 0;
+        y: root.height + 4px;
+        width: 260px;
+        Rectangle {
+            background: Theme.panel;
+            border-radius: 6px;
+            border-width: 1px;
+            border-color: Theme.border;
+            drop-shadow-blur: 14px;
+            drop-shadow-color: #00000080;
+            drop-shadow-offset-y: 4px;
+            VerticalLayout {
+                padding: 4px;
+                for e[i] in root.entries: Rectangle {
+                    height: e.separator ? 9px : 26px;
+                    border-radius: 4px;
+                    background: !e.separator && e.enabled && eta.has-hover ? Theme.accent.with-alpha(0.25) : transparent;
+                    if e.separator: Rectangle {
+                        height: 1px;
+                        background: Theme.divider;
+                    }
+                    if !e.separator: HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        spacing: 6px;
+                        Text {
+                            width: 12px;
+                            text: e.checked ? "✓" : "";
+                            color: Theme.accent;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            text: e.title;
+                            color: e.enabled ? Theme.text : Theme.text-faint;
+                            font-size: Theme.font;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+                    eta := TouchArea {
+                        enabled: e.enabled && !e.separator;
+                        clicked => { root.activated(i); }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component AppWindow inherits Window {
+    // @MENUBAR@
+    in property <string> app-title: "Imprimo";
+    title: root.app-title;
+    preferred-width: 1440px;
+    preferred-height: 900px;
+    min-width: 1100px;
+    min-height: 680px;
+    icon: @image-url("../assets/icon.png");
+
+    in-out property <Form> form;
+    in property <Status> st;
+    in property <[string]> job-presets: [];
+    in-out property <int> job-index;
+    in property <[string]> icc-names: [];
+    in property <[FileLine]> file-lines: [];
+    in property <[CheckItem]> preflight: [];
+    in property <[LayerData]> layers: [];
+    in property <[JobRow]> jobs: [];
+    in property <[string]> recent: [];
+    in property <[string]> languages: [];
+    in property <int> language-index;
+    in property <int> theme-index;
+    in-out property <bool> sec0: true;
+    in-out property <bool> sec1: true;
+    in-out property <bool> sec2: true;
+    in-out property <bool> sec3: true;
+    in-out property <bool> sec4: true;
+    in-out property <bool> sec5: true;
+    in-out property <bool> sec6: true;
+    in-out property <bool> sec7: true;
+    in-out property <bool> sec8: true;
+    in-out property <bool> sec9: true;
+    in-out property <bool> sec10: true;
+    in-out property <bool> sec11: true;
+    in-out property <bool> sec12: true;
+    in-out property <bool> sec13: true;
+
+    // preview
+    in property <image> preview;
+    in property <string> preview-message;
+    in property <bool> overview-mode;
+    in property <[Thumb]> thumbs;
+    in property <length> thumbs-height;
+    in property <string> side-label: "–";
+    in property <string> zoom-label: "–";
+    in property <bool> can-prev;
+    in property <bool> can-next;
+    in property <bool> can-save;
+    in-out property <bool> guides: true;
+    in-out property <bool> numbers: false;
+    in property <string> info-head;
+    in property <string> info-tail;
+    in property <string> warnings;
+    in property <string> status;
+    in property <bool> busy;
+    out property <length> view-x: preview-area.absolute-position.x;
+    out property <length> view-y: preview-area.absolute-position.y;
+    // where the last rendered image sits while a newer one is being rendered (0 = fill)
+    in property <length> img-x;
+    in property <length> img-y;
+    in property <length> img-w;
+    in property <length> img-h;
+    out property <length> view-w: preview-area.width;
+    out property <length> view-h: preview-area.height;
+
+    // grid picker
+    in property <[PickCell]> pick-cells;
+    in property <length> pick-sheet-x;
+    in property <length> pick-sheet-y;
+    in property <length> pick-sheet-w;
+    in property <length> pick-sheet-h;
+    in property <bool> pick-sheet-solid;
+    in property <int> pick-sel-c;
+    in property <int> pick-sel-r;
+    property <int> pick-hc: -1;
+    property <int> pick-hr: -1;
+
+    callback changed();
+    callback open-file();
+    callback open-recent(int);
+    callback clear-recent();
+    callback save();
+    callback quit-app();
+    callback job-chosen(int);
+    callback job-save();
+    callback job-manage();
+    callback job-import();
+    callback job-export();
+    callback sheet-changed();
+    callback manual-toggled(bool);
+    callback gutter-double();
+    callback picked(int, int);
+    callback picker-hover(int, int);
+    callback tile-target-chosen(int);
+    callback icc-chosen(int);
+    callback cover();
+    callback spots();
+    callback examples();
+    callback show-about();
+    callback license();
+    callback check-updates();
+    callback report();
+    callback github();
+    callback support();
+    callback language(int);
+    callback theme(int);
+    callback crease-pick();
+    callback crease-clear();
+    callback add-layer();
+    callback layer-changed(int, LayerData);
+    callback layer-removed(int);
+    callback add-jobs();
+    callback job-qty(int, int);
+    callback job-remove(int);
+    callback section-toggled(int, bool);
+    callback view-mode(bool);
+    callback step(int);
+    callback zoom(float);
+    callback zoom-fit();
+    callback zoom-actual();
+    callback view-resized();
+    callback view-pointer(int, length, length);   // 0 down, 1 move, 2 up
+    callback view-scroll(length, length, bool, bool, length, length);   // dx, dy, zoom, shift, x, y
+    callback view-double(length, length);
+    callback thumb-clicked(int);
+    callback guides-toggled();
+    callback numbers-toggled();
+
+    // new layout
+    in property <bool> in-window-menu: false; // @IN_WINDOW_MENU@
+    in-out property <int> tab: 0;               // Vyradenie | Spracovanie | Výstup
+    callback tab-changed(int);
+    changed tab => { root.tab-changed(root.tab); }
+    in property <[Thumb]> pages;                // source pages (left panel)
+    in property <length> pages-height;
+    in property <[Tick]> ruler-x;
+    in property <[Tick]> ruler-y;
+    in property <string> check-level;           // ok | warn | error (status bar)
+    in property <string> check-text;
+    in property <string> stat-pages;
+    in property <string> stat-sheets;
+    in property <string> stat-size;
+    in property <string> stat-usage;
+    in property <int> warn-count;
+    in property <bool> can-undo;
+    in property <bool> can-redo;
+    callback undo();
+    callback redo();
+    callback page-clicked(int);
+    background: Theme.workspace;
+    default-font-size: 12px;
+
+    // ← → move between sheets (when no field has the keyboard)
+    fs := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.LeftArrow { root.step(-1); return accept; }
+            if e.text == Key.RightArrow { root.step(1); return accept; }
+            return reject;
+        }
+
+    VerticalLayout {
+        // ---------------------------------------------------------------- top bar
+        Rectangle {
+            height: 46px;
+            background: Theme.panel;
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 12px;
+                spacing: 6px;
+                VerticalLayout {
+                    alignment: center;
+                    Image {
+                        source: @image-url("../assets/icon.png");
+                        width: 24px;
+                        height: 24px;
+                    }
+                }
+                Text {
+                    text: "Imprimo";
+                    color: Theme.text;
+                    font-size: 15px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+                Rectangle { width: 10px; }
+                if root.in-window-menu: HorizontalLayout {
+                    spacing: 0px;
+                    alignment: start;
+                DropMenu {
+                    title: T.t("file_menu");
+                    entries: [
+                    { title: T.t("open_action"), enabled: true, checked: false, separator: false },
+                    { title: T.t("save_action"), enabled: root.can-save, checked: false, separator: false },
+                    { title: "", enabled: false, checked: false, separator: true },
+                    { title: T.t("recent_clear"), enabled: root.recent.length > 0, checked: false, separator: false },
+                    { title: "", enabled: false, checked: false, separator: true },
+                    { title: T.t("quit_action"), enabled: true, checked: false, separator: false }
+                    ];
+                    activated(i) => {
+                        if i == 0 { root.open-file(); }
+                        else if i == 1 { root.save(); }
+                        else if i == 3 { root.clear-recent(); }
+                        else if i == 5 { root.quit-app(); }
+                    }
+                }
+                DropMenu {
+                    title: T.t("jobs_menu");
+                    entries: [
+                    { title: T.t("job_save_action"), enabled: true, checked: false, separator: false },
+                    { title: T.t("job_manage_action"), enabled: true, checked: false, separator: false },
+                    { title: "", enabled: false, checked: false, separator: true },
+                    { title: T.t("job_import_action"), enabled: true, checked: false, separator: false },
+                    { title: T.t("job_export_action"), enabled: true, checked: false, separator: false }
+                    ];
+                    activated(i) => {
+                        if i == 0 { root.job-save(); }
+                        else if i == 1 { root.job-manage(); }
+                        else if i == 3 { root.job-import(); }
+                        else if i == 4 { root.job-export(); }
+                    }
+                }
+                DropMenu {
+                    title: T.t("tools_menu");
+                    entries: [
+                    { title: T.t("spots_action"), enabled: true, checked: false, separator: false },
+                    { title: T.t("cover_action"), enabled: true, checked: false, separator: false }
+                    ];
+                    activated(i) => {
+                        if i == 0 { root.spots(); }
+                        else if i == 1 { root.cover(); }
+                    }
+                }
+                DropMenu {
+                    title: T.t("view_menu");
+                    entries: [
+                    { title: T.t("view_sheet"), enabled: true, checked: !root.overview-mode, separator: false },
+                    { title: T.t("view_overview"), enabled: true, checked: root.overview-mode, separator: false },
+                    { title: "", enabled: false, checked: false, separator: true },
+                    { title: T.t("zoom_in"), enabled: true, checked: false, separator: false },
+                    { title: T.t("zoom_out"), enabled: true, checked: false, separator: false },
+                    { title: T.t("zoom_fit"), enabled: true, checked: false, separator: false },
+                    { title: T.t("zoom_100"), enabled: true, checked: false, separator: false },
+                    { title: "", enabled: false, checked: false, separator: true },
+                    { title: "Slovenčina", enabled: true, checked: root.language-index == 1, separator: false },
+                    { title: "English", enabled: true, checked: root.language-index == 0, separator: false }
+                    ];
+                    activated(i) => {
+                        if i == 0 { root.view-mode(false); }
+                        else if i == 1 { root.view-mode(true); }
+                        else if i == 3 { root.zoom(1.25); }
+                        else if i == 4 { root.zoom(0.8); }
+                        else if i == 5 { root.zoom-fit(); }
+                        else if i == 6 { root.zoom-actual(); }
+                        else if i == 8 { root.language(1); }
+                        else if i == 9 { root.language(0); }
+                    }
+                }
+                DropMenu {
+                    title: T.t("help_menu");
+                    entries: [
+                    { title: T.t("ex_action"), enabled: true, checked: false, separator: false },
+                    { title: "", enabled: false, checked: false, separator: true },
+                    { title: T.t("about_action"), enabled: true, checked: false, separator: false },
+                    { title: T.t("about_show_license") + "…", enabled: true, checked: false, separator: false },
+                    { title: T.t("upd_action"), enabled: true, checked: false, separator: false },
+                    { title: T.t("report_action"), enabled: true, checked: false, separator: false },
+                    { title: T.t("github_action"), enabled: true, checked: false, separator: false },
+                    { title: T.t("support_action"), enabled: true, checked: false, separator: false }
+                    ];
+                    activated(i) => {
+                        if i == 0 { root.examples(); }
+                        else if i == 2 { root.show-about(); }
+                        else if i == 3 { root.license(); }
+                        else if i == 4 { root.check-updates(); }
+                        else if i == 5 { root.report(); }
+                        else if i == 6 { root.github(); }
+                        else if i == 7 { root.support(); }
+                    }
+                }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                // workflow tabs
+                HorizontalLayout {
+                    spacing: 4px;
+                    for t[i] in [
+                        { icon: @image-url("icons/layout-template.svg"), tip: T.t("tab_impose") },
+                        { icon: @image-url("icons/stamp.svg"), tip: T.t("tab_finish") },
+                        { icon: @image-url("icons/file-check.svg"), tip: T.t("tab_output") },
+                    ]: Rectangle {
+                        height: 32px;
+                        y: (parent.height - 32px) / 2;
+                        width: tl.preferred-width + 20px;
+                        border-radius: 6px;
+                        background: i == root.tab ? Theme.accent : tta.has-hover ? Theme.control-hover : transparent;
+                        tl := HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 10px;
+                            spacing: 7px;
+                            alignment: center;
+                            VerticalLayout {
+                                alignment: center;
+                                Icon {
+                                    source: t.icon;
+                                    tint: i == root.tab ? Theme.accent-text : Theme.text-dim;
+                                }
+                            }
+                            Text {
+                                text: t.tip;
+                                color: i == root.tab ? Theme.accent-text : Theme.text;
+                                font-weight: i == root.tab ? 600 : 400;
+                                vertical-alignment: center;
+                            }
+                        }
+                        tta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.tab = i; }
+                        }
+                    }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                VerticalLayout {
+                    alignment: center;
+                    HorizontalLayout {
+                        spacing: 2px;
+                        IconButton {
+                            icon: @image-url("icons/undo-2.svg");
+                            enabled: root.can-undo;
+                            clicked => { root.undo(); }
+                        }
+                        IconButton {
+                            icon: @image-url("icons/redo-2.svg");
+                            enabled: root.can-redo;
+                            clicked => { root.redo(); }
+                        }
+                        Rectangle { width: 6px; }
+                        IconButton {
+                            icon: @image-url("icons/folder-open.svg");
+                            clicked => { root.open-file(); }
+                        }
+                    }
+                }
+            }
+            Rectangle {
+                y: parent.height - 1px;
+                height: 1px;
+                background: Theme.divider;
+            }
+        }
+
+        HorizontalLayout {
+            vertical-stretch: 1;
+            // ------------------------------------------------------------ source
+            Rectangle {
+                width: 220px;
+                background: Theme.panel;
+                VerticalLayout {
+                    Tabs {
+                        labels: [T.t("file")];
+                        current: 0;
+                    }
+                    Rectangle {
+                        height: 1px;
+                        background: Theme.divider;
+                    }
+                    VerticalLayout {
+                        padding: 12px;
+                        spacing: 5px;
+                        Button {
+                            text: T.t("open_pdf");
+                            icon: @image-url("icons/folder-open.svg");
+                            clicked => { root.open-file(); }
+                        }
+                        if root.file-lines.length == 0: Hint {
+                            text: T.t("no_file");
+                        }
+                    for l in root.file-lines: Text {
+                        text: l.text;
+                        font-weight: l.bold ? 600 : 400;
+                        color: l.gray ? Theme.text-faint : l.bold ? Theme.text : Theme.text-dim;
+                        font-size: Theme.font;
+                        wrap: l.bold ? no-wrap : word-wrap;
+                        overflow: elide;
+                        min-width: 0px;
+                    }
+                    }
+                    Rectangle {
+                        height: 1px;
+                        background: Theme.divider;
+                    }
+                    Flickable {
+                        vertical-stretch: 1;
+                        content-height: root.pages-height;
+                        for p[i] in root.pages: Rectangle {
+                            x: p.x;
+                            y: p.y;
+                            width: p.w;
+                            height: p.h + 18px;
+                            Rectangle {
+                                x: -3px;
+                                y: -3px;
+                                width: p.w + 6px;
+                                height: p.h + 6px;
+                                border-radius: 4px;
+                                border-width: p.current ? 2px : 0px;
+                                border-color: Theme.accent;
+                            }
+                            Rectangle {
+                                x: 0;
+                                y: 0;
+                                width: p.w;
+                                height: p.h;
+                                background: white;
+                                drop-shadow-blur: 4px;
+                                drop-shadow-color: #00000060;
+                                Image {
+                                    x: 0;
+                                    y: 0;
+                                    width: p.w;
+                                    height: p.h;
+                                    source: p.img;
+                                    image-fit: contain;
+                                }
+                            }
+                            Text {
+                                y: p.h + 3px;
+                                height: 14px;
+                                width: p.w;
+                                text: p.label;
+                                color: p.current ? Theme.accent : Theme.text-faint;
+                                font-size: 11px;
+                                horizontal-alignment: center;
+                            }
+                            TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.page-clicked(i); }
+                            }
+                        }
+                    }
+                }
+                Rectangle {
+                    x: parent.width - 1px;
+                    width: 1px;
+                    background: Theme.divider;
+                }
+            }
+
+            // ------------------------------------------------------------ canvas
+            VerticalLayout {
+                horizontal-stretch: 1;
+                // toolbar
+                Rectangle {
+                    height: 40px;
+                    background: Theme.workspace;
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 10px;
+                        spacing: 4px;
+                        VerticalLayout {
+                            alignment: center;
+                            HorizontalLayout {
+                                spacing: 2px;
+                                IconButton {
+                                    icon: @image-url("icons/square.svg");
+                                    checked: !root.overview-mode;
+                                    clicked => { root.view-mode(false); }
+                                }
+                                IconButton {
+                                    icon: @image-url("icons/layout-grid.svg");
+                                    checked: root.overview-mode;
+                                    clicked => { root.view-mode(true); }
+                                }
+                                Rectangle { width: 10px; }
+                                IconButton {
+                                    icon: @image-url("icons/chevron-left.svg");
+                                    enabled: root.can-prev;
+                                    clicked => { root.step(-1); }
+                                }
+                                Text {
+                                    text: root.side-label;
+                                    color: Theme.text;
+                                    min-width: 110px;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                                IconButton {
+                                    icon: @image-url("icons/chevron-right.svg");
+                                    enabled: root.can-next;
+                                    clicked => { root.step(1); }
+                                }
+                                Rectangle { width: 10px; }
+                                IconButton {
+                                    icon: @image-url("icons/zoom-out.svg");
+                                    clicked => { root.zoom(0.8); }
+                                }
+                                Text {
+                                    text: root.zoom-label;
+                                    color: Theme.text-dim;
+                                    min-width: 46px;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                                IconButton {
+                                    icon: @image-url("icons/zoom-in.svg");
+                                    clicked => { root.zoom(1.25); }
+                                }
+                                IconButton {
+                                    icon: @image-url("icons/maximize.svg");
+                                    clicked => { root.zoom-fit(); }
+                                }
+                                ToolBtn {
+                                    text: "100 %";
+                                    clicked => { root.zoom-actual(); }
+                                }
+                            }
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                        VerticalLayout {
+                            alignment: center;
+                            HorizontalLayout {
+                                spacing: 2px;
+                                IconButton {
+                                    icon: @image-url("icons/scan-line.svg");
+                                    checked: root.guides;
+                                    clicked => {
+                                        root.guides = !root.guides;
+                                        root.guides-toggled();
+                                    }
+                                }
+                                IconButton {
+                                    icon: @image-url("icons/hash.svg");
+                                    checked: root.numbers;
+                                    clicked => {
+                                        root.numbers = !root.numbers;
+                                        root.numbers-toggled();
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Rectangle {
+                        y: parent.height - 1px;
+                        height: 1px;
+                        background: Theme.divider;
+                    }
+                }
+                HorizontalLayout {
+                    vertical-stretch: 1;
+                    // vertical ruler
+                    if !root.overview-mode: Rectangle {
+                        width: 20px;
+                        background: Theme.panel;
+                        clip: true;
+                        Rectangle {
+                            y: 0;
+                            height: 20px;
+                            background: Theme.panel;
+                        }
+                        for tk in root.ruler-y: Rectangle {
+                            y: 20px + tk.pos;
+                            height: 1px;
+                            x: tk.major ? 8px : 14px;
+                            width: tk.major ? 12px : 6px;
+                            background: Theme.text-faint;
+                            if tk.major: Text {
+                                x: -6px;
+                                y: 2px;
+                                text: tk.label;
+                                color: Theme.text-faint;
+                                font-size: 9px;
+                                rotation-angle: -90deg;
+                            }
+                        }
+                    }
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        // horizontal ruler
+                        if !root.overview-mode: Rectangle {
+                            height: 20px;
+                            background: Theme.panel;
+                            clip: true;
+                            for tk in root.ruler-x: Rectangle {
+                                x: tk.pos;
+                                width: 1px;
+                                y: tk.major ? 8px : 14px;
+                                height: tk.major ? 12px : 6px;
+                                background: Theme.text-faint;
+                                if tk.major: Text {
+                                    x: 3px;
+                                    y: -7px;
+                                    text: tk.label;
+                                    color: Theme.text-faint;
+                                    font-size: 9px;
+                                }
+                            }
+                        }
+                        preview-area := Rectangle {
+                            vertical-stretch: 1;
+                            background: Theme.workspace;
+                            clip: true;
+                            changed width => { root.view-resized(); }
+                            changed height => { root.view-resized(); }
+                        if !root.overview-mode: Image {
+                            x: root.img-w > 0 ? root.img-x : 0;
+                            y: root.img-w > 0 ? root.img-y : 0;
+                            width: root.img-w > 0 ? root.img-w : parent.width;
+                            height: root.img-w > 0 ? root.img-h : parent.height;
+                            source: root.preview;
+                            image-fit: fill;
+                        }
+                        if !root.overview-mode: TouchArea {
+                            mouse-cursor: self.pressed ? grabbing : grab;
+                            pointer-event(e) => {
+                                if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                                    root.view-pointer(0, self.mouse-x, self.mouse-y);
+                                    fs.focus();
+                                } else if e.kind == PointerEventKind.up {
+                                    root.view-pointer(2, self.mouse-x, self.mouse-y);
+                                }
+                            }
+                            moved => {
+                                if self.pressed { root.view-pointer(1, self.mouse-x, self.mouse-y); }
+                            }
+                            double-clicked => { root.view-double(self.mouse-x, self.mouse-y); }
+                            scroll-event(e) => {
+                                root.view-scroll(e.delta-x, e.delta-y, e.modifiers.control || e.modifiers.meta || e.modifiers.alt, e.modifiers.shift, self.mouse-x, self.mouse-y);
+                                return accept;
+                            }
+                        }
+                        if root.overview-mode: Flickable {
+                            content-height: root.thumbs-height;
+                            for th[i] in root.thumbs: Rectangle {
+                                x: th.x;
+                                y: th.y;
+                                width: th.w;
+                                height: th.h + 22px;
+                                Rectangle {
+                                    x: -4px;
+                                    y: -4px;
+                                    width: th.w + 8px;
+                                    height: th.h + 8px;
+                                    border-width: th.current ? 3px : 0px;
+                                    border-color: Theme.accent;
+                                    border-radius: 3px;
+                                }
+                                Image {
+                                    x: 0;
+                                    y: 0;
+                                    width: th.w;
+                                    height: th.h;
+                                    source: th.img;
+                                    image-fit: contain;
+                                }
+                                Text {
+                                    x: 0;
+                                    y: th.h + 4px;
+                                    width: th.w;
+                                    text: th.label;
+                                    color: #e8e9ec;
+                                    font-size: 11px;
+                                    horizontal-alignment: center;
+                                    overflow: elide;
+                                }
+                                TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.thumb-clicked(i); }
+                                }
+                            }
+                        }
+                        if root.preview-message != "": Rectangle {
+                            background: Theme.preview-bg;
+                            Text {
+                                text: root.preview-message;
+                                color: #e8e9ec;
+                                wrap: word-wrap;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                                width: parent.width - 80px;
+                            }
+                        }
+                        if root.busy: Rectangle {
+                            x: parent.width - 110px;
+                            y: 10px;
+                            width: 100px;
+                            height: 22px;
+                            border-radius: 11px;
+                            background: #000000a0;
+                            Text {
+                                text: "⏳";
+                                color: white;
+                                font-size: 11px;
+                            }
+                        }
+                        }
+                    }
+                }
+            }
+
+            // ------------------------------------------------------------ inspector
+            Rectangle {
+                width: 340px;
+                background: Theme.panel;
+                Rectangle {
+                    width: 1px;
+                    x: 0;
+                    background: Theme.divider;
+                }
+                VerticalLayout {
+                    // job preset – one click sets everything for a kind of job
+                    VerticalLayout {
+                        padding: 14px;
+                        padding-bottom: 12px;
+                        spacing: 6px;
+                        vertical-stretch: 0;
+                        Text {
+                            text: T.t("job_label");
+                            color: Theme.text;
+                            font-weight: 600;
+                        }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            ComboBox {
+                                model: root.job-presets;
+                                current-index <=> root.job-index;
+                                selected => { root.job-chosen(self.current-index); }
+                            }
+                            Button {
+                                text: T.t("job_save_btn");
+                                clicked => { root.job-save(); }
+                            }
+                        }
+                    }
+                    Rectangle {
+                        height: 1px;
+                        background: Theme.divider;
+                    }
+                    ScrollView {
+                        vertical-stretch: 1;
+                        if root.tab == 0: VerticalLayout {
+                    Section {
+                        title: T.t("mode");
+                        summary: root.st.s-mode;
+                        open: root.sec1;
+                        toggled(o) => { root.sec1 = o; root.section-toggled(1, o); }
+                        Segmented {
+                            items: [
+                                { icon: @image-url("icons/grid-3x3.svg"), tip: T.t("mode_repeat") },
+                                { icon: @image-url("icons/rows-3.svg"), tip: T.t("mode_sequential") },
+                                { icon: @image-url("icons/scissors.svg"), tip: T.t("mode_cutstack") },
+                                { icon: @image-url("icons/book-open.svg"), tip: T.t("mode_booklet") },
+                                { icon: @image-url("icons/book-copy.svg"), tip: T.t("mode_signatures") },
+                                { icon: @image-url("icons/grid-2x2.svg"), tip: T.t("mode_tile") },
+                                { icon: @image-url("icons/users.svg"), tip: T.t("mode_gang") },
+                            ];
+                            current <=> root.form.mode;
+                            selected => { root.changed(); }
+                        }
+                        Text {
+                            text: [T.t("mode_repeat"), T.t("mode_sequential"), T.t("mode_cutstack"), T.t("mode_booklet"),
+                                   T.t("mode_signatures"), T.t("mode_tile"), T.t("mode_gang")][root.form.mode];
+                            color: Theme.text;
+                            font-weight: 600;
+                            wrap: word-wrap;
+                        }
+                        Hint { text: root.st.mode-hint; }
+                        Row {
+                            label: T.t("pages");
+                            label-width: 60px;
+                            LineEdit {
+                                text <=> root.form.range;
+                                enabled: root.st.range-enabled;
+                                placeholder-text: T.t("pages_ph");
+                                accepted => { root.changed(); }
+                                changed has-focus => { if !self.has-focus { root.changed(); } }
+                            }
+                        }
+                        if root.st.show-split: CheckBox {
+                            text: T.t("split_spreads");
+                            checked <=> root.form.split;
+                            toggled => { root.changed(); }
+                        }
+                    }
+                    if root.form.mode == 6: Section {
+                        title: T.t("gang_group");
+                        summary: root.st.s-gang;
+                        context: true;
+                        open: root.sec2;
+                        toggled(o) => { root.sec2 = o; root.section-toggled(2, o); }
+                        for j[i] in root.jobs: HorizontalLayout {
+                            spacing: 6px;
+                            Text {
+                                text: j.letter;
+                                font-weight: 700;
+                                width: 18px;
+                                vertical-alignment: center;
+                            }
+                            Text {
+                                text: j.name;
+                                overflow: elide;
+                                horizontal-stretch: 1;
+                                vertical-alignment: center;
+                            }
+                            NumField {
+                                value: j.qty;
+                                decimals: 0;
+                                step: 10;
+                                minimum: 1;
+                                maximum: 1000000;
+                                suffix: T.t("gang_pcs");
+                                horizontal-stretch: 0;
+                                width: 120px;
+                                edited(v) => { root.job-qty(i, v); }
+                            }
+                            ToolBtn {
+                                text: "×";
+                                enabled: !j.main;
+                                clicked => { root.job-remove(i); }
+                            }
+                        }
+                        HorizontalLayout {
+                            alignment: start;
+                            Button {
+                                text: T.t("gang_add");
+                                clicked => { root.add-jobs(); }
+                            }
+                        }
+                        if root.st.gang-info != "": Text {
+                            text: root.st.gang-info;
+                            wrap: word-wrap;
+                            font-size: 12px;
+                        }
+                        Hint { text: T.t("gang_hint"); }
+                    }
+                    if root.form.mode == 3: Section {
+                        title: T.t("booklet_group");
+                        summary: root.st.s-booklet;
+                        context: true;
+                        open: root.sec3;
+                        toggled(o) => { root.sec3 = o; root.section-toggled(3, o); }
+                        Row {
+                            label: T.t("creep");
+                            NumField {
+                                value <=> root.form.creep;
+                                maximum: 10;
+                                step: 0.05;
+                                decimals: 2;
+                                edited => { root.changed(); }
+                            }
+                        }
+                        Hint { text: T.t("creep_tip"); }
+                        Row {
+                            label: T.t("blanks");
+                            ComboBox {
+                                model: [T.t("blanks_end"), T.t("blanks_before")];
+                                current-index <=> root.form.blanks;
+                                selected => { root.changed(); }
+                            }
+                        }
+                    }
+                    if root.form.mode == 4: Section {
+                        title: T.t("sig_group");
+                        summary: root.st.s-sig;
+                        context: true;
+                        open: root.sec4;
+                        toggled(o) => { root.sec4 = o; root.section-toggled(4, o); }
+                        Row {
+                            label: T.t("sig_pages");
+                            ComboBox {
+                                model: [T.t("sig_auto"), "4", "8", "16", "32"];
+                                current-index <=> root.form.sig-pages;
+                                selected => { root.changed(); }
+                            }
+                        }
+                        Hint { text: T.t("sig_pages_tip"); }
+                        Row {
+                            label: T.t("binding");
+                            ComboBox {
+                                model: [T.t("binding_perfect"), T.t("binding_sewn")];
+                                current-index <=> root.form.binding;
+                                selected => { root.changed(); }
+                            }
+                        }
+                        if root.st.milling-visible: Row {
+                            label: T.t("milling");
+                            NumField {
+                                value <=> root.form.milling;
+                                maximum: 10;
+                                edited => { root.changed(); }
+                            }
+                        }
+                        CheckBox {
+                            text: T.t("collation");
+                            checked <=> root.form.collation;
+                            toggled => { root.changed(); }
+                        }
+                        Row {
+                            label: T.t("blanks");
+                            ComboBox {
+                                model: [T.t("blanks_end"), T.t("blanks_before")];
+                                current-index <=> root.form.sig-blanks;
+                                selected => { root.changed(); }
+                            }
+                        }
+                        Hint { text: T.t("sig_hint"); }
+                        Button {
+                            text: T.t("cover_action");
+                            clicked => { root.cover(); }
+                        }
+                    }
+                    if root.form.mode == 5: Section {
+                        title: T.t("tile_group");
+                        summary: root.st.s-tile;
+                        context: true;
+                        open: root.sec5;
+                        toggled(o) => { root.sec5 = o; root.section-toggled(5, o); }
+                        Row {
+                            label: T.t("tile_target");
+                            ComboBox {
+                                model: [T.t("tile_target_custom"), "A3", "A2", "A1", "A0", "B2", "B1"];
+                                current-index <=> root.form.tile-target;
+                                selected(v) => { root.tile-target-chosen(self.current-index); }
+                            }
+                        }
+                        Row {
+                            label: T.t("tile_scale");
+                            NumField {
+                                value <=> root.form.tile-scale;
+                                minimum: 10;
+                                step: 5;
+                                suffix: " %";
+                                edited => { root.changed(); }
+                            }
+                        }
+                        Row {
+                            label: T.t("tile_overlap");
+                            NumField {
+                                value <=> root.form.tile-overlap;
+                                maximum: 50;
+                                step: 1;
+                                edited => { root.changed(); }
+                            }
+                        }
+                        if root.st.tile-info != "": Text {
+                            text: root.st.tile-info;
+                            wrap: word-wrap;
+                            font-size: 12px;
+                        }
+                        Hint { text: T.t("tile_hint"); }
+                    }
+                    Section {
+                        title: T.t("sheet_group");
+                        summary: root.st.s-sheet;
+                        open: root.sec6;
+                        toggled(o) => { root.sec6 = o; root.section-toggled(6, o); }
+                        Row {
+                            label: T.t("sheet_format");
+                            ComboBox {
+                                model: ["SRA3 (320 × 450)", "A3+ (330 × 487)", "A3 (297 × 420)", "SRA4 (225 × 320)", "A4 (210 × 297)",
+                                        "B3 (353 × 500)", "SRA2 (450 × 640)", "B2 (500 × 707)", T.t("sheet_custom"), T.t("sheet_fit")];
+                                current-index <=> root.form.sheet;
+                                selected => { root.sheet-changed(); }
+                            }
+                        }
+                        Row {
+                            label: T.t("sheet_size");
+                            NumField {
+                                value <=> root.form.sheet-w;
+                                minimum: 20;
+                                enabled: root.st.sheet-editable;
+                                edited => { root.changed(); }
+                            }
+                            Text {
+                                text: "×";
+                                vertical-alignment: center;
+                            }
+                            NumField {
+                                value <=> root.form.sheet-h;
+                                minimum: 20;
+                                enabled: root.st.sheet-editable;
+                                edited => { root.changed(); }
+                            }
+                        }
+                        Row {
+                            label: T.t("orientation");
+                            ComboBox {
+                                model: [T.t("or_auto"), T.t("or_portrait"), T.t("or_landscape")];
+                                current-index <=> root.form.orientation;
+                                enabled: root.st.orientation-enabled;
+                                selected => { root.changed(); }
+                            }
+                        }
+                        Row {
+                            label: T.t("margin");
+                            NumField {
+                                value <=> root.form.margin;
+                                maximum: 100;
+                                edited => { root.changed(); }
+                            }
+                        }
+                    }
+                    if root.form.mode != 3 && root.form.mode != 4 && root.form.mode != 5: Section {
+                        title: T.t("layout_group");
+                        summary: root.st.s-grid;
+                        open: root.sec7;
+                        toggled(o) => { root.sec7 = o; root.section-toggled(7, o); }
+                        CheckBox {
+                            text: T.t("layout_auto");
+                            checked: !root.form.manual;
+                            toggled => {
+                                root.form.manual = !self.checked;
+                                root.manual-toggled(root.form.manual);
+                            }
+                        }
+                        CheckBox {
+                            text: T.t("layout_manual");
+                            checked: root.form.manual;
+                            toggled => {
+                                root.form.manual = self.checked;
+                                root.manual-toggled(root.form.manual);
+                            }
+                        }
+                        // miniature sheet: click a cell to choose pieces across × down
+                        picker := Rectangle {
+                            height: 190px;
+                            Rectangle {
+                                x: root.pick-sheet-x;
+                                y: root.pick-sheet-y;
+                                width: root.pick-sheet-w;
+                                height: root.pick-sheet-h;
+                                background: root.pick-sheet-solid ? white : transparent;
+                                border-width: 1px;
+                                border-color: #9a9da3;
+                                drop-shadow-blur: root.pick-sheet-solid ? 3px : 0px;
+                                drop-shadow-color: #00000040;
+                            }
+                            for cell in root.pick-cells: Rectangle {
+                                x: cell.x;
+                                y: cell.y;
+                                width: cell.w;
+                                height: cell.h;
+                                border-width: 0.6px;
+                                border-color: #7c8088;
+                                background: (cell.c <= root.pick-hc && cell.r <= root.pick-hr) ? Theme.accent.with-alpha(0.6)
+                                    : (cell.c < root.pick-sel-c && cell.r < root.pick-sel-r) ? Theme.accent.with-alpha(root.pick-hc >= 0 ? 0.35 : 0.8)
+                                    : #eceef1;
+                                ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    changed has-hover => {
+                                        if self.has-hover {
+                                            root.pick-hc = cell.c;
+                                            root.pick-hr = cell.r;
+                                            root.picker-hover(cell.c + 1, cell.r + 1);
+                                        } else if root.pick-hc == cell.c && root.pick-hr == cell.r {
+                                            root.pick-hc = -1;
+                                            root.pick-hr = -1;
+                                            root.picker-hover(0, 0);
+                                        }
+                                    }
+                                    clicked => { root.picked(cell.c + 1, cell.r + 1); }
+                                }
+                            }
+                            changed width => { root.changed(); }
+                        }
+                        Text {
+                            text: root.st.picker-label;
+                            horizontal-alignment: center;
+                            wrap: word-wrap;
+                            font-size: 12px;
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Text {
+                                text: T.t("across");
+                                vertical-alignment: center;
+                            }
+                            IntField {
+                                value <=> root.form.cols;
+                                enabled: root.form.manual;
+                                edited => { root.changed(); }
+                            }
+                            Text {
+                                text: T.t("down");
+                                vertical-alignment: center;
+                            }
+                            IntField {
+                                value <=> root.form.rows;
+                                enabled: root.form.manual;
+                                edited => { root.changed(); }
+                            }
+                        }
+                        Row {
+                            label: T.t("rotation");
+                            ComboBox {
+                                model: [T.t("rot_auto"), T.t("rot_0"), T.t("rot_90")];
+                                current-index <=> root.form.rotation;
+                                selected => { root.changed(); }
+                            }
+                        }
+                        Text {
+                            text: T.t("gaps");
+                            font-weight: 700;
+                        }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            Text {
+                                text: T.t("gap_h");
+                                vertical-alignment: center;
+                            }
+                            NumField {
+                                value <=> root.form.gutter-x;
+                                maximum: 100;
+                                edited => { root.changed(); }
+                            }
+                            Text {
+                                text: T.t("gap_v");
+                                vertical-alignment: center;
+                            }
+                            NumField {
+                                value <=> root.form.gutter-y;
+                                maximum: 100;
+                                edited => { root.changed(); }
+                            }
+                        }
+                        HorizontalLayout {
+                            alignment: start;
+                            Button {
+                                text: T.t("gap_double");
+                                clicked => { root.gutter-double(); }
+                            }
+                        }
+                        Hint { text: T.t("gap_hint"); }
+                    }
+                    Section {
+                        title: T.t("duplex_group");
+                        summary: root.st.s-duplex;
+                        open: root.sec8;
+                        toggled(o) => { root.sec8 = o; root.section-toggled(8, o); }
+                        CheckBox {
+                            text: root.st.duplex-text;
+                            checked <=> root.form.duplex;
+                            enabled: root.st.duplex-enabled;
+                            toggled => { root.changed(); }
+                        }
+                        Row {
+                            label: T.t("printer");
+                            ComboBox {
+                                model: [T.t("flip_long"), T.t("flip_short")];
+                                current-index <=> root.form.flip;
+                                enabled: root.st.two-sided;
+                                selected => { root.changed(); }
+                            }
+                        }
+                        if !root.st.booklet-like: Row {
+                            label: T.t("back_piece");
+                            ComboBox {
+                                model: [T.t("back_book"), T.t("back_cal")];
+                                current-index <=> root.form.back-or;
+                                enabled: root.st.two-sided;
+                                selected => { root.changed(); }
+                            }
+                        }
+                        Hint { text: T.t("flip_tip"); }
+                    }
+                        }
+                        if root.tab == 1: VerticalLayout {
+                    Section {
+                        title: T.t("bleed_group");
+                        summary: root.st.s-bleed;
+                        open: root.sec9;
+                        toggled(o) => { root.sec9 = o; root.section-toggled(9, o); }
+                        Row {
+                            label: T.t("bleed");
+                            NumField {
+                                value <=> root.form.bleed;
+                                maximum: 20;
+                                edited => { root.changed(); }
+                            }
+                        }
+                        Row {
+                            label: T.t("bleed_fill");
+                            ComboBox {
+                                model: [T.t("bleed_fill_off"), T.t("bleed_fill_mirror"), T.t("bleed_fill_stretch")];
+                                current-index <=> root.form.bleed-fill;
+                                selected => { root.changed(); }
+                            }
+                        }
+                        Row {
+                            label: T.t("assume");
+                            NumField {
+                                value <=> root.form.assume;
+                                maximum: 20;
+                                edited => { root.changed(); }
+                            }
+                        }
+                        Hint { text: T.t("assume_tip"); }
+                    }
+                    Section {
+                        title: T.t("marks_group");
+                        summary: root.st.s-marks;
+                        open: root.sec10;
+                        toggled(o) => { root.sec10 = o; root.section-toggled(10, o); }
+                        CheckBox {
+                            text: T.t("crop");
+                            checked <=> root.form.crop;
+                            toggled => { root.changed(); }
+                        }
+                        Row {
+                            label: T.t("mark_offset");
+                            NumField {
+                                value <=> root.form.mark-off;
+                                maximum: 20;
+                                enabled: root.form.crop;
+                                edited => { root.changed(); }
+                            }
+                        }
+                        Row {
+                            label: T.t("mark_length");
+                            NumField {
+                                value <=> root.form.mark-len;
+                                minimum: 1;
+                                maximum: 30;
+                                enabled: root.form.crop;
+                                edited => { root.changed(); }
+                            }
+                        }
+                        Row {
+                            label: T.t("mark_weight");
+                            NumField {
+                                value <=> root.form.mark-w;
+                                minimum: 0.05;
+                                maximum: 2;
+                                step: 0.05;
+                                decimals: 2;
+                                suffix: " pt";
+                                edited => { root.changed(); }
+                            }
+                        }
+                        CheckBox {
+                            text: T.t("reg");
+                            checked <=> root.form.reg;
+                            toggled => { root.changed(); }
+                        }
+                        CheckBox {
+                            text: T.t("slug");
+                            checked <=> root.form.slug;
+                            toggled => { root.changed(); }
+                        }
+                    }
+                    if root.form.mode != 5: Section {
+                        title: T.t("crease_group");
+                        summary: root.st.s-crease;
+                        open: root.sec11;
+                        toggled(o) => { root.sec11 = o; root.section-toggled(11, o); }
+                        Row {
+                            label: T.t("crease_preset");
+                            ComboBox {
+                                model: [T.t("crease_off"), T.t("crease_half"), T.t("crease_z3"), T.t("crease_c3"), T.t("crease_custom"), T.t("crease_pdf")];
+                                current-index <=> root.form.crease;
+                                enabled: root.st.crease-enabled;
+                                selected => { root.changed(); }
+                            }
+                        }
+                        if root.st.crease-from-pdf: Row {
+                            label: T.t("crease_source");
+                            Text {
+                                text: root.st.crease-src;
+                                overflow: elide;
+                                horizontal-stretch: 1;
+                                vertical-alignment: center;
+                            }
+                            Button {
+                                text: root.st.crease-pick;
+                                clicked => { root.crease-pick(); }
+                            }
+                            if root.st.crease-has-file: ToolBtn {
+                                text: "×";
+                                clicked => { root.crease-clear(); }
+                            }
+                        }
+                        if root.st.crease-rows: Row {
+                            label: T.t("crease_dir");
+                            ComboBox {
+                                model: [T.t("crease_dir_v"), T.t("crease_dir_h")];
+                                current-index <=> root.form.crease-dir;
+                                enabled: root.st.crease-dir-enabled;
+                                selected => { root.changed(); }
+                            }
+                        }
+                        if root.st.crease-rows: Row {
+                            label: T.t("crease_pos");
+                            LineEdit {
+                                text <=> root.form.crease-pos;
+                                enabled: root.st.crease-pos-enabled;
+                                placeholder-text: T.t("crease_pos_ph");
+                                accepted => { root.changed(); }
+                                changed has-focus => { if !self.has-focus { root.changed(); } }
+                            }
+                        }
+                        CheckBox {
+                            text: T.t("crease_marks");
+                            checked <=> root.form.crease-marks;
+                            enabled: root.st.crease-marks-enabled;
+                            toggled => { root.changed(); }
+                        }
+                        if root.st.crease-status != "": Text {
+                            text: root.st.crease-status;
+                            wrap: word-wrap;
+                            font-size: 12px;
+                            color: Theme.warn;
+                        }
+                        Hint { text: T.t("crease_hint"); }
+                    }
+                    if root.form.mode != 6: Section {
+                        title: T.t("layers_group");
+                        summary: root.st.s-layers;
+                        open: root.sec12;
+                        toggled(o) => { root.sec12 = o; root.section-toggled(12, o); }
+                        for ly[i] in root.layers: Rectangle {
+                            border-width: 1px;
+                            border-color: Theme.panel-line;
+                            border-radius: 4px;
+                            VerticalLayout {
+                                padding: 8px;
+                                spacing: 4px;
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    Text {
+                                        text: ly.title;
+                                        font-weight: 700;
+                                        wrap: word-wrap;
+                                        horizontal-stretch: 1;
+                                        vertical-alignment: center;
+                                    }
+                                    CheckBox {
+                                        text: T.t("layer_show");
+                                        checked: ly.visible;
+                                        toggled => {
+                                            let d = { title: ly.title, kind: ly.kind, spot-auto: ly.spot-auto, spot: ly.spot, spots: ly.spots, pos: ly.pos,
+                                                      overprint: ly.overprint, pages: ly.pages, visible: self.checked, checks: ly.checks };
+                                            root.layer-changed(i, d);
+                                        }
+                                    }
+                                    ToolBtn {
+                                        text: "×";
+                                        clicked => { root.layer-removed(i); }
+                                    }
+                                }
+                                Row {
+                                    label: T.t("layer_kind");
+                                    label-width: 90px;
+                                    ComboBox {
+                                        model: [T.t("layer_varnish"), T.t("layer_white"), T.t("layer_diecut"), T.t("layer_foil"), T.t("layer_custom")];
+                                        current-index: ly.kind;
+                                        selected => {
+                                            let d = { title: ly.title, kind: self.current-index, spot-auto: ly.spot-auto, spot: ly.spot, spots: ly.spots, pos: ly.pos,
+                                                      overprint: ly.overprint, pages: ly.pages, visible: ly.visible, checks: ly.checks };
+                                            root.layer-changed(i, d);
+                                        }
+                                    }
+                                }
+                                Row {
+                                    label: T.t("layer_spot");
+                                    label-width: 90px;
+                                    CheckBox {
+                                        text: T.t("spot_from_pdf");
+                                        checked: ly.spot-auto;
+                                        toggled => {
+                                            let d = { title: ly.title, kind: ly.kind, spot-auto: self.checked, spot: ly.spot, spots: ly.spots, pos: ly.pos,
+                                                      overprint: ly.overprint, pages: ly.pages, visible: ly.visible, checks: ly.checks };
+                                            root.layer-changed(i, d);
+                                        }
+                                    }
+                                }
+                                if !ly.spot-auto: Row {
+                                    label: "";
+                                    label-width: 90px;
+                                    LineEdit {
+                                        text: ly.spot;
+                                        placeholder-text: T.t("spot_placeholder");
+                                        accepted(txt) => {
+                                            let d = { title: ly.title, kind: ly.kind, spot-auto: ly.spot-auto, spot: txt, spots: ly.spots, pos: ly.pos,
+                                                      overprint: ly.overprint, pages: ly.pages, visible: ly.visible, checks: ly.checks };
+                                            root.layer-changed(i, d);
+                                        }
+                                        changed has-focus => {
+                                            if !self.has-focus && self.text != ly.spot {
+                                                let d = { title: ly.title, kind: ly.kind, spot-auto: ly.spot-auto, spot: self.text, spots: ly.spots, pos: ly.pos,
+                                                          overprint: ly.overprint, pages: ly.pages, visible: ly.visible, checks: ly.checks };
+                                                root.layer-changed(i, d);
+                                            }
+                                        }
+                                    }
+                                }
+                                Row {
+                                    label: T.t("layer_pos");
+                                    label-width: 90px;
+                                    ComboBox {
+                                        model: [T.t("pos_above"), T.t("pos_below")];
+                                        current-index: ly.pos;
+                                        selected => {
+                                            let d = { title: ly.title, kind: ly.kind, spot-auto: ly.spot-auto, spot: ly.spot, spots: ly.spots, pos: self.current-index,
+                                                      overprint: ly.overprint, pages: ly.pages, visible: ly.visible, checks: ly.checks };
+                                            root.layer-changed(i, d);
+                                        }
+                                    }
+                                }
+                                Row {
+                                    label: "";
+                                    label-width: 90px;
+                                    CheckBox {
+                                        text: T.t("layer_op");
+                                        checked: ly.overprint;
+                                        toggled => {
+                                            let d = { title: ly.title, kind: ly.kind, spot-auto: ly.spot-auto, spot: ly.spot, spots: ly.spots, pos: ly.pos,
+                                                      overprint: self.checked, pages: ly.pages, visible: ly.visible, checks: ly.checks };
+                                            root.layer-changed(i, d);
+                                        }
+                                    }
+                                }
+                                Row {
+                                    label: T.t("layer_pages");
+                                    label-width: 90px;
+                                    ComboBox {
+                                        model: [T.t("pages_same"), T.t("pages_first")];
+                                        current-index: ly.pages;
+                                        selected => {
+                                            let d = { title: ly.title, kind: ly.kind, spot-auto: ly.spot-auto, spot: ly.spot, spots: ly.spots, pos: ly.pos,
+                                                      overprint: ly.overprint, pages: self.current-index, visible: ly.visible, checks: ly.checks };
+                                            root.layer-changed(i, d);
+                                        }
+                                    }
+                                }
+                                CheckList { items: ly.checks; }
+                            }
+                        }
+                        HorizontalLayout {
+                            alignment: start;
+                            Button {
+                                text: T.t("add_layer");
+                                clicked => { root.add-layer(); }
+                            }
+                        }
+                        Hint { text: T.t("layers_hint"); }
+                    }
+                        }
+                        if root.tab == 2: VerticalLayout {
+                    Section {
+                        title: T.t("export_group");
+                        summary: root.st.s-export;
+                        open: root.sec13;
+                        toggled(o) => { root.sec13 = o; root.section-toggled(13, o); }
+                        Row {
+                            label: T.t("std_label");
+                            ComboBox {
+                                model: [T.f("std_keep", "std=" + root.std-keep-name), T.t("std_none"),
+                                        "PDF/X-1a:2001", "PDF/X-1a:2003", "PDF/X-3:2002", "PDF/X-3:2003", "PDF/X-4"];
+                                current-index <=> root.form.std;
+                                selected => { root.changed(); }
+                            }
+                        }
+                        Row {
+                            label: T.t("icc_label");
+                            ComboBox {
+                                model: root.icc-names;
+                                current-index <=> root.form.icc;
+                                selected => { root.icc-chosen(self.current-index); }
+                            }
+                        }
+                        Text {
+                            text: T.t("out_label");
+                            font-weight: 700;
+                        }
+                        CheckBox {
+                            text: T.t("out_print");
+                            checked <=> root.form.out-print;
+                            toggled => { root.changed(); }
+                        }
+                        CheckBox {
+                            text: T.t("out_layers");
+                            checked <=> root.form.out-layers;
+                            enabled: root.st.has-layers;
+                            toggled => { root.changed(); }
+                        }
+                        CheckBox {
+                            text: T.t("out_combined");
+                            checked <=> root.form.out-combined;
+                            enabled: root.st.has-layers;
+                            toggled => { root.changed(); }
+                        }
+                        CheckBox {
+                            text: T.t("out_dummy");
+                            checked <=> root.form.out-dummy;
+                            enabled: root.st.dummy-enabled;
+                            toggled => { root.changed(); }
+                        }
+                        if root.st.preflight-title != "": Text {
+                            text: root.st.preflight-title;
+                            font-weight: 700;
+                            wrap: word-wrap;
+                        }
+                        if root.st.preflight-sub != "": Text {
+                            text: root.st.preflight-sub;
+                            color: Theme.hint;
+                            wrap: word-wrap;
+                        }
+                        CheckList { items: root.preflight; }
+                        Hint { text: T.t("export_hint"); }
+                    }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ---------------------------------------------------------------- status bar
+        Rectangle {
+            height: 44px;
+            background: Theme.panel;
+            Rectangle {
+                height: 1px;
+                y: 0;
+                background: Theme.divider;
+            }
+            HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 10px;
+                spacing: 18px;
+                HorizontalLayout {
+                    spacing: 7px;
+                    VerticalLayout {
+                        alignment: center;
+                        Icon {
+                            source: root.check-level == "error" ? @image-url("icons/circle-x.svg") : root.check-level == "warn" ? @image-url("icons/triangle-alert.svg") : @image-url("icons/circle-check.svg");
+                            tint: root.check-level == "error" ? Theme.error : root.check-level == "warn" ? Theme.warn : Theme.ok;
+                        }
+                    }
+                    Text {
+                        text: root.check-text;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                    }
+                    TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.tab = 2; }
+                    }
+                }
+                for st in [
+                    { icon: @image-url("icons/files.svg"), tip: root.stat-pages },
+                    { icon: @image-url("icons/layout-template.svg"), tip: root.stat-sheets },
+                    { icon: @image-url("icons/ruler.svg"), tip: root.stat-size },
+                ]: HorizontalLayout {
+                    spacing: 6px;
+                    VerticalLayout {
+                        alignment: center;
+                        Icon {
+                            source: st.icon;
+                            width: 14px;
+                            height: 14px;
+                            tint: Theme.text-faint;
+                        }
+                    }
+                    Text {
+                        text: st.tip;
+                        color: Theme.text-dim;
+                        vertical-alignment: center;
+                    }
+                }
+                Text {
+                    text: root.stat-usage;
+                    color: Theme.text-dim;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: root.status;
+                    color: Theme.text-faint;
+                    font-size: 11px;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                    vertical-alignment: center;
+                }
+                if root.warn-count > 0: Rectangle {
+                    width: wl.preferred-width + 18px;
+                    height: 24px;
+                    y: (parent.height - 24px) / 2;
+                    border-radius: 12px;
+                    background: Theme.warn.with-alpha(0.15);
+                    wl := HorizontalLayout {
+                        padding-left: 9px;
+                        spacing: 5px;
+                        VerticalLayout {
+                            alignment: center;
+                            Icon {
+                                source: @image-url("icons/triangle-alert.svg");
+                                width: 13px;
+                                height: 13px;
+                                tint: Theme.warn;
+                            }
+                        }
+                        Text {
+                            text: root.warn-count;
+                            color: Theme.warn;
+                            vertical-alignment: center;
+                        }
+                    }
+                    wta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { wpop.show(); }
+                    }
+                    wpop := PopupWindow {
+                        x: parent.width - 420px;
+                        y: -12px - wtext.preferred-height - 20px;
+                        width: 420px;
+                        Rectangle {
+                            background: Theme.panel;
+                            border-radius: 6px;
+                            border-width: 1px;
+                            border-color: Theme.border;
+                            drop-shadow-blur: 14px;
+                            drop-shadow-color: #00000080;
+                            VerticalLayout {
+                                padding: 12px;
+                                wtext := Text {
+                                    text: root.warnings;
+                                    color: Theme.warn;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Button {
+                        text: T.t("save");
+                        icon: @image-url("icons/file-output.svg");
+                        primary: true;
+                        enabled: root.can-save;
+                        clicked => { root.save(); }
+                    }
+                }
+            }
+        }
+    }
+    }
+
+    in property <string> std-keep-name;
+}

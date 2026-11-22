@@ -1,9 +1,11 @@
 // Small windows: a line of text, managing job presets.
 
-import { Button, LineEdit, StandardListView, Palette, ComboBox, CheckBox, ScrollView, TextEdit } from "std-widgets.slint";
-import { T, Hint, NumField, IntField, Row, Theme } from "widgets.slint";
+import { StandardListView, Palette, TextEdit } from "std-widgets.slint";
+import { T, Hint, NumField, IntField, Row, Theme, Button, LineEdit, ComboBox, CheckBox, ScrollView } from "widgets.slint";
 
 export component InputDialog inherits Window {
+    background: Theme.panel;
+    default-font-size: 12px;
     in property <string> dlg-title;
     in property <string> prompt;
     in-out property <string> value;
@@ -36,10 +38,12 @@ export component InputDialog inherits Window {
             }
         }
     }
-    init => { le.focus(); }
+    init => { le.focus-input(); }
 }
 
 export component PresetsDialog inherits Window {
+    background: Theme.panel;
+    default-font-size: 12px;
     in property <[StandardListViewItem]> items;
     in-out property <int> current: 0;
     callback rename(int);
@@ -93,6 +97,8 @@ export component PresetsDialog inherits Window {
 
 // Cover with spine: spine calculator, template, assembling the cover.
 export component CoverDialog inherits Window {
+    background: Theme.panel;
+    default-font-size: 12px;
     in-out property <float> w: 148;
     in-out property <float> h: 210;
     in-out property <float> pages: 64;
@@ -234,6 +240,8 @@ export struct SpotRow {
 
 // Spot color library and the .ase export.
 export component SpotsDialog inherits Window {
+    background: Theme.panel;
+    default-font-size: 12px;
     in property <[SpotRow]> rows;
     in-out property <int> current: 0;
     callback copy-name(int);
@@ -320,6 +328,8 @@ export struct Lesson {
 
 // Help → Sample files: the lessons, opened with their preset.
 export component ExamplesDialog inherits Window {
+    background: Theme.panel;
+    default-font-size: 12px;
     in property <[Lesson]> lessons;
     in property <bool> has-dir;
     in-out property <int> current: 0;
@@ -397,6 +407,8 @@ export component ExamplesDialog inherits Window {
 
 // About: version, license, links.
 export component AboutDialog inherits Window {
+    background: Theme.panel;
+    default-font-size: 12px;
     in property <string> version;
     in property <string> components;
     callback link(string);
@@ -481,6 +493,8 @@ export component AboutDialog inherits Window {
 
 // A long read-only text (license, third-party notices) or the problem report.
 export component TextDialog inherits Window {
+    background: Theme.panel;
+    default-font-size: 12px;
     in property <string> dlg-title;
     in property <string> intro;
     in-out property <string> body;

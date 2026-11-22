@@ -204,6 +204,8 @@ pub enum Request {
     Sheet { frame: Frame, side: usize, w: u32, h: u32, s2w: Matrix, bg: [u8; 3], token: u64 },
     /// Thumbnails of all sides (each fitted into `size` px).
     Overview { frame: Frame, size: u32, token: u64, first: usize },
+    /// Thumbnails of the source pages (left panel), each fitted into `size` px.
+    Pages { source: PreviewSource, size: u32, token: u64 },
     /// Forget the cached bitmaps (a file was closed or replaced).
     Clear,
 }
@@ -211,6 +213,7 @@ pub enum Request {
 pub enum Reply {
     Sheet { img: Pixmap, token: u64 },
     Thumb { index: usize, img: Pixmap, token: u64 },
+    Page { index: usize, img: Pixmap, token: u64 },
     Error(String),
 }
 
@@ -316,10 +319,12 @@ fn worker(b: Box<dyn PdfiumLibraryBindings>, rx: Receiver<Request>, on_reply: im
         // only the newest request of each kind counts
         let mut sheet = None;
         let mut overview = None;
+        let mut pages = None;
         let mut clear = false;
         for r in pending.drain(..) {
             match r {
                 Request::Clear => clear = true,
+                r @ Request::Pages { .. } => pages = Some(r),
                 r @ Request::Sheet { .. } => sheet = Some(r),
                 r @ Request::Overview { .. } => overview = Some(r),
             }
@@ -354,6 +359,19 @@ fn worker(b: Box<dyn PdfiumLibraryBindings>, rx: Receiver<Request>, on_reply: im
                         on_reply(Reply::Sheet { img, token });
                     }
                     w.wanted.clear();
+                }
+            }
+        }
+        if let Some(Request::Pages { source, size, token }) = pages {
+            for (i, info) in source.infos.iter().enumerate() {
+                pending.extend(rx.try_iter());
+                if pending.iter().any(|r| matches!(r, Request::Pages { .. } | Request::Clear)) {
+                    break;
+                }
+                let lv = (size as f64 / info.vis_w.max(info.vis_h)).min(8.0);
+                let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| w.page_thumb(&source, info, lv)));
+                if let Ok(Ok(img)) = res {
+                    on_reply(Reply::Page { index: i, img, token });
                 }
             }
         }
@@ -602,6 +620,19 @@ impl Worker {
                 (t2 - t0).as_secs_f64() * 1000.0
             );
         }
+        Ok(pix)
+    }
+
+    /// One source page, upright and trimmed (with its bleed hidden), for the left panel.
+    fn page_thumb(&mut self, src: &PreviewSource, info: &PageInfo, level: f64) -> Result<Pixmap, String> {
+        let (w, h) = ((info.vis_w * level).round().max(1.0) as u32, (info.vis_h * level).round().max(1.0) as u32);
+        let mut pix = Pixmap::new(w, h).ok_or("pixmap")?;
+        pix.fill(tiny_skia::Color::WHITE);
+        let (img, media) = self.raster(&src.path, src.doc.as_deref(), info.pdf_page, level)?;
+        let i2r: Matrix = [1.0 / level, 0.0, 0.0, -1.0 / level, media[0], media[3]];
+        let v2w: Matrix = [level, 0.0, 0.0, -level, 0.0, h as f64];
+        let r2w = compose(&info.r, &v2w);
+        draw(&mut pix, &img, &i2r, &r2w, 1.0, &[[0.0, 0.0, w as f64, h as f64]]);
         Ok(pix)
     }
 

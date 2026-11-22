@@ -25,7 +25,7 @@ use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use crate::preview::{Frame, Preview, PreviewSource, Reply, Request, Tags};
 use crate::store::Store;
-use crate::{AppWindow, CheckItem, FileLine, JobRow, LayerData, PickCell, Thumb};
+use crate::{AppWindow, CheckItem, FileLine, JobRow, LayerData, PickCell, Thumb, Tick};
 
 pub const TILE_TARGETS: [(&str, f64, f64); 7] =
     [("custom", 0.0, 0.0), ("A3", 297.0, 420.0), ("A2", 420.0, 594.0), ("A1", 594.0, 841.0), ("A0", 841.0, 1189.0), ("B2", 500.0, 707.0), ("B1", 707.0, 1000.0)];
@@ -121,6 +121,14 @@ pub struct App {
     sent: Vec<(u64, Matrix, usize)>,
     shown: Option<(Matrix, usize)>,
     thumbs_model: Rc<VecModel<Thumb>>,
+    pages: Vec<Thumb>,
+    pages_model: Rc<VecModel<Thumb>>,
+    pages_for: usize, // the infos the page thumbnails show (pointer)
+    page_token: u64,
+    /// undo / redo: (settings, sheet key) after every change
+    history: Vec<(Settings, String)>,
+    hist_idx: usize,
+    restoring: bool,
     token: u64,
     loading: bool,
     pub last_dir: String,
@@ -170,6 +178,13 @@ impl App {
             sent: vec![],
             shown: None,
             thumbs_model: Rc::new(VecModel::default()),
+            pages: vec![],
+            pages_model: Rc::new(VecModel::default()),
+            pages_for: 0,
+            page_token: 0,
+            history: vec![],
+            hist_idx: 0,
+            restoring: false,
             token: 0,
             loading: false,
             last_dir,
@@ -1316,7 +1331,7 @@ impl App {
     }
 
     fn update_picker(&self, ui: &AppWindow) {
-        let (w, h) = (350.0f64, 190.0f64); // picker area in the panel (logical px)
+        let (w, h) = (300.0f64, 190.0f64); // picker area in the inspector (logical px)
         let mode = MODES[ui.get_form().mode as usize];
         let (sheet, cell, gap, cap, sel) = match &self.plan {
             Some(p) if mode != "booklet" && mode != "signatures" && p.cols > 0 => {
@@ -1389,6 +1404,8 @@ impl App {
             self.update_nav(ui);
             self.update_picker(ui);
             ui.set_preview_message(ss(t("drop_here")));
+            ui.set_check_level(ss("ok"));
+            ui.set_check_text(ss(t("st_nofile")));
             return;
         };
         let mut s = self.read_settings(ui);
@@ -1463,7 +1480,14 @@ impl App {
         ui.set_info_head(ss(strip_tags(&head)));
         ui.set_info_tail(ss(strip_tags(&tail)));
         ui.set_warnings(ss(p.warnings.iter().map(|w| format!("⚠ {}", strip_tags(w))).collect::<Vec<_>>().join("\n")));
+        ui.set_warn_count(p.warnings.len() as i32);
+        ui.set_stat_pages(ss(tf("st_pages", &[("n", &self.infos.as_ref().map(|i| i.len()).unwrap_or(0))])));
+        ui.set_stat_sheets(ss(tf("st_sheets", &[("n", &p.n_sheets)])));
+        ui.set_stat_size(ss(format!("{} × {} mm", num((to_mm(p.sheet_w) * 10.0).round() / 10.0), num((to_mm(p.sheet_h) * 10.0).round() / 10.0))));
+        ui.set_stat_usage(ss(tf("st_usage", &[("u", &format!("{:.0} %", p.utilization() * 100.0))])));
         self.plan = Some(Arc::new(plan));
+        self.remember(ui);
+        self.request_pages(ui);
         self.update_crease_panel(ui);
         self.update_tile_info(ui, &s);
         self.update_gang_info(ui);
@@ -1522,6 +1546,18 @@ impl App {
         ui.set_st(st);
         if !self.printed_layers().is_empty() && s.export_combined && matches!(ex.family.as_deref(), Some("x1a") | Some("x3")) {
             items.push((Level::Warn, tf("pf_layers_std", &[("std", &ex.label.clone().unwrap_or_default())])));
+        }
+        let errors = items.iter().filter(|(l, _)| *l == Level::Error).count();
+        let warns = items.iter().filter(|(l, _)| *l == Level::Warn).count();
+        if errors > 0 {
+            ui.set_check_level(ss("error"));
+            ui.set_check_text(ss(tf("st_err", &[("n", &errors)])));
+        } else if warns > 0 {
+            ui.set_check_level(ss("warn"));
+            ui.set_check_text(ss(tf("st_warn", &[("n", &warns)])));
+        } else {
+            ui.set_check_level(ss("ok"));
+            ui.set_check_text(ss(t("st_ok")));
         }
         ui.set_preflight(model(items.into_iter().map(|(l, t)| CheckItem { level: ss(l.as_str()), text: ss(strip_tags(&t)) }).collect()));
         self.rebuild_layer_rows(ui);
@@ -1606,6 +1642,7 @@ impl App {
                 return;
             }
             let s2w = self.s2w(ui, dpr);
+            self.update_rulers(ui, &s2w, dpr);
             let bg = if ui.global::<crate::Theme>().get_dark() { [0x1d, 0x1e, 0x21] } else { [0x4a, 0x4c, 0x52] };
             ui.set_busy(true);
             self.sent.push((self.token, s2w, self.side_idx));
@@ -1650,11 +1687,134 @@ impl App {
                     self.thumbs_model.set_row_data(index, th.clone());
                 }
             }
+            Reply::Page { index, img, token } => {
+                if token != self.page_token {
+                    return;
+                }
+                if let Some(th) = self.pages.get_mut(index) {
+                    th.img = to_image(img);
+                    self.pages_model.set_row_data(index, th.clone());
+                }
+            }
             Reply::Error(e) => {
                 ui.set_busy(false);
                 ui.set_preview_message(ss(tf("preview_fail", &[("err", &e)])));
             }
         }
+    }
+
+    /// Left panel: one thumbnail per source page (two columns), rendered by the worker.
+    fn request_pages(&mut self, ui: &AppWindow) {
+        let Some(infos) = self.infos.clone() else { return };
+        let key = Arc::as_ptr(&infos) as usize;
+        if key == self.pages_for {
+            return;
+        }
+        self.pages_for = key;
+        let (col_w, gap, top) = (94.0f64, 14.0f64, 12.0f64);
+        let (mut y, mut row_h) = (top, 0.0f64);
+        let mut out = vec![];
+        for (i, info) in infos.iter().enumerate() {
+            let k = (col_w / info.vis_w).min(col_w * 1.3 / info.vis_h);
+            let (w, h) = (info.vis_w * k, info.vis_h * k);
+            let c = i % 2;
+            if c == 0 && i > 0 {
+                y += row_h + 18.0 + gap;
+                row_h = 0.0;
+            }
+            row_h = row_h.max(h);
+            let x = gap + c as f64 * (col_w + gap) + (col_w - w) / 2.0;
+            let label = if info.half.is_empty() {
+                (i + 1).to_string()
+            } else {
+                format!("{} {}", info.pdf_page + 1, if info.half == "left" { "L" } else { "R" })
+            };
+            out.push(Thumb { x: x as f32, y: y as f32, w: w as f32, h: h as f32, img: Default::default(), label: ss(label), current: false });
+        }
+        ui.set_pages_height((y + row_h + 18.0 + gap) as f32);
+        self.pages = out;
+        self.pages_model.set_vec(self.pages.clone());
+        ui.set_pages(ModelRc::from(self.pages_model.clone()));
+        let main_path = if self.gang_active { self.gang.as_ref().map(|g| g.path.clone()) } else { self.path.as_ref().map(PathBuf::from) };
+        let main_doc = if self.gang_active { self.gang.as_ref().map(|g| g.doc.clone()) } else { self.src.clone() };
+        let (Some(path), Some(p)) = (main_path, &self.preview) else { return };
+        self.page_token += 1;
+        let dpr = ui.window().scale_factor() as f64;
+        let source = PreviewSource { path, doc: main_doc, infos, map: PageMap::Same, opacity: 1.0, fill: ("off".into(), 0.0) };
+        p.send(Request::Pages { source, size: (col_w * 1.3 * dpr) as u32, token: self.page_token });
+    }
+
+    /// The first sheet side with page `i`.
+    pub fn page_clicked(&mut self, ui: &AppWindow, i: usize) {
+        let Some(p) = &self.plan else { return };
+        if let Some(k) = p.sides.iter().position(|sd| sd.items.iter().any(|it| it.page == Some(i))) {
+            self.side_idx = k;
+            self.update_nav(ui);
+            self.render_current(ui);
+        }
+    }
+
+    /// Rulers in mm: from the left edge of the sheet and from its top edge.
+    fn update_rulers(&self, ui: &AppWindow, s2w: &Matrix, dpr: f64) {
+        let Some(p) = &self.plan else { return };
+        let px_mm = s2w[0] / dpr * imprimo_core::geom::MM; // logical px per mm
+        let major = [1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0, 200.0, 500.0, 1000.0].into_iter().find(|m| m * px_mm >= 48.0).unwrap_or(1000.0);
+        let minor = if (major / 5.0).fract() == 0.0 || major < 5.0 { major / 5.0 } else { major / 2.0 };
+        let (vw, vh) = (ui.get_view_w() as f64, ui.get_view_h() as f64);
+        let ox = s2w[4] / dpr; // sheet x = 0 on screen
+        let oy = (s2w[5] + s2w[3] * p.sheet_h) / dpr; // sheet top on screen
+        let ticks = |origin: f64, len: f64| -> Vec<Tick> {
+            let mut out = vec![];
+            let first = ((-origin) / px_mm / minor).floor() as i64;
+            let last = ((len - origin) / px_mm / minor).ceil() as i64;
+            for k in first..=last {
+                let v = k as f64 * minor;
+                let pos = origin + v * px_mm;
+                if pos < -1.0 || pos > len + 1.0 {
+                    continue;
+                }
+                let is_major = (v / major).round() * major == v || ((v / major) - (v / major).round()).abs() < 1e-6;
+                out.push(Tick { pos: pos as f32, major: is_major, label: ss(if is_major { format!("{}", v as i64) } else { String::new() }) });
+                if out.len() > 600 {
+                    break;
+                }
+            }
+            out
+        };
+        ui.set_ruler_x(model(ticks(ox, vw)));
+        ui.set_ruler_y(model(ticks(oy, vh)));
+    }
+
+    /// After a change: remember the settings for undo (not while undoing).
+    fn remember(&mut self, ui: &AppWindow) {
+        let cur = (self.read_settings(ui), self.sheet_key(ui));
+        if self.restoring {
+            self.restoring = false;
+        } else if self.history.get(self.hist_idx).is_none_or(|h| *h != cur) {
+            if !self.history.is_empty() {
+                self.history.truncate(self.hist_idx + 1);
+            }
+            self.history.push(cur);
+            if self.history.len() > 200 {
+                self.history.remove(0);
+            }
+            self.hist_idx = self.history.len() - 1;
+        }
+        ui.set_can_undo(self.hist_idx > 0);
+        ui.set_can_redo(self.hist_idx + 1 < self.history.len());
+    }
+
+    pub fn undo_redo(&mut self, ui: &AppWindow, d: i64) {
+        let i = self.hist_idx as i64 + d;
+        if i < 0 || i as usize >= self.history.len() {
+            return;
+        }
+        self.hist_idx = i as usize;
+        let (s, key) = self.history[self.hist_idx].clone();
+        self.restoring = true;
+        self.apply_settings(ui, &s, Some(&key));
+        self.crease_key = None;
+        self.refresh(ui);
     }
 
     /// Shows the last rendered image where it belongs at the current zoom and position, so
@@ -1928,6 +2088,15 @@ impl App {
                 let sd = &p.sides[self.side_idx.min(n - 1)];
                 let label = if sd.is_back { t("side_back") } else { t("side_front") };
                 ui.set_side_label(ss(tf("side_label", &[("n", &sd.sheet_no), ("total", &p.n_sheets), ("side", &label)])));
+                let on_side: Vec<usize> = sd.items.iter().filter_map(|it| it.page).collect();
+                for (i, th) in self.pages.iter().enumerate() {
+                    let cur = on_side.contains(&i);
+                    if th.current != cur {
+                        let mut t2 = th.clone();
+                        t2.current = cur;
+                        self.pages_model.set_row_data(i, t2);
+                    }
+                }
             }
             None => {
                 ui.set_can_prev(false);

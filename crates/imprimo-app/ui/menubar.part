@@ -1,0 +1,149 @@
+// macOS system menu bar, inserted into main.slint by build.rs
+    MenuBar {
+        Menu {
+            title: T.t("file_menu");
+            MenuItem {
+                title: T.t("open_action");
+                shortcut: @keys(Control + O);
+                activated => { root.open-file(); }
+            }
+            Menu {
+                title: T.t("recent_menu");
+                for f[i] in root.recent: MenuItem {
+                    title: f;
+                    activated => { root.open-recent(i); }
+                }
+                MenuSeparator { }
+                MenuItem {
+                    title: root.recent.length > 0 ? T.t("recent_clear") : T.t("recent_empty");
+                    enabled: root.recent.length > 0;
+                    activated => { root.clear-recent(); }
+                }
+            }
+            MenuSeparator { }
+            MenuItem {
+                title: T.t("save_action");
+                shortcut: @keys(Control + S);
+                enabled: root.can-save;
+                activated => { root.save(); }
+            }
+            MenuSeparator { }
+            MenuItem {
+                title: T.t("quit_action");
+                role: quit;
+                shortcut: @keys(Control + Q);
+                activated => { root.quit-app(); }
+            }
+        }
+        Menu {
+            title: T.t("jobs_menu");
+            MenuItem {
+                title: T.t("job_save_action");
+                activated => { root.job-save(); }
+            }
+            MenuItem {
+                title: T.t("job_manage_action");
+                activated => { root.job-manage(); }
+            }
+            MenuSeparator { }
+            MenuItem {
+                title: T.t("job_import_action");
+                activated => { root.job-import(); }
+            }
+            MenuItem {
+                title: T.t("job_export_action");
+                activated => { root.job-export(); }
+            }
+        }
+        Menu {
+            title: T.t("tools_menu");
+            MenuItem {
+                title: T.t("spots_action");
+                activated => { root.spots(); }
+            }
+            MenuItem {
+                title: T.t("cover_action");
+                activated => { root.cover(); }
+            }
+        }
+        Menu {
+            title: T.t("view_menu");
+            MenuItem {
+                title: T.t("view_sheet");
+                activated => { root.view-mode(false); }
+            }
+            MenuItem {
+                title: T.t("view_overview");
+                activated => { root.view-mode(true); }
+            }
+            MenuSeparator { }
+            MenuItem {
+                title: T.t("zoom_in");
+                shortcut: @keys(Control + Plus);
+                activated => { root.zoom(1.25); }
+            }
+            MenuItem {
+                title: T.t("zoom_out");
+                shortcut: @keys(Control + "-");
+                activated => { root.zoom(0.8); }
+            }
+            MenuItem {
+                title: T.t("zoom_fit");
+                shortcut: @keys(Control + Digit0);
+                activated => { root.zoom-fit(); }
+            }
+            MenuItem {
+                title: T.t("zoom_100");
+                shortcut: @keys(Control + Digit1);
+                activated => { root.zoom-actual(); }
+            }
+            MenuSeparator { }
+            Menu {
+                title: T.t("language");
+                for l[i] in root.languages: MenuItem {
+                    title: (i == root.language-index ? "✓ " : "    ") + l;
+                    activated => { root.language(i); }
+                }
+            }
+            Menu {
+                title: T.t("appearance");
+                for th[i] in [T.t("theme_system"), T.t("theme_light"), T.t("theme_dark")]: MenuItem {
+                    title: (i == root.theme-index ? "✓ " : "    ") + th;
+                    activated => { root.theme(i); }
+                }
+            }
+        }
+        Menu {
+            title: T.t("help_menu");
+            MenuItem {
+                title: T.t("ex_action");
+                activated => { root.examples(); }
+            }
+            MenuSeparator { }
+            MenuItem {
+                title: T.t("about_action");
+                role: about;
+                activated => { root.show-about(); }
+            }
+            MenuItem {
+                title: T.t("about_show_license") + "…";
+                activated => { root.license(); }
+            }
+            MenuItem {
+                title: T.t("upd_action");
+                activated => { root.check-updates(); }
+            }
+            MenuItem {
+                title: T.t("report_action");
+                activated => { root.report(); }
+            }
+            MenuItem {
+                title: T.t("github_action");
+                activated => { root.github(); }
+            }
+            MenuItem {
+                title: T.t("support_action");
+                activated => { root.support(); }
+            }
+        }
+    }

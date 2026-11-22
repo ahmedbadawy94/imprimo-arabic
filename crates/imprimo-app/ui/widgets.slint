@@ -741,3 +741,74 @@ export component CheckList inherits VerticalLayout {
         }
     }
 }
+
+// A list to pick one item from (job presets).
+export component ListBox inherits Rectangle {
+    in property <[string]> items;
+    in-out property <int> current: -1;
+    callback activated(int);
+    border-radius: Theme.radius;
+    background: Theme.workspace;
+    border-width: 1px;
+    border-color: Theme.border;
+    clip: true;
+    Flickable {
+        x: 3px;
+        y: 3px;
+        width: parent.width - 6px;
+        height: parent.height - 6px;
+        content-height: root.items.length * 28px;
+        for it[i] in root.items: Rectangle {
+            y: i * 28px;
+            height: 28px;
+            border-radius: 4px;
+            background: i == root.current ? Theme.accent.with-alpha(0.28) : lta.has-hover ? Theme.control-hover : transparent;
+            Text {
+                x: 10px;
+                width: parent.width - 20px;
+                text: it;
+                color: Theme.text;
+                font-size: Theme.font;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            lta := TouchArea {
+                clicked => { root.current = i; }
+                double-clicked => {
+                    root.current = i;
+                    root.activated(i);
+                }
+            }
+        }
+    }
+}
+
+// Several lines of text (license, problem report); read-only or editable.
+export component TextArea inherits Rectangle {
+    in-out property <string> text <=> ti.text;
+    in property <bool> read-only;
+    in property <length> font-size: Theme.font;
+    border-radius: Theme.radius;
+    background: Theme.workspace;
+    border-width: 1px;
+    border-color: ti.has-focus ? Theme.accent : Theme.border;
+    clip: true;
+    fl := Flickable {
+        x: 10px;
+        y: 8px;
+        width: parent.width - 20px;
+        height: parent.height - 16px;
+        content-height: max(ti.preferred-height, self.height);
+        ti := TextInput {
+            width: fl.width;
+            height: max(self.preferred-height, fl.height);
+            single-line: false;
+            wrap: word-wrap;
+            read-only: root.read-only;
+            color: Theme.text;
+            font-size: root.font-size;
+            selection-background-color: Theme.accent.with-alpha(0.45);
+            selection-foreground-color: Theme.text;
+        }
+    }
+}

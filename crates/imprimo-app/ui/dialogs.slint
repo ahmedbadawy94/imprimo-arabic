@@ -1,7 +1,7 @@
 // Small windows: a line of text, managing job presets.
 
-import { StandardListView, Palette, TextEdit } from "std-widgets.slint";
-import { T, Hint, NumField, IntField, Row, Theme, Button, LineEdit, ComboBox, CheckBox, ScrollView } from "widgets.slint";
+import { Palette } from "std-widgets.slint";
+import { T, Hint, NumField, IntField, Row, Theme, Button, LineEdit, ComboBox, CheckBox, ScrollView, ListBox, TextArea, Icon } from "widgets.slint";
 
 export component InputDialog inherits Window {
     background: Theme.panel;
@@ -44,7 +44,7 @@ export component InputDialog inherits Window {
 export component PresetsDialog inherits Window {
     background: Theme.panel;
     default-font-size: 12px;
-    in property <[StandardListViewItem]> items;
+    in property <[string]> items;
     in-out property <int> current: 0;
     callback rename(int);
     callback delete(int);
@@ -60,10 +60,11 @@ export component PresetsDialog inherits Window {
             text: T.t("job_manage_hint");
             wrap: word-wrap;
         }
-        StandardListView {
+        ListBox {
             vertical-stretch: 1;
-            model: root.items;
-            current-item <=> root.current;
+            items: root.items;
+            current <=> root.current;
+            activated(i) => { root.rename(i); }
         }
         HorizontalLayout {
             spacing: 6px;
@@ -364,12 +365,12 @@ export component ExamplesDialog inherits Window {
                         Text {
                             text: l.title;
                             font-weight: 700;
-                            color: l.ok ? Palette.foreground : Theme.hint;
+                            color: l.ok ? Theme.text : Theme.text-faint;
                         }
                         Text {
                             text: l.desc;
                             wrap: word-wrap;
-                            color: Theme.hint;
+                            color: Theme.text-dim;
                         }
                     }
                 }
@@ -513,11 +514,10 @@ export component TextDialog inherits Window {
             text: root.intro;
             wrap: word-wrap;
         }
-        TextEdit {
+        TextArea {
             vertical-stretch: 1;
             text <=> root.body;
             read-only: !root.editable;
-            font-size: 12px;
         }
         HorizontalLayout {
             spacing: 8px;

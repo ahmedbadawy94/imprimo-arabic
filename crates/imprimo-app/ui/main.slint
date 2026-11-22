@@ -962,13 +962,17 @@ export component AppWindow inherits Window {
                     x: 0;
                     background: Theme.divider;
                 }
-                VerticalLayout {
+                // preset at the top in its own height, the sections scroll in all the rest
+                Rectangle {
                     // job preset – one click sets everything for a kind of job
-                    VerticalLayout {
+                    preset := VerticalLayout {
+                        x: 0;
+                        y: 0;
+                        width: parent.width;
+                        height: self.preferred-height;
                         padding: 14px;
                         padding-bottom: 12px;
                         spacing: 6px;
-                        vertical-stretch: 0;
                         Text {
                             text: T.t("job_label");
                             color: Theme.text;
@@ -988,11 +992,17 @@ export component AppWindow inherits Window {
                         }
                     }
                     Rectangle {
+                        x: 0;
+                        y: preset.height;
+                        width: parent.width;
                         height: 1px;
                         background: Theme.divider;
                     }
                     ScrollView {
-                        vertical-stretch: 1;
+                        x: 0;
+                        y: preset.height + 1px;
+                        width: parent.width;
+                        height: parent.height - preset.height - 1px;
                         if root.tab == 0: VerticalLayout {
                     Section {
                         title: T.t("mode");

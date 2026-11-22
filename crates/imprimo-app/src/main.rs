@@ -539,6 +539,6 @@ fn manage_presets(ui: &AppWindow, a: &mut app::App) {
     let _ = d.show();
 }
 
-fn preset_items(a: &app::App) -> Vec<slint::StandardListViewItem> {
-    a.job_presets.iter().map(|p| slint::StandardListViewItem::from(slint::SharedString::from(p.name.as_str()))).collect()
+fn preset_items(a: &app::App) -> Vec<slint::SharedString> {
+    a.job_presets.iter().map(|p| slint::SharedString::from(p.name.as_str())).collect()
 }

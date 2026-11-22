@@ -513,8 +513,9 @@ export component AppWindow inherits Window {
                     { title: T.t("zoom_fit"), enabled: true, checked: false, separator: false },
                     { title: T.t("zoom_100"), enabled: true, checked: false, separator: false },
                     { title: "", enabled: false, checked: false, separator: true },
-                    { title: "Slovenčina", enabled: true, checked: root.language-index == 1, separator: false },
-                    { title: "English", enabled: true, checked: root.language-index == 0, separator: false }
+                    { title: T.t("lang_system"), enabled: true, checked: root.language-index == 0, separator: false },
+                    { title: "English", enabled: true, checked: root.language-index == 1, separator: false },
+                    { title: "Slovenčina", enabled: true, checked: root.language-index == 2, separator: false }
                     ];
                     activated(i) => {
                         if i == 0 { root.view-mode(false); }
@@ -523,8 +524,9 @@ export component AppWindow inherits Window {
                         else if i == 4 { root.zoom(0.8); }
                         else if i == 5 { root.zoom-fit(); }
                         else if i == 6 { root.zoom-actual(); }
-                        else if i == 8 { root.language(1); }
-                        else if i == 9 { root.language(0); }
+                        else if i == 8 { root.language(0); }
+                        else if i == 9 { root.language(1); }
+                        else if i == 10 { root.language(2); }
                     }
                 }
                 DropMenu {

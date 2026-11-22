@@ -148,12 +148,7 @@ pub type Shared = Rc<RefCell<App>>;
 impl App {
     pub fn new(ui: &AppWindow) -> Shared {
         let store = Store::open();
-        let mut lang = store.str("language", "");
-        if lang.is_empty() {
-            let sys = std::env::var("LANG").unwrap_or_default();
-            lang = if sys.starts_with("sk") || sys.starts_with("cs") || sys_locale_sk() { "sk".into() } else { "en".into() };
-        }
-        i18n::set_language(&lang);
+        i18n::set_language(&effective_language(&store.str("language", "system")));
         let job_presets = presets::loads(&store.str("job_presets", "[]")).unwrap_or_default();
         let last_dir = store.str("last_dir", &dirs_home());
         let app = Rc::new(RefCell::new(App {
@@ -240,9 +235,10 @@ impl App {
     /// Lists that depend on the language (preset names, ICC names, languages, recent files).
     pub fn build_texts(&mut self, ui: &AppWindow) {
         ui.global::<crate::T>().set_decimal_comma(get_language() == "sk");
-        let langs = i18n::languages();
-        ui.set_languages(model(langs.iter().map(|(_, n)| ss(n.as_str())).collect()));
-        ui.set_language_index(langs.iter().position(|(k, _)| *k == get_language()).unwrap_or(0) as i32);
+        let choices = language_choices();
+        let chosen = self.store.str("language", "system");
+        ui.set_languages(model(choices.iter().map(|(_, n)| ss(n.as_str())).collect()));
+        ui.set_language_index(choices.iter().position(|(k, _)| *k == chosen).unwrap_or(0) as i32);
         self.fill_job_combo(ui);
         self.fill_icc(ui);
         self.fill_recent(ui);
@@ -2442,15 +2438,24 @@ fn dirs_home() -> String {
     directories::UserDirs::new().map(|d| d.home_dir().to_string_lossy().into_owned()).unwrap_or_default()
 }
 
-fn sys_locale_sk() -> bool {
-    #[cfg(target_os = "macos")]
-    {
-        if let Ok(out) = std::process::Command::new("defaults").args(["read", "-g", "AppleLocale"]).output() {
-            let s = String::from_utf8_lossy(&out.stdout);
-            return s.starts_with("sk") || s.starts_with("cs");
+/// The language choices in the menu: (stored value, shown name).
+pub fn language_choices() -> Vec<(String, String)> {
+    let mut v = vec![("system".to_string(), t("lang_system"))];
+    v.push(("en".into(), "English".into()));
+    v.push(("sk".into(), "Slovenčina".into()));
+    v
+}
+
+/// "system" → the first preferred language of the system: Slovak for Slovak or Czech,
+/// English for everything else.
+pub fn effective_language(choice: &str) -> String {
+    match choice {
+        "sk" | "en" => choice.to_string(),
+        _ => {
+            let first = sys_locale::get_locales().next().unwrap_or_default().to_lowercase();
+            if first.starts_with("sk") || first.starts_with("cs") { "sk".into() } else { "en".into() }
         }
     }
-    false
 }
 
 #[allow(dead_code)]

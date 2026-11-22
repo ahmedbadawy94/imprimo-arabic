@@ -257,15 +257,13 @@ fn main() -> Result<(), slint::PlatformError> {
         a.render_current(&ui);
     });
     on!(on_language, |ui, a, i: i32| {
-        let langs = i18n::languages();
-        let Some((code, _)) = langs.get(i as usize) else { return };
-        if *code == i18n::get_language() {
-            return;
-        }
+        let choices = app::language_choices();
+        let Some((choice, _)) = choices.get(i as usize) else { return };
+        a.store.set("language", choice.as_str());
+        let lang = app::effective_language(choice);
         let s = a.read_settings(&ui);
         let key = a.sheet_key(&ui);
-        i18n::set_language(code);
-        a.store.set("language", code.as_str());
+        i18n::set_language(&lang);
         let tr = ui.global::<T>();
         tr.set_rev(tr.get_rev() + 1);
         a.build_texts(&ui);

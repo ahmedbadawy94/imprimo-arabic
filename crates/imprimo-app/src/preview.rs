@@ -196,6 +196,7 @@ pub struct Tags {
     pub labels: Vec<String>,        // per page index: "3", or the gang letter "B"
     pub jobs: Vec<Option<usize>>,   // gang run: job of every page (its color)
     pub halves: Vec<String>,        // split spreads: "page 3 · left half", "" otherwise
+    pub issues: Vec<u8>,            // preflight: 0 fine, 1 warning, 2 error ("!" next to the tag)
     pub dpr: f64,
 }
 
@@ -839,6 +840,19 @@ fn add_tags(doc: &mut lopdf::Document, side: &Side, tags: &Tags, s2w: &Matrix) {
             o += &format!(" 0.55 G 1 w {} 4 m {} {} l S", n(x), n(x), n(TAG_H - 4.0));
             x += 1.0 + gap;
             o += &format!(" {}", text(x, &size, 0.78));
+        }
+        // preflight: a round "!" badge right of the tag (yellow warning, red error)
+        let lvl = tags.issues.get(page).copied().unwrap_or(0);
+        if lvl > 0 && w + 4.0 + TAG_H <= avail {
+            let (cx, r) = (w + 4.0 + TAG_H / 2.0, TAG_H / 2.0);
+            let fill = if lvl == 2 { "0.86 0.2 0.18 rg" } else { "0.98 0.75 0.14 rg" };
+            let mark = if lvl == 2 { "1 g" } else { "0.1 g" };
+            o += &format!(
+                " {fill} {} f {mark} {} {} {} {} re f {} {} {} {} re f",
+                rrect(cx - r, 0.0, 2.0 * r, 2.0 * r, r),
+                n(cx - 1.0), n(4.0), n(2.0), n(6.5),
+                n(cx - 1.0), n(12.0), n(2.0), n(2.0)
+            );
         }
         if let Some(h) = tags.halves.get(page).filter(|h| !h.is_empty()) {
             let hw = pad * 2.0 + text_width(h, TAG_FONT);

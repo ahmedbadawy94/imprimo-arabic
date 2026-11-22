@@ -456,6 +456,7 @@ fn pages_txt(s: &Pages, sel: &BTreeSet<usize>) -> String {
 }
 
 /// family: None (no standard) | x1a | x3 | x4. Returns [(level, text)].
+/// The checks of the print PDF: level and text (with the pages it concerns).
 pub fn evaluate(
     f: &Findings,
     family: Option<&str>,
@@ -464,13 +465,25 @@ pub fn evaluate(
     out_intent_id: Option<&str>,
     encrypted: bool,
 ) -> Vec<(Level, String)> {
+    evaluate_pages(f, family, selected, src_intent_id, out_intent_id, encrypted).into_iter().map(|(l, t, _)| (l, t)).collect()
+}
+
+/// Like `evaluate`, plus the source pages each check concerns (empty when not page specific).
+pub fn evaluate_pages(
+    f: &Findings,
+    family: Option<&str>,
+    selected: &BTreeSet<usize>,
+    src_intent_id: Option<&str>,
+    out_intent_id: Option<&str>,
+    encrypted: bool,
+) -> Vec<(Level, String, Pages)> {
     let sel = selected;
     let mut out = vec![];
     let hit = |s: &Pages| s.iter().any(|p| sel.contains(p));
     let std = family.is_some();
     let err_or_warn = if std { Level::Error } else { Level::Warn };
     if encrypted {
-        out.push((err_or_warn, t("pf_encrypted")));
+        out.push((err_or_warn, t("pf_encrypted"), Pages::new()));
     }
     let missing: Vec<&String> = f.fonts_missing.iter().filter(|(_, pp)| hit(pp)).map(|(n, _)| n).collect();
     if !missing.is_empty() {
@@ -478,12 +491,13 @@ pub fn evaluate(
         if missing.len() > MIN_FONT_LIST {
             names.push('…');
         }
-        out.push((err_or_warn, tf("pf_fonts", &[("fonts", &names)])));
+        let pp: Pages = f.fonts_missing.values().flatten().filter(|p| sel.contains(p)).cloned().collect();
+        out.push((err_or_warn, tf("pf_fonts", &[("fonts", &names)]), pp));
     } else {
-        out.push((Level::Ok, t("pf_fonts_ok")));
+        out.push((Level::Ok, t("pf_fonts_ok"), Pages::new()));
     }
     if hit(&f.rgb_device) {
-        out.push((err_or_warn, t("pf_rgb_device") + &pages_txt(&f.rgb_device, sel)));
+        out.push((err_or_warn, t("pf_rgb_device") + &pages_txt(&f.rgb_device, sel), f.rgb_device.intersection(sel).cloned().collect()));
     }
     if hit(&f.rgb_icc) {
         let lvl = if family == Some("x1a") {
@@ -493,25 +507,25 @@ pub fn evaluate(
         } else {
             Level::Ok
         };
-        out.push((lvl, t("pf_rgb_icc") + &pages_txt(&f.rgb_icc, sel)));
+        out.push((lvl, t("pf_rgb_icc") + &pages_txt(&f.rgb_icc, sel), f.rgb_icc.intersection(sel).cloned().collect()));
     }
     if hit(&f.lab) {
         let lvl = if family == Some("x1a") { Level::Error } else { Level::Warn };
-        out.push((lvl, t("pf_lab") + &pages_txt(&f.lab, sel)));
+        out.push((lvl, t("pf_lab") + &pages_txt(&f.lab, sel), f.lab.intersection(sel).cloned().collect()));
     }
     if !(hit(&f.rgb_device) || hit(&f.rgb_icc) || hit(&f.lab)) {
-        out.push((Level::Ok, t("pf_cmyk_ok")));
+        out.push((Level::Ok, t("pf_cmyk_ok"), Pages::new()));
     }
     let spots: Vec<&String> = f.spots.iter().filter(|(_, pp)| hit(pp)).map(|(n, _)| n).collect();
     if !spots.is_empty() {
         let l = spots.iter().take(8).map(|s| s.as_str()).collect::<Vec<_>>().join(", ");
-        out.push((Level::Info, tf("pf_spots", &[("spots", &l)])));
+        out.push((Level::Info, tf("pf_spots", &[("spots", &l)]), Pages::new()));
     }
     for n in &spots {
         if let Some(sp) = spot_for(n) {
             if sp.technical {
                 let txt = tf("pf_technical_spot", &[("spot", n), ("use", &t(&format!("spot_use_{}", sp.kind)))]);
-                out.push((Level::Warn, txt + &pages_txt(&f.spots[*n], sel)));
+                out.push((Level::Warn, txt + &pages_txt(&f.spots[*n], sel), f.spots[*n].intersection(sel).cloned().collect()));
             }
         }
     }
@@ -521,14 +535,14 @@ pub fn evaluate(
             Some("x4") => Level::Ok,
             _ => Level::Info,
         };
-        out.push((lvl, t("pf_transp") + &pages_txt(&f.transparency, sel)));
+        out.push((lvl, t("pf_transp") + &pages_txt(&f.transparency, sel), f.transparency.intersection(sel).cloned().collect()));
     }
     let old = matches!(family, Some("x1a") | Some("x3"));
     if hit(&f.jpx) && old {
-        out.push((Level::Error, t("pf_jpx") + &pages_txt(&f.jpx, sel)));
+        out.push((Level::Error, t("pf_jpx") + &pages_txt(&f.jpx, sel), f.jpx.intersection(sel).cloned().collect()));
     }
     if hit(&f.optional_content) && old {
-        out.push((Level::Error, t("pf_layers") + &pages_txt(&f.optional_content, sel)));
+        out.push((Level::Error, t("pf_layers") + &pages_txt(&f.optional_content, sel), f.optional_content.intersection(sel).cloned().collect()));
     }
     let low: Vec<(usize, f64)> = f.min_ppi.iter().filter(|(p, v)| sel.contains(p) && **v < LOW_PPI).map(|(p, v)| (*p, *v)).collect();
     let vals: Vec<f64> = f.min_ppi.iter().filter(|(p, _)| sel.contains(p)).map(|(_, v)| *v).collect();
@@ -539,14 +553,14 @@ pub fn evaluate(
                 worst = *x;
             }
         }
-        out.push((Level::Warn, tf("pf_ppi_low", &[("ppi", &worst.1.round()), ("page", &worst.0), ("limit", &LOW_PPI)])));
+        out.push((Level::Warn, tf("pf_ppi_low", &[("ppi", &worst.1.round()), ("page", &worst.0), ("limit", &LOW_PPI)]), low.iter().map(|x| x.0).collect()));
     } else if !vals.is_empty() {
         let m = vals.iter().cloned().fold(f64::INFINITY, f64::min);
-        out.push((Level::Ok, tf("pf_ppi_ok", &[("ppi", &m.round())])));
+        out.push((Level::Ok, tf("pf_ppi_ok", &[("ppi", &m.round())]), Pages::new()));
     }
     if let (Some(a), Some(b)) = (src_intent_id, out_intent_id) {
         if !a.is_empty() && !b.is_empty() && a != b {
-            out.push((Level::Warn, tf("pf_intent_diff", &[("src", &a), ("out", &b)])));
+            out.push((Level::Warn, tf("pf_intent_diff", &[("src", &a), ("out", &b)]), Pages::new()));
         }
     }
     out

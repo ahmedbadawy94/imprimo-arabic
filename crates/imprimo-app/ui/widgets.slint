@@ -731,6 +731,13 @@ export struct CheckItem {
 }
 
 // Preflight rows with a colored icon.
+// A preflight issue in the status bar popup: page = first logical page index, -1 = none.
+export struct IssueItem {
+    level: string,
+    text: string,
+    page: int,
+}
+
 export component CheckList inherits VerticalLayout {
     in property <[CheckItem]> items;
     spacing: 5px;

@@ -25,7 +25,7 @@ use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use crate::preview::{Frame, Preview, PreviewSource, Reply, Request, Tags};
 use crate::store::Store;
-use crate::{AppWindow, CheckItem, FileLine, JobRow, LayerData, PickCell, Thumb, Tick};
+use crate::{AppWindow, CheckItem, FileLine, IssueItem, JobRow, LayerData, PickCell, Thumb, Tick};
 
 pub const TILE_TARGETS: [(&str, f64, f64); 7] =
     [("custom", 0.0, 0.0), ("A3", 297.0, 420.0), ("A2", 420.0, 594.0), ("A1", 594.0, 841.0), ("A0", 841.0, 1189.0), ("B2", 500.0, 707.0), ("B1", 707.0, 1000.0)];
@@ -1511,17 +1511,17 @@ impl App {
         }
     }
 
-    /// (export plan, [(level, text)]) for the current settings.
-    pub fn check(&self, ui: &AppWindow, s: &Settings) -> Option<(imprimo_core::export::ExportPlan, Vec<(Level, String)>)> {
+    /// (export plan, [(level, text, source PDF pages)]) for the current settings.
+    pub fn check(&self, ui: &AppWindow, s: &Settings) -> Option<(imprimo_core::export::ExportPlan, Vec<(Level, String, BTreeSet<usize>)>)> {
         let prof = self.profile.as_ref()?;
         let ex = resolve_export(s, prof);
         let src_id = prof.pdfx_intent().map(|o| {
             if !o.identifier.is_empty() { o.identifier.clone() } else { o.icc.as_ref().map(|i| i.condition_id()).unwrap_or_default() }
         });
-        let mut items: Vec<(Level, String)> = ex.warnings.iter().map(|w| (Level::Warn, w.clone())).collect();
+        let mut items: Vec<(Level, String, BTreeSet<usize>)> = ex.warnings.iter().map(|w| (Level::Warn, w.clone(), BTreeSet::new())).collect();
         let f = self.findings.as_ref()?;
         let out_id = if ex.intent.as_deref() == Some("icc") { ex.intent_id.clone() } else { None };
-        items.extend(evaluate(f, ex.family.as_deref(), &self.selected_pages(ui, false), src_id.as_deref(), out_id.as_deref(), prof.encrypted));
+        items.extend(imprimo_core::preflight::evaluate_pages(f, ex.family.as_deref(), &self.selected_pages(ui, false), src_id.as_deref(), out_id.as_deref(), prof.encrypted));
         Some((ex, items))
     }
 
@@ -1532,6 +1532,7 @@ impl App {
             st.preflight_sub = ss("");
             ui.set_st(st);
             ui.set_preflight(model(vec![]));
+            ui.set_issues(model(vec![]));
             return;
         };
         st.preflight_title = ss(match &ex.label {
@@ -1549,10 +1550,26 @@ impl App {
         });
         ui.set_st(st);
         if !self.printed_layers().is_empty() && s.export_combined && matches!(ex.family.as_deref(), Some("x1a") | Some("x3")) {
-            items.push((Level::Warn, tf("pf_layers_std", &[("std", &ex.label.clone().unwrap_or_default())])));
+            items.push((Level::Warn, tf("pf_layers_std", &[("std", &ex.label.clone().unwrap_or_default())]), BTreeSet::new()));
         }
-        let errors = items.iter().filter(|(l, _)| *l == Level::Error).count();
-        let warns = items.iter().filter(|(l, _)| *l == Level::Warn).count();
+        let errors = items.iter().filter(|(l, ..)| *l == Level::Error).count();
+        let warns = items.iter().filter(|(l, ..)| *l == Level::Warn).count();
+        // the status bar popup: only what needs attention, worst first, with the first page
+        let mut issues: Vec<&(Level, String, BTreeSet<usize>)> = items.iter().filter(|(l, ..)| matches!(l, Level::Error | Level::Warn)).collect();
+        issues.sort_by_key(|(l, ..)| if *l == Level::Error { 0 } else { 1 });
+        let first_logical = |pp: &BTreeSet<usize>| -> i32 {
+            let Some(first) = pp.iter().next() else { return -1 };
+            match &self.infos {
+                Some(infos) => infos.iter().position(|i| i.pdf_page + 1 == *first).map(|i| i as i32).unwrap_or(-1),
+                None => *first as i32 - 1,
+            }
+        };
+        ui.set_issues(model(
+            issues
+                .iter()
+                .map(|(l, t, pp)| IssueItem { level: ss(l.as_str()), text: ss(strip_tags(t)), page: first_logical(pp) })
+                .collect(),
+        ));
         if errors > 0 {
             ui.set_check_level(ss("error"));
             ui.set_check_text(ss(tf("st_err", &[("n", &errors)])));
@@ -1563,7 +1580,7 @@ impl App {
             ui.set_check_level(ss("ok"));
             ui.set_check_text(ss(t("st_ok")));
         }
-        ui.set_preflight(model(items.into_iter().map(|(l, t)| CheckItem { level: ss(l.as_str()), text: ss(strip_tags(&t)) }).collect()));
+        ui.set_preflight(model(items.into_iter().map(|(l, t, _)| CheckItem { level: ss(l.as_str()), text: ss(strip_tags(&t)) }).collect()));
         self.rebuild_layer_rows(ui);
     }
 
@@ -1621,9 +1638,25 @@ impl App {
                         .collect()
                 })
                 .unwrap_or_default();
-            Tags { blank, labels, jobs, halves, dpr: ui.window().scale_factor() as f64 }
+            let issues = self.page_issues(ui, infos_len);
+            Tags { blank, labels, jobs, halves, issues, dpr: ui.window().scale_factor() as f64 }
         });
         Some(Frame { plan, settings: s, sources, guides: ui.get_guides(), filename: self.path.as_deref().map(basename).unwrap_or_default(), tags })
+    }
+
+    /// Per logical page: 0 = fine, 1 = a warning, 2 = an error (the "!" on the page tag).
+    fn page_issues(&self, ui: &AppWindow, n: usize) -> Vec<u8> {
+        let mut out = vec![0u8; n];
+        let Some((_, items)) = self.check(ui, &self.read_settings(ui)) else { return out };
+        for (i, o) in out.iter_mut().enumerate() {
+            let pdf = self.infos.as_ref().and_then(|v| v.get(i)).map(|x| x.pdf_page + 1).unwrap_or(i + 1);
+            for (l, _, pp) in &items {
+                if pp.contains(&pdf) {
+                    *o = (*o).max(match l { Level::Error => 2, Level::Warn => 1, _ => 0 });
+                }
+            }
+        }
+        out
     }
 
     pub fn render_current(&mut self, ui: &AppWindow) {
@@ -2244,7 +2277,7 @@ impl App {
             return;
         }
         if let Some((ex, items)) = self.check(ui, &s) {
-            let errors: Vec<String> = items.iter().filter(|(l, _)| *l == Level::Error).map(|(_, t)| format!("• {}", strip_tags(t))).collect();
+            let errors: Vec<String> = items.iter().filter(|(l, ..)| *l == Level::Error).map(|(_, t, _)| format!("• {}", strip_tags(t))).collect();
             if let (Some(label), false) = (&ex.label, errors.is_empty()) {
                 let q = tf("save_confirm", &[("std", label), ("errors", &errors.join("\n"))]);
                 if !crate::dialogs::confirm(&q, &t("save_anyway"), &t("cancel")) {

@@ -1,11 +1,11 @@
 // Imprimo main window: panel with the steps on the left, preview on the right.
 
 import { Palette } from "std-widgets.slint";
-import { T, Tip, Theme, Icon, Hint, Label, StepHeader, Section, Row, Button, IconButton, CheckBox, Switch, ComboBox, LineEdit, NumField, IntField, ToolBtn, Segmented, SegItem, Tabs, ScrollView, CheckItem, CheckList } from "widgets.slint";
+import { T, Tip, Theme, Icon, Hint, Label, StepHeader, Section, Row, Button, IconButton, CheckBox, Switch, ComboBox, LineEdit, NumField, IntField, ToolBtn, Segmented, SegItem, Tabs, ScrollView, CheckItem, CheckList, IssueItem } from "widgets.slint";
 
 import { InputDialog, PresetsDialog, CoverDialog, SpotsDialog, SpotRow, ExamplesDialog, Lesson, AboutDialog, TextDialog } from "dialogs.slint";
 
-export { T, Theme, CheckItem, SegItem, InputDialog, PresetsDialog, CoverDialog, SpotsDialog, SpotRow, ExamplesDialog, Lesson, AboutDialog, TextDialog, Palette }
+export { T, Theme, CheckItem, IssueItem, SegItem, InputDialog, PresetsDialog, CoverDialog, SpotsDialog, SpotRow, ExamplesDialog, Lesson, AboutDialog, TextDialog, Palette }
 
 // Every value of the panel; Rust turns it into imprimo_core::Settings.
 export struct Form {
@@ -283,6 +283,7 @@ export component AppWindow inherits Window {
     in property <[string]> icc-names: [];
     in property <[FileLine]> file-lines: [];
     in property <[CheckItem]> preflight: [];
+    in property <[IssueItem]> issues: [];
     in property <[LayerData]> layers: [];
     in property <[JobRow]> jobs: [];
     in property <[string]> recent: [];
@@ -1857,7 +1858,74 @@ export component AppWindow inherits Window {
                     }
                     TouchArea {
                         mouse-cursor: pointer;
-                        clicked => { root.tab = 2; }
+                        clicked => {
+                            if root.issues.length > 0 { ipop.show(); } else { root.tab = 2; }
+                        }
+                    }
+                    // what the warnings are; a click shows the first page concerned
+                    ipop := PopupWindow {
+                        x: -6px;
+                        y: -ilay.preferred-height - 16px;
+                        width: 460px;
+                        Rectangle {
+                            background: Theme.panel;
+                            border-radius: 6px;
+                            border-width: 1px;
+                            border-color: Theme.border;
+                            drop-shadow-blur: 14px;
+                            drop-shadow-color: Theme.shadow;
+                            ilay := VerticalLayout {
+                                padding: 6px;
+                                spacing: 2px;
+                                for it in root.issues: Rectangle {
+                                    border-radius: 4px;
+                                    background: ita.has-hover && it.page >= 0 ? Theme.control-hover : transparent;
+                                    HorizontalLayout {
+                                        padding: 7px;
+                                        spacing: 8px;
+                                        VerticalLayout {
+                                            alignment: start;
+                                            padding-top: 1px;
+                                            Icon {
+                                                source: it.level == "error" ? @image-url("icons/circle-x.svg") : @image-url("icons/triangle-alert.svg");
+                                                tint: it.level == "error" ? Theme.error : Theme.warn;
+                                                width: 14px;
+                                                height: 14px;
+                                            }
+                                        }
+                                        Text {
+                                            text: it.text;
+                                            color: Theme.text;
+                                            wrap: word-wrap;
+                                            horizontal-stretch: 1;
+                                            min-width: 0px;
+                                        }
+                                    }
+                                    ita := TouchArea {
+                                        mouse-cursor: it.page >= 0 ? pointer : default;
+                                        clicked => {
+                                            if it.page >= 0 { root.page-clicked(it.page); }
+                                        }
+                                    }
+                                }
+                                Rectangle { height: 1px; background: Theme.divider; }
+                                Rectangle {
+                                    height: 28px;
+                                    border-radius: 4px;
+                                    background: ata.has-hover ? Theme.control-hover : transparent;
+                                    Text {
+                                        x: 29px;
+                                        text: T.t("st_all_checks");
+                                        color: Theme.accent;
+                                        vertical-alignment: center;
+                                    }
+                                    ata := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.tab = 2; }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
                 // counts only once there is a plan (no empty icons before a file is open)

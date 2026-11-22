@@ -17,6 +17,7 @@ fn main() {
     let mut args = std::env::args().skip(1);
     let mut pos = vec![];
     let mut s = Settings::default();
+    let mut layers: Vec<(String, String)> = vec![];
     while let Some(a) = args.next() {
         match a.as_str() {
             "--set" => {
@@ -34,6 +35,15 @@ fn main() {
                 return;
             }
             "-h" | "--help" => usage(),
+            "--layer" => {
+                // path or path:kind (varnish, white, diecut, foil, custom)
+                let v = args.next().unwrap_or_else(|| usage());
+                let (p, k) = match v.rsplit_once(':') {
+                    Some((p, k)) if !k.contains('/') => (p.to_string(), k.to_string()),
+                    _ => (v.clone(), "varnish".to_string()),
+                };
+                layers.push((p, k));
+            }
             _ if a.starts_with("--set=") => {
                 let (k, v) = a[6..].split_once('=').unwrap_or_else(|| usage());
                 if let Err(e) = s.set_field(k, v) {
@@ -46,6 +56,10 @@ fn main() {
     }
     if pos.len() != 2 {
         usage();
+    }
+    if !layers.is_empty() || s.export_combined || s.export_dummy {
+        export_all(&pos[0], &pos[1], &s, &layers);
+        return;
     }
     match impose_file(&pos[0], &pos[1], &s) {
         Ok(plan) => {
@@ -88,4 +102,41 @@ fn preflight(path: &str) {
         "eval_none": ev(None), "eval_x1a": ev(Some("x1a")), "eval_x4": ev(Some("x4")),
     });
     println!("{out}");
+}
+
+/// All outputs (print, layers, combined, fold dummy) like the app's Save.
+fn export_all(input: &str, output: &str, s: &Settings, layers: &[(String, String)]) {
+    use imprimo_core::export::{export_outputs, open_pdf, ExportWants, LoadedLayer};
+    use imprimo_core::render::Layer;
+    let run = || -> Result<Vec<String>, imprimo_core::ImposeError> {
+        let src = open_pdf(input)?;
+        let infos = imprimo_core::analyze(&src, s.assume_bleed, s.split_spreads)?;
+        let plan = imprimo_core::build_plan(&infos, s, None)?;
+        let prof = imprimo_core::pdfinfo::detect_profile(&src);
+        let mut loaded = vec![];
+        for (p, k) in layers {
+            let doc = open_pdf(p)?;
+            let li = imprimo_core::analyze(&doc, s.assume_bleed, s.split_spreads)?;
+            loaded.push(LoadedLayer { layer: Layer::new(p, k), doc, infos: li });
+        }
+        let want = ExportWants {
+            print: s.export_print || loaded.is_empty(),
+            layers: !loaded.is_empty() && s.export_layers,
+            combined: !loaded.is_empty() && s.export_combined,
+            dummy: s.export_dummy && (s.mode == "booklet" || s.mode == "signatures"),
+        };
+        let name = std::path::Path::new(input).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        export_outputs(&src, &infos, &prof, &plan, s, &loaded, output, &want, &name)
+    };
+    match run() {
+        Ok(w) => {
+            for p in w {
+                println!("{p}");
+            }
+        }
+        Err(e) => {
+            eprintln!("Error: {e}");
+            std::process::exit(1);
+        }
+    }
 }

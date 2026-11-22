@@ -196,6 +196,56 @@ def pixels(pa, pb, max_pages=4):
     return out
 
 
+LAYER_CASES = [
+    # (print, [(layer, kind)], settings)
+    (f"{E}/07_vizitka_s_lakom.pdf", [(f"{E}/07_vizitka_lak.pdf", "varnish")],
+     {"export_combined": "true"}),
+    (f"{S}/card_85x55_bleed3.pdf", [(f"{S}/card_varnish_spot.pdf", "varnish"), (f"{S}/card_varnish_wrong_black.pdf", "white")],
+     {"export_combined": "true", "duplex": "true"}),
+    (f"{S}/card_85x55_bleed3.pdf", [(f"{S}/card_varnish_spot.pdf", "varnish")],
+     {"export_combined": "true", "pdf_standard": "x1a2001"}),
+    (f"{E}/05_brozura_A5_12_stran.pdf", [], {"mode": "booklet", "export_dummy": "true"}),
+]
+
+
+def layer_cases(tmp):
+    bad = 0
+    for n, (path, layers, kv) in enumerate(LAYER_CASES, 1):
+        label = f"L{n} {os.path.basename(path)} + {len(layers)} layers {kv}"
+        s = settings(kv)
+        py_base = os.path.join(tmp, f"L{n}_py.pdf")
+        rs_base = os.path.join(tmp, f"L{n}_rs.pdf")
+        with pikepdf.open(path) as src:
+            infos = core.analyze(src, s.assume_bleed, s.split_spreads)
+            plan = core.build_plan(infos, s)
+            from imprimo.pdfinfo import detect_profile
+            prof = detect_profile(src)
+            lays = [(core.Layer(p, kind=k, position=core.LAYER_KINDS[k][1]), pikepdf.open(p), None) for p, k in layers]
+            lays = [(ly, pdf, core.analyze(pdf, s.assume_bleed, s.split_spreads)) for ly, pdf, _ in lays]
+            py_out = core.export_outputs(src, infos, prof, plan, s, lays, py_base, True, bool(lays),
+                                         s.export_combined, filename=os.path.basename(path),
+                                         want_dummy=s.export_dummy and s.mode in ("booklet", "signatures"))
+        args = [CLI, path, rs_base, "--lang", "sk"] + sum((["--set", f"{k}={v}"] for k, v in kv.items()), [])
+        args += sum((["--layer", f"{p}:{k}"] for p, k in layers), [])
+        r = subprocess.run(args, capture_output=True, text=True)
+        rs_out = r.stdout.split()
+        if r.returncode or len(rs_out) != len(py_out):
+            print(f"FAIL {label}: {r.stderr.strip()[:200]} outputs py={len(py_out)} rs={len(rs_out)}")
+            bad += 1
+            continue
+        errs = []
+        for a, b in zip(py_out, rs_out):
+            if os.path.basename(a).replace("_py", "") != os.path.basename(b).replace("_rs", ""):
+                errs.append(f"names {a} vs {b}")
+                continue
+            errs += [f"{os.path.basename(a)}: {e}" for e in compare(a, b)]
+        print(("OK  " if not errs else "FAIL") + f" {label} → {len(py_out)} files")
+        for e in errs[:6]:
+            print("       ", e)
+        bad += bool(errs)
+    return bad
+
+
 def main():
     keep = "--keep" in sys.argv
     flt = [a for a in sys.argv[1:] if not a.startswith("--")]
@@ -240,6 +290,8 @@ def main():
         for e in errs[:6]:
             print("       ", e)
         bad += bool(errs)
+    if not flt and "--files" not in sys.argv:
+        bad += layer_cases(tmp)
     print(f"\n{bad} failed" + (f" – outputs in {tmp}" if keep or bad else ""))
     return 1 if bad else 0
 

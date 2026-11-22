@@ -1,0 +1,72 @@
+# Release builds for macOS, Windows and Linux. Runs only by hand (Actions → Build → Run)
+# or for a version tag, so a private repository does not spend minutes on every push.
+name: Build
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-14
+            name: macOS
+          - os: windows-2022
+            name: windows
+            pdfium: win-x64
+          - os: ubuntu-22.04
+            name: linux-x86_64
+            pdfium: linux-x64
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Sample lessons from the Python Imprimo (public)
+        uses: actions/checkout@v4
+        with:
+          repository: imprimo-imposition/imprimo
+          path: imprimo-py
+          sparse-checkout: examples
+      - name: Linux build dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev libxkbcommon-dev libwayland-dev libxkbcommon-x11-dev
+      - name: Tests
+        run: cargo test -p imprimo-core
+      - name: macOS package
+        if: runner.os == 'macOS'
+        run: |
+          rustup target add x86_64-apple-darwin
+          ln -s "$PWD/imprimo-py" ../imprimo
+          tools/package_mac.sh
+      - name: Windows / Linux package
+        if: runner.os != 'macOS'
+        run: |
+          V=$(grep -m1 '^version' Cargo.toml | sed 's/.*"\(.*\)".*/\1/')
+          tools/fetch_pdfium.sh ${{ matrix.pdfium }}
+          cargo build --release -p imprimo-app -p imprimo-cli
+          D="dist/Imprimo-rs-$V"
+          mkdir -p "$D/examples"
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            cp target/release/imprimo.exe "$D/Imprimo.exe"
+            cp target/release/imprimo-cli.exe "$D/"
+            cp vendor/pdfium/win-x64/bin/pdfium.dll "$D/"
+          else
+            cp target/release/imprimo "$D/imprimo"
+            cp target/release/imprimo-cli "$D/"
+            cp vendor/pdfium/linux-x64/lib/libpdfium.so "$D/"
+          fi
+          cp LICENSE "$D/LICENSE.txt"
+          cp THIRD-PARTY-NOTICES.txt crates/imprimo-core/assets/LICENSE-DejaVu.txt "$D/"
+          cp vendor/pdfium/${{ matrix.pdfium }}/LICENSE "$D/LICENSE-pdfium-binaries.txt"
+          cp imprimo-py/examples/*.pdf imprimo-py/examples/*.md "$D/examples/" || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Imprimo-rs-${{ matrix.name }}
+          path: dist/
+          if-no-files-found: error

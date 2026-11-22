@@ -10,3 +10,6 @@ FOGRA39L Coated ICC profile – "free of known copyright restrictions"
 Icon (Imprimo RS, the "work in progress" icon) – by Maxim Darák, part of Imprimo (GPL-3.0-or-later).
 
 
+
+Lucide icons (lucide-static 0.460.0) – ISC License, Lucide Contributors (portions
+  MIT, Cole Bemis / Feather). https://lucide.dev · text: crates/imprimo-app/ui/icons/LICENSE-lucide.txt

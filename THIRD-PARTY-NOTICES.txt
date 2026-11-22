@@ -41,6 +41,11 @@ FOGRA39L Coated ICC profile – "free of known copyright restrictions"
 Icon (Imprimo RS, the "work in progress" icon) – by Maxim Darák, part of Imprimo (GPL-3.0-or-later).
 
 
+
+Lucide icons (lucide-static 0.460.0) – ISC License, Lucide Contributors (portions
+  MIT, Cole Bemis / Feather). https://lucide.dev · text: crates/imprimo-app/ui/icons/LICENSE-lucide.txt
+
+
 Rust crates compiled into Imprimo
 ---------------------------------
 
@@ -231,6 +236,7 @@ indexmap v2.14.2 – Apache-2.0 OR MIT
 inout v0.2.6 – MIT OR Apache-2.0
 itertools v0.15.0 – MIT OR Apache-2.0
 itoa v1.0.19 – MIT OR Apache-2.0
+jpeg-decoder v0.3.2 – MIT OR Apache-2.0
 keyboard-types v0.8.3 – MIT OR Apache-2.0
 ksni v0.3.7 – Unlicense
 kurbo v0.13.1 – Apache-2.0 OR MIT

@@ -19,6 +19,7 @@ pdfium-render = "0.9"
 tiny-skia = "0.11"
 rfd = "0.18"
 directories = "6"
+jpeg-decoder = "0.3"
 arboard = { version = "3", default-features = false }
 
 [build-dependencies]

@@ -62,6 +62,10 @@ pub fn open_path(path: &str) {
 }
 
 fn main() -> Result<(), slint::PlatformError> {
+    if let Ok(spec) = std::env::var("IMPRIMO_PROXY_TEST") {
+        preview::proxy_selftest(&spec);
+        return Ok(());
+    }
     let ui = AppWindow::new()?;
 
     install_tr!(ui);

@@ -23,11 +23,145 @@ use tiny_skia::{FilterQuality, Paint, Pattern, Pixmap, PixmapPaint, SpreadMode, 
 const LEVELS: [f64; 9] = [0.25, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0]; // pixels per point
 const MAX_SIDE: f64 = 8000.0;
 const BUDGET: usize = 700 << 20;
+/// (highest bitmap level, longest image side in px) of the preview proxies
+const PROXY_STEPS: [(f64, u32); 3] = [(0.5, 600), (2.0, 1200), (99.0, 2400)];
+
+/// Big JPEGs make pdfium slow (it decodes and color-converts every pixel even for a tiny
+/// preview). A proxy is a one-page copy of the page whose JPEGs are downscaled while they
+/// are decoded (IDCT scaling, like Pillow's draft) – same color space, uncompressed.
+/// Exported PDFs always use the original. Returns the proxy PDF, or None if not needed.
+pub fn make_proxy(src: &lopdf::Document, page: usize, cap: u32, invert_cmyk: bool) -> Option<Vec<u8>> {
+    use imprimo_core::pdf::{inherited, page_ids, Copier};
+    use lopdf::{Dictionary, Document, Object};
+    let pid = *page_ids(src).get(page)?;
+    let mut out = Document::with_version("1.7");
+    let pages_id = out.new_object_id();
+    let mut cp = Copier::new(src);
+    let pd = src.get_dictionary(pid).ok()?;
+    let mut nd = cp.copy_dict(&mut out, pd);
+    for k in [&b"MediaBox"[..], b"CropBox", b"Rotate", b"Resources"] {
+        if !nd.has(k) {
+            if let Some(v) = inherited(src, pid, k) {
+                let v = cp.copy(&mut out, &v.clone());
+                nd.set(k.to_vec(), v);
+            }
+        }
+    }
+    nd.set("Parent", Object::Reference(pages_id));
+    nd.remove(b"Annots");
+    let page_ref = out.add_object(nd);
+    let mut changed = false;
+    for obj in out.objects.values_mut() {
+        let Object::Stream(st) = obj else { continue };
+        if !matches!(st.dict.get(b"Subtype"), Ok(Object::Name(n)) if n == b"Image") {
+            continue;
+        }
+        let dct = match st.dict.get(b"Filter") {
+            Ok(Object::Name(n)) => n == b"DCTDecode",
+            Ok(Object::Array(a)) => a.len() == 1 && matches!(&a[0], Object::Name(n) if n == b"DCTDecode"),
+            _ => false,
+        };
+        let num = |k: &[u8]| st.dict.get(k).ok().and_then(imprimo_core::pdf::num).unwrap_or(0.0) as u32;
+        let (w, h) = (num(b"Width"), num(b"Height"));
+        if w.max(h) <= cap || num(b"BitsPerComponent") != 8 {
+            continue;
+        }
+        if !dct {
+            // Flate / uncompressed images and soft masks: box-downscaled
+            let flate_only = match st.dict.get(b"Filter") {
+                Ok(Object::Name(n)) => n == b"FlateDecode",
+                Ok(Object::Array(a)) => a.iter().all(|f| matches!(f, Object::Name(n) if n == b"FlateDecode")),
+                Err(_) => true,
+                _ => false,
+            };
+            if !flate_only || st.dict.has(b"DecodeParms") && st.dict.has(b"Filter") && !matches!(st.dict.get(b"DecodeParms"), Ok(Object::Null)) {
+                if !flate_only {
+                    continue;
+                }
+            }
+            let Ok(data) = (if st.dict.has(b"Filter") { st.decompressed_content() } else { Ok(st.content.clone()) }) else { continue };
+            let px = (w * h) as usize;
+            if px == 0 || data.len() < px || data.len() % px != 0 {
+                continue;
+            }
+            let nc = data.len() / px;
+            let k = w.max(h).div_ceil(cap).max(2);
+            let (nw, nh) = (w.div_ceil(k), h.div_ceil(k));
+            let mut out = vec![0u8; (nw * nh) as usize * nc];
+            for y in 0..nh {
+                for x in 0..nw {
+                    let mut acc = [0u32; 8];
+                    let mut cnt = 0u32;
+                    for yy in (y * k)..((y + 1) * k).min(h) {
+                        for xx in (x * k)..((x + 1) * k).min(w) {
+                            let o = ((yy * w + xx) as usize) * nc;
+                            for c in 0..nc.min(8) {
+                                acc[c] += data[o + c] as u32;
+                            }
+                            cnt += 1;
+                        }
+                    }
+                    let o = ((y * nw + x) as usize) * nc;
+                    for c in 0..nc.min(8) {
+                        out[o + c] = (acc[c] / cnt.max(1)) as u8;
+                    }
+                }
+            }
+            st.dict.set("Width", Object::Integer(nw as i64));
+            st.dict.set("Height", Object::Integer(nh as i64));
+            st.set_plain_content(out);
+            st.allows_compression = false;
+            changed = true;
+            continue;
+        }
+        let mut dec = jpeg_decoder::Decoder::new(std::io::Cursor::new(&st.content));
+        if dec.read_info().is_err() {
+            continue;
+        }
+        let f = w.max(h) as f64 / cap as f64;
+        let _ = dec.scale(((w as f64 / f) as u16).max(1), ((h as f64 / f) as u16).max(1));
+        let Ok(mut data) = dec.decode() else { continue };
+        let Some(info) = dec.info() else { continue };
+        if info.pixel_format == jpeg_decoder::PixelFormat::L16 {
+            continue;
+        }
+        if info.pixel_format == jpeg_decoder::PixelFormat::CMYK32 && invert_cmyk {
+            for v in data.iter_mut() {
+                *v = 255 - *v;
+            }
+        }
+        st.dict.remove(b"Filter");
+        st.dict.remove(b"DecodeParms");
+        st.dict.remove(b"SMaskInData");
+        st.dict.set("Width", Object::Integer(info.width as i64));
+        st.dict.set("Height", Object::Integer(info.height as i64));
+        st.set_plain_content(data);
+        st.allows_compression = false;
+        changed = true;
+    }
+    if !changed {
+        return None;
+    }
+    let mut pages = Dictionary::new();
+    pages.set("Type", Object::Name(b"Pages".to_vec()));
+    pages.set("Count", Object::Integer(1));
+    pages.set("Kids", Object::Array(vec![Object::Reference(page_ref)]));
+    out.objects.insert(pages_id, Object::Dictionary(pages));
+    let mut cat = Dictionary::new();
+    cat.set("Type", Object::Name(b"Catalog".to_vec()));
+    cat.set("Pages", Object::Reference(pages_id));
+    let cat = out.add_object(cat);
+    out.trailer.set("Root", Object::Reference(cat));
+    let mut bytes = vec![];
+    out.save_to(&mut bytes).ok()?;
+    Some(bytes)
+}
 
 /// One PDF drawn in the preview: the print or a layer.
 #[derive(Clone)]
 pub struct PreviewSource {
     pub path: PathBuf,
+    pub doc: Option<Arc<lopdf::Document>>, // for the JPEG proxies
     pub infos: Arc<Vec<PageInfo>>,
     pub map: PageMap,
     pub opacity: f32,
@@ -158,13 +292,14 @@ struct Worker {
     stats: Stats,
     b: Box<dyn PdfiumLibraryBindings>,
     docs: HashMap<PathBuf, Doc>,
+    proxies: HashMap<(PathBuf, usize, u32), Option<Doc>>,
     cache: Vec<((PathBuf, usize, u32), Raster)>, // LRU: oldest first; level as ‰
     size: usize,
 }
 
 fn worker(b: Box<dyn PdfiumLibraryBindings>, rx: Receiver<Request>, on_reply: impl Fn(Reply)) {
     unsafe { b.FPDF_InitLibrary() };
-    let mut w = Worker { stats: Stats::default(), b, docs: HashMap::new(), cache: vec![], size: 0 };
+    let mut w = Worker { stats: Stats::default(), b, docs: HashMap::new(), proxies: HashMap::new(), cache: vec![], size: 0 };
     while let Ok(first) = rx.recv() {
         // only the newest request of each kind counts
         let mut sheet = None;
@@ -211,6 +346,11 @@ impl Worker {
         for (_, d) in self.docs.drain() {
             unsafe { self.b.FPDF_CloseDocument(d.handle) };
         }
+        for (_, d) in self.proxies.drain() {
+            if let Some(d) = d {
+                unsafe { self.b.FPDF_CloseDocument(d.handle) };
+            }
+        }
         self.cache.clear();
         self.size = 0;
     }
@@ -238,7 +378,25 @@ impl Worker {
         LEVELS[LEVELS.len() - 1].min(cap)
     }
 
-    fn raster(&mut self, path: &Path, page: usize, level: f64) -> Result<(Arc<Pixmap>, Rect), String> {
+    /// The pdfium document and page index to render `page` from: a proxy with downscaled
+    /// images when the page has big ones, otherwise the original.
+    fn page_source(&mut self, path: &Path, src: Option<&lopdf::Document>, page: usize, level: f64) -> Result<(FPDF_DOCUMENT, usize), String> {
+        let cap = PROXY_STEPS.iter().find(|(lv, _)| level <= *lv).map(|s| s.1).unwrap_or(2400);
+        let key = (path.to_path_buf(), page, cap);
+        if !self.proxies.contains_key(&key) {
+            let doc = src.and_then(|d| make_proxy(d, page, cap, true)).and_then(|bytes| {
+                let h = unsafe { self.b.FPDF_LoadMemDocument64(&bytes, None) };
+                (!h.is_null()).then_some(Doc { handle: h, _bytes: Some(bytes) })
+            });
+            self.proxies.insert(key.clone(), doc);
+        }
+        match &self.proxies[&key] {
+            Some(d) => Ok((d.handle, 0)),
+            None => Ok((self.doc(path)?, page)),
+        }
+    }
+
+    fn raster(&mut self, path: &Path, src: Option<&lopdf::Document>, page: usize, level: f64) -> Result<(Arc<Pixmap>, Rect), String> {
         let key = (path.to_path_buf(), page, (level * 1000.0).round() as u32);
         if let Some(pos) = self.cache.iter().position(|(k, _)| *k == key) {
             let item = self.cache.remove(pos);
@@ -246,11 +404,11 @@ impl Worker {
             self.cache.push(item);
             return Ok(out);
         }
-        let doc = self.doc(path)?;
         let t0 = std::time::Instant::now();
+        let (doc, idx) = self.page_source(path, src, page, level)?;
         let b = &self.b;
         let (pix, media) = unsafe {
-            let pg = b.FPDF_LoadPage(doc, page as i32);
+            let pg = b.FPDF_LoadPage(doc, idx as i32);
             if pg.is_null() {
                 return Err(format!("pdfium: page {}", page + 1));
             }
@@ -293,7 +451,7 @@ impl Worker {
                 let r2w = chain(&[info.r, c, it.matrix, *s2w]);
                 let ppt = r2w[0].hypot(r2w[1]);
                 let level = Self::level_for(ppt, &info.media);
-                let (img, media) = self.raster(&src.path, info.pdf_page, level)?;
+                let (img, media) = self.raster(&src.path, src.doc.as_deref(), info.pdf_page, level)?;
                 let i2r: Matrix = [1.0 / level, 0.0, 0.0, -1.0 / level, media[0], media[3]];
                 let ca = map_rect(s2w, &it.clip);
                 let v2w = chain(&[c, it.matrix, *s2w]);
@@ -606,5 +764,47 @@ fn add_tags(doc: &mut lopdf::Document, side: &Side, tags: &Tags, s2w: &Matrix) {
             body.push(b'\n');
         }
         st.set_content(body);
+    }
+}
+
+/// IMPRIMO_PROXY_TEST=file.pdf:page – renders a page from the original and from both proxy
+/// variants, prints the times and the mean difference (development check).
+pub fn proxy_selftest(spec: &str) {
+    let (path, page) = spec.rsplit_once(':').unwrap_or((spec, "1"));
+    let page: usize = page.parse::<usize>().unwrap_or(1).saturating_sub(1);
+    let b = load_pdfium().expect("pdfium");
+    unsafe { b.FPDF_InitLibrary() };
+    let src = lopdf::Document::load(path).expect("pdf");
+    let render = |bytes: Option<&Vec<u8>>, idx: usize| -> (Pixmap, f64) {
+        let t0 = std::time::Instant::now();
+        let doc = unsafe {
+            match bytes {
+                Some(b2) => b.FPDF_LoadMemDocument64(b2, None),
+                None => b.FPDF_LoadDocument(path, None),
+            }
+        };
+        let pg = unsafe { b.FPDF_LoadPage(doc, idx as i32) };
+        let lv = 0.5;
+        let (w, h) = unsafe { (b.FPDF_GetPageWidthF(pg), b.FPDF_GetPageHeightF(pg)) };
+        let pix = unsafe { render_page(b.as_ref(), pg, (w as f64 * lv) as u32, (h as f64 * lv) as u32, &[lv, 0.0, 0.0, lv, 0.0, 0.0]) }.unwrap();
+        unsafe {
+            b.FPDF_ClosePage(pg);
+            b.FPDF_CloseDocument(doc);
+        }
+        (pix, t0.elapsed().as_secs_f64() * 1000.0)
+    };
+    let (orig, t) = render(None, page);
+    eprintln!("original: {t:.0} ms");
+    for inv in [false, true] {
+        let t0 = std::time::Instant::now();
+        let Some(bytes) = make_proxy(&src, page, 600, inv) else {
+            eprintln!("no proxy needed");
+            return;
+        };
+        let tp = t0.elapsed().as_secs_f64() * 1000.0;
+        let (px, t) = render(Some(&bytes), 0);
+        let n = orig.data().len().min(px.data().len());
+        let diff: f64 = orig.data()[..n].iter().zip(&px.data()[..n]).map(|(a, b)| (*a as f64 - *b as f64).abs()).sum::<f64>() / n as f64;
+        eprintln!("proxy invert={inv}: build {tp:.0} ms + render {t:.0} ms, mean diff {diff:.2}");
     }
 }

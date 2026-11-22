@@ -1538,6 +1538,7 @@ impl App {
         };
         let lsrc = |e: &LayerEntry| PreviewSource {
             path: PathBuf::from(&e.layer.path),
+            doc: Some(e.doc.clone()),
             infos: e.infos.clone(),
             map: if e.layer.pages == "first" { PageMap::First } else { PageMap::Upto },
             opacity: 0.6,
@@ -1546,7 +1547,8 @@ impl App {
         for e in visible.iter().filter(|e| e.layer.position == "below") {
             sources.push(lsrc(e));
         }
-        sources.push(PreviewSource { path: main_path, infos, map: PageMap::Same, opacity: 1.0, fill: fill.clone() });
+        let main_doc = if self.gang_active { self.gang.as_ref().map(|g| g.doc.clone()) } else { self.src.clone() };
+        sources.push(PreviewSource { path: main_path, doc: main_doc, infos, map: PageMap::Same, opacity: 1.0, fill: fill.clone() });
         for e in visible.iter().filter(|e| e.layer.position != "below") {
             sources.push(lsrc(e));
         }

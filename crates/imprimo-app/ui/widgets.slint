@@ -556,10 +556,12 @@ export component ComboBox inherits Rectangle {
         clicked => { popup.show(); }
     }
     popup := PopupWindow {
-        x: 0;
+        // wide enough for long names (presets, ICC profiles); a wider list grows to the left,
+        // so it stays inside the window in the right panel
+        x: min(0px, root.width - max(root.width, 380px));
         y: root.height + 3px;
-        width: max(root.width, 180px);
-        height: min(root.model.length * 26px + 8px, 340px);
+        width: max(root.width, 380px);
+        height: min(root.model.length * 26px + 8px, 420px);
         Rectangle {
             background: Theme.panel;
             border-radius: 6px;
@@ -583,13 +585,14 @@ export component ComboBox inherits Rectangle {
                         padding-left: 8px;
                         padding-right: 8px;
                         spacing: 6px;
-                        VerticalLayout {
-                            alignment: center;
-                            Icon {
+                        // a check only at the chosen item (the space stays, so the names line up)
+                        Rectangle {
+                            width: 12px;
+                            if i == root.current-index: Icon {
                                 source: @image-url("icons/check.svg");
                                 width: 12px;
                                 height: 12px;
-                                tint: i == root.current-index ? Theme.accent : transparent;
+                                tint: Theme.accent;
                             }
                         }
                         Text {

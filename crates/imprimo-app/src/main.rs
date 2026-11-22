@@ -191,7 +191,11 @@ fn main() -> Result<(), slint::PlatformError> {
     on!(on_zoom_actual, |ui, a| a.zoom_actual(&ui));
     on!(on_view_resized, |ui, a| a.render_current(&ui));
     on!(on_view_pointer, |ui, a, k: i32, x: f32, y: f32| a.pointer(&ui, k, x as f64, y as f64));
-    on!(on_view_scroll, |ui, a, dx: f32, dy: f32, z: bool, x: f32, y: f32| a.scroll(&ui, dx as f64, dy as f64, z, x as f64, y as f64));
+    on!(on_view_scroll, |ui, a, dx: f32, dy: f32, z: bool, sh: bool, x: f32, y: f32| {
+        // Shift + wheel scrolls sideways (macOS does that by itself)
+        let (dx, dy) = if sh && dx == 0.0 { (dy, 0.0) } else { (dx, dy) };
+        a.scroll(&ui, dx as f64, dy as f64, z, x as f64, y as f64)
+    });
     on!(on_view_double, |ui, a, x: f32, y: f32| a.toggle_zoom(&ui, x as f64, y as f64));
     on!(on_thumb_clicked, |ui, a, i: i32| a.open_side(&ui, i as usize));
     on!(on_guides_toggled, |ui, a| a.render_current(&ui));
@@ -282,12 +286,59 @@ fn main() -> Result<(), slint::PlatformError> {
         use slint::winit_030::{winit, WinitWindowAccessor};
         let dropped: std::rc::Rc<std::cell::RefCell<Vec<String>>> = Default::default();
         let w = ui.as_weak();
-        ui.window().on_winit_window_event(move |_win, ev| {
-            if let winit::event::WindowEvent::DroppedFile(p) = ev {
+        let w2 = ui.as_weak();
+        // trackpad gestures (macOS) and the middle button for panning
+        let cursor = std::rc::Rc::new(std::cell::Cell::new((0.0f64, 0.0f64)));
+        let middle = std::rc::Rc::new(std::cell::Cell::new(false));
+        ui.window().on_winit_window_event(move |win, ev| {
+            use winit::event::{ElementState, MouseButton, WindowEvent};
+            let Some(ui) = w.upgrade() else { return slint::winit_030::EventResult::Propagate };
+            let in_view = |(x, y): (f64, f64)| -> Option<(f64, f64)> {
+                let (vx, vy) = (ui.get_view_x() as f64, ui.get_view_y() as f64);
+                let (vw, vh) = (ui.get_view_w() as f64, ui.get_view_h() as f64);
+                let (lx, ly) = (x - vx, y - vy);
+                (lx >= 0.0 && ly >= 0.0 && lx <= vw && ly <= vh && !ui.get_overview_mode()).then_some((lx, ly))
+            };
+            match ev {
+                WindowEvent::CursorMoved { position, .. } => {
+                    let sf = win.scale_factor() as f64;
+                    cursor.set((position.x / sf, position.y / sf));
+                    if middle.get() {
+                        let (vx, vy) = (ui.get_view_x() as f64, ui.get_view_y() as f64);
+                        let (x, y) = cursor.get();
+                        with_app(|a| a.pointer(&ui, 1, x - vx, y - vy));
+                    }
+                }
+                WindowEvent::PinchGesture { delta, .. } if delta.is_finite() => {
+                    if let Some(p) = in_view(cursor.get()) {
+                        with_app(|a| a.zoom_by(&ui, 1.0 + *delta, Some(p)));
+                        return slint::winit_030::EventResult::PreventDefault;
+                    }
+                }
+                WindowEvent::DoubleTapGesture { .. } => {
+                    if let Some((x, y)) = in_view(cursor.get()) {
+                        with_app(|a| a.toggle_zoom(&ui, x, y));
+                        return slint::winit_030::EventResult::PreventDefault;
+                    }
+                }
+                WindowEvent::MouseInput { state, button: MouseButton::Middle, .. } => {
+                    if *state == ElementState::Pressed {
+                        if let Some((x, y)) = in_view(cursor.get()) {
+                            middle.set(true);
+                            with_app(|a| a.pointer(&ui, 0, x, y));
+                        }
+                    } else if middle.get() {
+                        middle.set(false);
+                        with_app(|a| a.pointer(&ui, 2, 0.0, 0.0));
+                    }
+                }
+                _ => {}
+            }
+            if let WindowEvent::DroppedFile(p) = ev {
                 let first = dropped.borrow().is_empty();
                 dropped.borrow_mut().push(p.to_string_lossy().into_owned());
                 if first {
-                    let (w, dropped) = (w.clone(), dropped.clone());
+                    let (w, dropped) = (w2.clone(), dropped.clone());
                     // open after the drop returns, so Finder is not kept waiting
                     slint::Timer::single_shot(std::time::Duration::from_millis(60), move || {
                         let paths = std::mem::take(&mut *dropped.borrow_mut());

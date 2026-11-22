@@ -202,6 +202,13 @@ export component AppWindow inherits Window {
     in property <string> warnings;
     in property <string> status;
     in property <bool> busy;
+    out property <length> view-x: preview-area.absolute-position.x;
+    out property <length> view-y: preview-area.absolute-position.y;
+    // where the last rendered image sits while a newer one is being rendered (0 = fill)
+    in property <length> img-x;
+    in property <length> img-y;
+    in property <length> img-w;
+    in property <length> img-h;
     out property <length> view-w: preview-area.width;
     out property <length> view-h: preview-area.height;
 
@@ -262,7 +269,7 @@ export component AppWindow inherits Window {
     callback zoom-actual();
     callback view-resized();
     callback view-pointer(int, length, length);   // 0 down, 1 move, 2 up
-    callback view-scroll(length, length, bool, length, length);
+    callback view-scroll(length, length, bool, bool, length, length);   // dx, dy, zoom, shift, x, y
     callback view-double(length, length);
     callback thumb-clicked(int);
     callback guides-toggled();
@@ -1260,10 +1267,10 @@ export component AppWindow inherits Window {
                 changed height => { root.view-resized(); }
 
                 if !root.overview-mode: Image {
-                    x: 0;
-                    y: 0;
-                    width: parent.width;
-                    height: parent.height;
+                    x: root.img-w > 0 ? root.img-x : 0;
+                    y: root.img-w > 0 ? root.img-y : 0;
+                    width: root.img-w > 0 ? root.img-w : parent.width;
+                    height: root.img-w > 0 ? root.img-h : parent.height;
                     source: root.preview;
                     image-fit: fill;
                 }
@@ -1282,7 +1289,7 @@ export component AppWindow inherits Window {
                     }
                     double-clicked => { root.view-double(self.mouse-x, self.mouse-y); }
                     scroll-event(e) => {
-                        root.view-scroll(e.delta-x, e.delta-y, e.modifiers.control || e.modifiers.meta, self.mouse-x, self.mouse-y);
+                        root.view-scroll(e.delta-x, e.delta-y, e.modifiers.control || e.modifiers.meta || e.modifiers.alt, e.modifiers.shift, self.mouse-x, self.mouse-y);
                         return accept;
                     }
                 }

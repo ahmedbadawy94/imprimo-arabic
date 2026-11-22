@@ -117,6 +117,9 @@ pub struct App {
     pub view: View,
     pub overview: bool,
     thumbs: Vec<Thumb>,
+    /// s2w of every sheet request (token → matrix, side) and of the image on screen
+    sent: Vec<(u64, Matrix, usize)>,
+    shown: Option<(Matrix, usize)>,
     thumbs_model: Rc<VecModel<Thumb>>,
     token: u64,
     loading: bool,
@@ -164,6 +167,8 @@ impl App {
             view: View { zoom: 1.0, cx: 0.0, cy: 0.0, fit: true, drag: None },
             overview: false,
             thumbs: vec![],
+            sent: vec![],
+            shown: None,
             thumbs_model: Rc::new(VecModel::default()),
             token: 0,
             loading: false,
@@ -1603,6 +1608,11 @@ impl App {
             let s2w = self.s2w(ui, dpr);
             let bg = if ui.global::<crate::Theme>().get_dark() { [0x1d, 0x1e, 0x21] } else { [0x4a, 0x4c, 0x52] };
             ui.set_busy(true);
+            self.sent.push((self.token, s2w, self.side_idx));
+            if self.sent.len() > 64 {
+                self.sent.remove(0);
+            }
+            self.place_image(ui, &s2w, dpr);
             let Some(preview) = &self.preview else { return };
             preview.send(Request::Sheet {
                 frame,
@@ -1624,6 +1634,12 @@ impl App {
                     ui.set_busy(false);
                 }
                 ui.set_preview(to_image(img));
+                self.shown = self.sent.iter().find(|s| s.0 == token).map(|s| (s.1, s.2));
+                let dpr = ui.window().scale_factor() as f64;
+                if !self.overview && self.plan.is_some() {
+                    let cur = self.s2w(ui, dpr);
+                    self.place_image(ui, &cur, dpr);
+                }
             }
             Reply::Thumb { index, img, token } => {
                 if token != self.token || !self.overview {
@@ -1637,6 +1653,27 @@ impl App {
             Reply::Error(e) => {
                 ui.set_busy(false);
                 ui.set_preview_message(ss(tf("preview_fail", &[("err", &e)])));
+            }
+        }
+    }
+
+    /// Shows the last rendered image where it belongs at the current zoom and position, so
+    /// zooming and panning follow the fingers at once; the sharp image replaces it later.
+    fn place_image(&self, ui: &AppWindow, cur: &Matrix, dpr: f64) {
+        let (vw, vh) = (ui.get_view_w() as f64, ui.get_view_h() as f64);
+        match self.shown {
+            Some((m, side)) if side == self.side_idx && m[0] > 0.0 => {
+                let k = cur[0] / m[0];
+                ui.set_img_x(((cur[4] - k * m[4]) / dpr) as f32);
+                ui.set_img_y(((cur[5] - k * m[5]) / dpr) as f32);
+                ui.set_img_w((vw * k).max(1.0) as f32);
+                ui.set_img_h((vh * k).max(1.0) as f32);
+            }
+            _ => {
+                ui.set_img_x(0.0);
+                ui.set_img_y(0.0);
+                ui.set_img_w(vw as f32);
+                ui.set_img_h(vh as f32);
             }
         }
     }
@@ -2083,8 +2120,13 @@ thread_local! {
 }
 
 /// Run `f` with the app (callbacks that arrive after start-up).
+/// Nothing happens when the app is busy (an event that arrives during a native dialog).
 pub fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
-    APP.with(|a| a.borrow().as_ref().map(|app| f(&mut app.borrow_mut())))
+    APP.with(|a| {
+        let shared = a.borrow().as_ref()?.clone();
+        let mut app = shared.try_borrow_mut().ok()?;
+        Some(f(&mut app))
+    })
 }
 
 fn to_image(p: tiny_skia::Pixmap) -> slint::Image {

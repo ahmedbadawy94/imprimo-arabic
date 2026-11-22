@@ -1842,7 +1842,13 @@ export component AppWindow inherits Window {
                 padding-left: 14px;
                 padding-right: 10px;
                 spacing: 18px;
-                HorizontalLayout {
+                Rectangle {
+                    min-width: cl.min-width;
+                    preferred-width: cl.preferred-width;
+                    horizontal-stretch: 1;
+                    cl := HorizontalLayout {
+                    x: 0;
+                    width: cl.preferred-width;
                     spacing: 7px;
                     VerticalLayout {
                         alignment: center;
@@ -1856,7 +1862,10 @@ export component AppWindow inherits Window {
                         color: Theme.text;
                         vertical-alignment: center;
                     }
+                    }
                     TouchArea {
+                        width: cl.preferred-width;
+                        x: 0;
                         mouse-cursor: pointer;
                         clicked => {
                             if root.issues.length > 0 { ipop.show(); } else { root.tab = 2; }

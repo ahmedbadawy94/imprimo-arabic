@@ -29,6 +29,16 @@ macro_rules! install_tr {
         tr.set_decimal_comma(imprimo_core::i18n::get_language() == "sk");
         // texts evaluated before the callbacks existed are evaluated again
         tr.set_rev(tr.get_rev() + 1);
+        // the same light / dark as the main window (title bar once it is shown)
+        let mode = $crate::THEME_MODE.lock().unwrap().clone();
+        $w.global::<$crate::Palette>().set_color_scheme($crate::color_scheme(&mode));
+        let weak = $w.as_weak();
+        slint::Timer::single_shot(std::time::Duration::from_millis(30), move || {
+            use slint::winit_030::WinitWindowAccessor;
+            if let Some(d) = weak.upgrade() {
+                d.window().with_winit_window(|w| w.set_theme($crate::window_theme(&mode)));
+            }
+        });
     }};
 }
 
@@ -42,15 +52,41 @@ use app::{with_app, App, APP};
 use imprimo_core::i18n::{self, t};
 use slint::ComponentHandle;
 
+/// The chosen appearance (system / light / dark) – dialogs follow it too.
+pub static THEME_MODE: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+pub fn color_scheme(mode: &str) -> slint::language::ColorScheme {
+    match mode {
+        "light" => slint::language::ColorScheme::Light,
+        "dark" => slint::language::ColorScheme::Dark,
+        _ => slint::language::ColorScheme::Unknown,
+    }
+}
+
+pub fn window_theme(mode: &str) -> Option<slint::winit_030::winit::window::Theme> {
+    match mode {
+        "light" => Some(slint::winit_030::winit::window::Theme::Light),
+        "dark" => Some(slint::winit_030::winit::window::Theme::Dark),
+        _ => None,
+    }
+}
+
 pub fn set_theme(ui: &AppWindow, mode: &str) {
-    // the new design is dark for now (the light one follows)
-    let mode = if mode.is_empty() { "dark" } else { "dark" };
+    *THEME_MODE.lock().unwrap() = mode.to_string();
     let scheme = match mode {
         "light" => slint::language::ColorScheme::Light,
         "dark" => slint::language::ColorScheme::Dark,
         _ => slint::language::ColorScheme::Unknown,
     };
     ui.global::<Palette>().set_color_scheme(scheme);
+    // the title bar (macOS, Windows) in the same light / dark as the app
+    use slint::winit_030::{winit, WinitWindowAccessor};
+    let wt = match mode {
+        "light" => Some(winit::window::Theme::Light),
+        "dark" => Some(winit::window::Theme::Dark),
+        _ => None,
+    };
+    ui.window().with_winit_window(|w| w.set_theme(wt));
 }
 
 /// Open a file or folder in the system (Finder, Explorer, default PDF viewer).
@@ -285,6 +321,16 @@ fn main() -> Result<(), slint::PlatformError> {
         let i = ["system", "light", "dark"].iter().position(|m| *m == a.store.str("theme", "system")).unwrap_or(0);
         ui.set_theme_index(i as i32);
     });
+    // the title bar color can be set only once the system window exists
+    {
+        let w = ui.as_weak();
+        slint::Timer::single_shot(std::time::Duration::from_millis(30), move || {
+            if let Some(ui) = w.upgrade() {
+                let mode = with_app(|a| a.store.str("theme", "system")).unwrap_or_default();
+                set_theme(&ui, &mode);
+            }
+        });
+    }
 
     // a PDF given on the command line (or by the system: “Open with”)
     if let Some(p) = std::env::args().nth(1).filter(|p| std::path::Path::new(p).exists()) {

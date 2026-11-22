@@ -1,3 +1,5 @@
+import { Palette } from "std-widgets.slint";
+
 // Imprimo design system: palette, text, and the controls of the app (dark theme first).
 // The controls keep the names and the API of the Slint std widgets the panel used before
 // (Button, CheckBox, ComboBox, LineEdit…), so the logic does not change.
@@ -23,26 +25,33 @@ export global T {
 }
 
 export global Theme {
-    // palette (Maxim's mockup)
-    out property <color> workspace: #202124;
-    out property <color> panel: #292B30;
-    out property <color> control: #35383F;
-    out property <color> control-hover: #3E424A;
-    out property <color> control-press: #2F3238;
-    out property <color> border: #3A3D44;
-    out property <color> divider: #33363C;
-    out property <color> text: #E4E5E8;
-    out property <color> text-dim: #A3A7AF;
-    out property <color> text-faint: #6E737C;
-    out property <color> accent: #8B9CF5;
-    out property <color> accent-hover: #9DACF8;
-    out property <color> accent-text: #14172A;
-    out property <color> ok: #6FCF8E;
-    out property <color> warn: #F2B65A;
-    out property <color> error: #F07A70;
+    // light or dark as the app shows it (Palette follows the system or the View menu choice)
+    out property <bool> dark: Palette.background.to-hsv().value < 0.5;
+    // palette – dark: Maxim's mockup; light: the same hierarchy on white
+    out property <color> workspace: self.dark ? #202124 : #E4E6EB;
+    out property <color> panel: self.dark ? #292B30 : #F6F7F9;
+    out property <color> control: self.dark ? #35383F : #FFFFFF;
+    out property <color> control-hover: self.dark ? #3E424A : #EEF0F4;
+    out property <color> control-press: self.dark ? #2F3238 : #E3E6EC;
+    out property <color> border: self.dark ? #3A3D44 : #D3D6DD;
+    out property <color> divider: self.dark ? #33363C : #E1E3E8;
+    out property <color> text: self.dark ? #E4E5E8 : #1E2026;
+    out property <color> text-dim: self.dark ? #A3A7AF : #4E535C;
+    out property <color> text-faint: self.dark ? #6E737C : #8A8F99;
+    out property <color> accent: self.dark ? #8B9CF5 : #7183EE;
+    out property <color> accent-hover: self.dark ? #9DACF8 : #8494F2;
+    out property <color> accent-text: self.dark ? #14172A : #FFFFFF;
+    out property <color> ok: self.dark ? #6FCF8E : #2E9D55;
+    out property <color> warn: self.dark ? #F2B65A : #C27A00;
+    out property <color> error: self.dark ? #F07A70 : #D0392E;
+    // details
+    out property <color> track: self.dark ? #17181B : #E2E4E9;
+    out property <color> track-border: self.dark ? #2E3036 : #D5D8DE;
+    out property <color> tooltip: self.dark ? #121315 : #2A2C31;
+    out property <color> tooltip-text: #F2F3F5;
+    out property <color> shadow: self.dark ? #00000080 : #00000030;
     // older names still used by the views
     out property <color> hint: self.text-faint;
-    out property <bool> dark: true;
     out property <color> preview-bg: self.workspace;
     out property <color> panel-line: self.border;
     out property <color> body-bg: self.panel;
@@ -568,7 +577,7 @@ export component ComboBox inherits Rectangle {
             border-width: 1px;
             border-color: Theme.border;
             drop-shadow-blur: 12px;
-            drop-shadow-color: #00000070;
+            drop-shadow-color: Theme.shadow;
             drop-shadow-offset-y: 4px;
             Flickable {
                 x: 4px;

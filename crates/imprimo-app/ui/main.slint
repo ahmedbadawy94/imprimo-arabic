@@ -187,7 +187,7 @@ component DropMenu inherits Rectangle {
             border-width: 1px;
             border-color: Theme.border;
             drop-shadow-blur: 14px;
-            drop-shadow-color: #00000080;
+            drop-shadow-color: Theme.shadow;
             drop-shadow-offset-y: 4px;
             VerticalLayout {
                 padding: 4px;
@@ -399,6 +399,9 @@ export component AppWindow inherits Window {
     in property <bool> in-window-menu: false; // @IN_WINDOW_MENU@
     in-out property <int> tab: 0;               // Vyradenie | Spracovanie | Výstup
     callback tab-changed(int);
+    // light / dark changed (also by the system): the preview is drawn again in the new colors
+    property <bool> is-dark: Theme.dark;
+    changed is-dark => { root.view-resized(); }
     changed tab => { root.tab-changed(root.tab); }
     in property <[Thumb]> pages;                // source pages (left panel)
     in property <length> pages-height;
@@ -555,9 +558,9 @@ export component AppWindow inherits Window {
                         height: 38px;
                         width: tabs-row.preferred-width;
                         border-radius: 19px;
-                        background: #17181B;
+                        background: Theme.track;
                         border-width: 1px;
-                        border-color: #2E3036;
+                        border-color: Theme.track-border;
                         Rectangle {
                             x: root.tab == 0 ? tab0.x : root.tab == 1 ? tab1.x : tab2.x;
                             y: 3px;
@@ -688,7 +691,7 @@ export component AppWindow inherits Window {
                                 height: p.h;
                                 background: white;
                                 drop-shadow-blur: 4px;
-                                drop-shadow-color: #00000060;
+                                drop-shadow-color: Theme.shadow;
                                 Image {
                                     x: 0;
                                     y: 0;
@@ -950,7 +953,7 @@ export component AppWindow inherits Window {
                                     y: th.h + 4px;
                                     width: th.w;
                                     text: th.label;
-                                    color: #e8e9ec;
+                                    color: Theme.text-dim;
                                     font-size: 11px;
                                     horizontal-alignment: center;
                                     overflow: elide;
@@ -965,7 +968,7 @@ export component AppWindow inherits Window {
                             background: Theme.preview-bg;
                             Text {
                                 text: root.preview-message;
-                                color: #e8e9ec;
+                                color: Theme.text-dim;
                                 wrap: word-wrap;
                                 horizontal-alignment: center;
                                 vertical-alignment: center;
@@ -983,7 +986,7 @@ export component AppWindow inherits Window {
                             border-width: 1px;
                             border-color: Theme.border;
                             drop-shadow-blur: 8px;
-                            drop-shadow-color: #00000060;
+                            drop-shadow-color: Theme.shadow;
                             Image {
                                 source: @image-url("icons/loader-circle.svg");
                                 colorize: Theme.accent;
@@ -1927,7 +1930,7 @@ export component AppWindow inherits Window {
                             border-width: 1px;
                             border-color: Theme.border;
                             drop-shadow-blur: 14px;
-                            drop-shadow-color: #00000080;
+                            drop-shadow-color: Theme.shadow;
                             VerticalLayout {
                                 padding: 12px;
                                 wtext := Text {
@@ -1968,14 +1971,14 @@ export component AppWindow inherits Window {
         width: tipl.preferred-width + 16px;
         height: 24px;
         border-radius: 5px;
-        background: #121315;
+        background: Theme.tooltip;
         border-width: 1px;
         border-color: Theme.border;
         drop-shadow-blur: 8px;
-        drop-shadow-color: #00000080;
+        drop-shadow-color: Theme.shadow;
         tipl := Text {
             text: Tip.text;
-            color: Theme.text;
+            color: Theme.tooltip-text;
             font-size: 11px;
         }
     }

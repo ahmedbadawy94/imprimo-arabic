@@ -1663,7 +1663,8 @@ impl App {
             }
             let s2w = self.s2w(ui, dpr);
             self.update_rulers(ui, &s2w, dpr);
-            let bg = if ui.global::<crate::Theme>().get_dark() { [0x1d, 0x1e, 0x21] } else { [0x4a, 0x4c, 0x52] };
+            let c = ui.global::<crate::Theme>().get_workspace();
+            let bg = [c.red(), c.green(), c.blue()];
             // the spinner only when rendering takes longer (no flicker while zooming)
             let (weak, tok) = (self.ui.clone(), self.token);
             self.busy_timer.start(slint::TimerMode::SingleShot, std::time::Duration::from_millis(250), move || {

@@ -1858,25 +1858,29 @@ export component AppWindow inherits Window {
                         clicked => { root.tab = 2; }
                     }
                 }
-                for st in [
-                    { icon: @image-url("icons/files.svg"), tip: root.stat-pages },
-                    { icon: @image-url("icons/layout-template.svg"), tip: root.stat-sheets },
-                    { icon: @image-url("icons/ruler.svg"), tip: root.stat-size },
-                ]: HorizontalLayout {
-                    spacing: 6px;
-                    VerticalLayout {
-                        alignment: center;
-                        Icon {
-                            source: st.icon;
-                            width: 14px;
-                            height: 14px;
-                            tint: Theme.text-faint;
+                // counts only once there is a plan (no empty icons before a file is open)
+                if root.stat-pages != "": HorizontalLayout {
+                    spacing: 18px;
+                    for st in [
+                        { icon: @image-url("icons/files.svg"), tip: root.stat-pages },
+                        { icon: @image-url("icons/layout-template.svg"), tip: root.stat-sheets },
+                        { icon: @image-url("icons/ruler.svg"), tip: root.stat-size },
+                    ]: HorizontalLayout {
+                        spacing: 6px;
+                        VerticalLayout {
+                            alignment: center;
+                            Icon {
+                                source: st.icon;
+                                width: 14px;
+                                height: 14px;
+                                tint: Theme.text-faint;
+                            }
                         }
-                    }
-                    Text {
-                        text: st.tip;
-                        color: Theme.text-dim;
-                        vertical-alignment: center;
+                        Text {
+                            text: st.tip;
+                            color: Theme.text-dim;
+                            vertical-alignment: center;
+                        }
                     }
                 }
                 Text {

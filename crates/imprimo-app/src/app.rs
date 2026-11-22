@@ -1412,6 +1412,7 @@ impl App {
             ui.set_preview_message(ss(t("drop_here")));
             ui.set_check_level(ss("ok"));
             ui.set_check_text(ss(t("st_nofile")));
+            self.clear_stats(ui);
             return;
         };
         let mut s = self.read_settings(ui);
@@ -1454,6 +1455,7 @@ impl App {
                 ui.set_info_head(ss(""));
                 ui.set_info_tail(ss(""));
                 ui.set_warnings(ss(""));
+                self.clear_stats(ui);
                 self.update_nav(ui);
                 self.update_picker(ui);
                 return;
@@ -1744,6 +1746,13 @@ impl App {
                 ui.set_preview_message(ss(tf("preview_fail", &[("err", &e)])));
             }
         }
+    }
+
+    fn clear_stats(&self, ui: &AppWindow) {
+        for f in [AppWindow::set_stat_pages, AppWindow::set_stat_sheets, AppWindow::set_stat_size, AppWindow::set_stat_usage] {
+            f(ui, ss(""));
+        }
+        ui.set_warn_count(0);
     }
 
     /// Left panel: one thumbnail per source page (two columns), rendered by the worker.

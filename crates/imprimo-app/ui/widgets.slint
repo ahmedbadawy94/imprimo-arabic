@@ -242,7 +242,7 @@ export component Button inherits Rectangle {
                 source: root.icon;
                 width: 15px;
                 height: 15px;
-                tint: root.primary ? Theme.accent-text : Theme.text-dim;
+                tint: !root.enabled ? Theme.text-faint : root.primary ? Theme.accent-text : Theme.text-dim;
             }
         }
         Text {

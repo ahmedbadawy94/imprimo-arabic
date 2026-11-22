@@ -381,6 +381,17 @@ fn main() -> Result<(), slint::PlatformError> {
                 "examples" => windows::examples(&ui),
                 "about" => windows::about(),
                 "report" => windows::report(&ui),
+                "tabs" => {
+                    // switch the tabs every second (to watch the sliding pill)
+                    let w = ui.as_weak();
+                    let t = slint::Timer::default();
+                    t.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(1000), move || {
+                        if let Some(ui) = w.upgrade() {
+                            ui.set_tab((ui.get_tab() + 1) % 3);
+                        }
+                    });
+                    std::mem::forget(t);
+                }
                 _ => {}
             }
         });

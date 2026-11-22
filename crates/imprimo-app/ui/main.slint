@@ -227,6 +227,45 @@ component DropMenu inherits Rectangle {
     }
 }
 
+// One workflow tab; the accent pill behind it is drawn by the track and slides.
+component PillTab inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    in property <bool> active;
+    callback clicked();
+    width: lay.preferred-width;
+    border-radius: 16px;
+    background: !root.active && ta.has-hover ? #ffffff10 : transparent;
+    property <color> fg: root.active ? Theme.accent-text : ta.has-hover ? Theme.text : Theme.text-dim;
+    animate fg { duration: 200ms; }
+    lay := HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 18px;
+        spacing: 8px;
+        alignment: center;
+        VerticalLayout {
+            alignment: center;
+            Icon {
+                source: root.icon;
+                width: 17px;
+                height: 17px;
+                tint: root.fg;
+            }
+        }
+        Text {
+            text: root.label;
+            color: root.fg;
+            font-size: 13px;
+            font-weight: root.active ? 600 : 500;
+            vertical-alignment: center;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
 export component AppWindow inherits Window {
     // @MENUBAR@
     in property <string> app-title: "Imprimo";
@@ -509,7 +548,7 @@ export component AppWindow inherits Window {
                 }
                 }
                 Rectangle { horizontal-stretch: 1; }
-                // workflow tabs: pills in a dark rounded track (like Affinity's personas)
+                // workflow tabs: one accent pill slides under the chosen tab (dark rounded track)
                 VerticalLayout {
                     alignment: center;
                     Rectangle {
@@ -519,44 +558,35 @@ export component AppWindow inherits Window {
                         background: #17181B;
                         border-width: 1px;
                         border-color: #2E3036;
+                        Rectangle {
+                            x: root.tab == 0 ? tab0.x : root.tab == 1 ? tab1.x : tab2.x;
+                            y: 3px;
+                            width: root.tab == 0 ? tab0.width : root.tab == 1 ? tab1.width : tab2.width;
+                            height: parent.height - 6px;
+                            border-radius: self.height / 2;
+                            background: Theme.accent;
+                            animate x, width { duration: 260ms; easing: cubic-bezier(0.3, 0.9, 0.3, 1.0); }
+                        }
                         tabs-row := HorizontalLayout {
                             padding: 3px;
                             spacing: 2px;
-                            for t[i] in [
-                                { icon: @image-url("icons/layout-template.svg"), tip: T.t("tab_impose") },
-                                { icon: @image-url("icons/stamp.svg"), tip: T.t("tab_finish") },
-                                { icon: @image-url("icons/file-check.svg"), tip: T.t("tab_output") },
-                            ]: Rectangle {
-                                width: tl.preferred-width;
-                                border-radius: 16px;
-                                background: i == root.tab ? Theme.accent : tta.has-hover ? #ffffff10 : transparent;
-                                animate background { duration: 120ms; }
-                                tl := HorizontalLayout {
-                                    padding-left: 16px;
-                                    padding-right: 18px;
-                                    spacing: 8px;
-                                    alignment: center;
-                                    VerticalLayout {
-                                        alignment: center;
-                                        Icon {
-                                            source: t.icon;
-                                            width: 17px;
-                                            height: 17px;
-                                            tint: i == root.tab ? Theme.accent-text : Theme.text-dim;
-                                        }
-                                    }
-                                    Text {
-                                        text: t.tip;
-                                        color: i == root.tab ? Theme.accent-text : Theme.text-dim;
-                                        font-size: 13px;
-                                        font-weight: i == root.tab ? 600 : 500;
-                                        vertical-alignment: center;
-                                    }
-                                }
-                                tta := TouchArea {
-                                    mouse-cursor: pointer;
-                                    clicked => { root.tab = i; }
-                                }
+                            tab0 := PillTab {
+                                icon: @image-url("icons/layout-template.svg");
+                                label: T.t("tab_impose");
+                                active: root.tab == 0;
+                                clicked => { root.tab = 0; }
+                            }
+                            tab1 := PillTab {
+                                icon: @image-url("icons/stamp.svg");
+                                label: T.t("tab_finish");
+                                active: root.tab == 1;
+                                clicked => { root.tab = 1; }
+                            }
+                            tab2 := PillTab {
+                                icon: @image-url("icons/file-check.svg");
+                                label: T.t("tab_output");
+                                active: root.tab == 2;
+                                clicked => { root.tab = 2; }
                             }
                         }
                     }

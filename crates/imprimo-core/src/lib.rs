@@ -1,0 +1,30 @@
+//! Imprimo core: imposition of print-ready PDFs (geometry, plan, rendering, PDF/X export).
+//!
+//! Page content is never changed: source pages are placed as vector Form XObjects –
+//! no rasterizing, no color conversion, no transparency flattening.
+
+pub mod analyze;
+pub mod crease;
+pub mod export;
+pub mod fonts;
+pub mod geom;
+pub mod i18n;
+pub mod pdf;
+pub mod pdfinfo;
+pub mod plan;
+pub mod render;
+pub mod settings;
+pub mod signatures;
+pub mod spots;
+
+pub use analyze::{analyze, parse_range, PageInfo};
+pub use plan::{build_plan, GangJob, Plan};
+pub use settings::Settings;
+
+pub const APP_NAME: &str = "Imprimo";
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// An error to be shown to the user.
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+#[error("{0}")]
+pub struct ImposeError(pub String);

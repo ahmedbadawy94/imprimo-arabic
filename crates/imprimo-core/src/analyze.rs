@@ -1,0 +1,229 @@
+//! Source PDF analysis: page geometry (trim, bleed, rotation), splitting spreads,
+//! page ranges.
+
+use lopdf::Document;
+
+use crate::geom::{intersect, mm, raw_to_visual, Matrix, Rect, IDENTITY};
+use crate::i18n::tf;
+use crate::pdf::{dict_get, inherited, num, page_ids, rect_of};
+use crate::ImposeError;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct PageInfo {
+    pub index: usize,
+    pub trim: Rect,  // raw coordinates
+    pub limit: Rect, // raw: BleedBox ∩ MediaBox – nothing is drawn beyond it
+    pub media: Rect,
+    pub rotate: i32,
+    pub has_trim: bool,
+    pub vis_w: f64, // trim size in upright position (pt)
+    pub vis_h: f64,
+    pub bleed_avail: f64, // smallest available bleed of the four sides (pt)
+    pub r: Matrix,        // raw → visual
+    pub pdf_page: usize,  // page index in the PDF (one PDF page = two pages for a split spread)
+    pub half: String,     // "" | "left" | "right"
+}
+
+pub const SPREAD_TOL: f64 = 3.0;
+
+/// Indexes of pages that are spreads in a PDF that also contains single pages
+/// (export "as spreads" from InDesign or Affinity).
+pub fn spread_pages(infos: &[PageInfo]) -> Vec<usize> {
+    let upright: Vec<&PageInfo> = infos.iter().filter(|p| p.rotate == 0).collect();
+    if upright.len() < 2 {
+        return vec![];
+    }
+    let single_w = upright.iter().map(|p| p.vis_w).fold(f64::INFINITY, f64::min);
+    let h = upright.iter().find(|p| (p.vis_w - single_w).abs() <= SPREAD_TOL).map(|p| p.vis_h).unwrap();
+    let out: Vec<usize> = upright
+        .iter()
+        .filter(|p| (p.vis_w - 2.0 * single_w).abs() <= SPREAD_TOL && (p.vis_h - h).abs() <= SPREAD_TOL)
+        .map(|p| p.index)
+        .collect();
+    let has_single = upright.iter().any(|p| (p.vis_w - single_w).abs() <= SPREAD_TOL);
+    if !out.is_empty() && has_single { out } else { vec![] }
+}
+
+fn split(p: &PageInfo) -> Vec<PageInfo> {
+    let [x0, y0, x1, y1] = p.trim;
+    let mid = (x0 + x1) / 2.0;
+    let [lx0, ly0, lx1, ly1] = p.limit;
+    let mut out = vec![];
+    for (half, trim, limit) in [
+        ("left", [x0, y0, mid, y1], [lx0, ly0, mid, ly1]),
+        ("right", [mid, y0, x1, y1], [mid, ly0, lx1, ly1]),
+    ] {
+        // bleed only on the three outer sides – the spine side continues on the other half
+        let mut sides = vec![trim[1] - limit[1], limit[3] - trim[3]];
+        sides.push(if half == "left" { trim[0] - limit[0] } else { limit[2] - trim[2] });
+        let avail = sides.iter().cloned().fold(f64::INFINITY, f64::min).max(0.0);
+        out.push(PageInfo {
+            index: 0,
+            trim,
+            limit,
+            media: p.media,
+            rotate: 0,
+            has_trim: p.has_trim,
+            vis_w: mid - x0,
+            vis_h: y1 - y0,
+            bleed_avail: avail,
+            r: raw_to_visual(&trim, 0),
+            pdf_page: p.pdf_page,
+            half: half.into(),
+        });
+    }
+    out
+}
+
+/// Page geometry. With split_spreads, spread pages become two logical pages.
+pub fn analyze(doc: &Document, assume_bleed_mm: f64, split_spreads: bool) -> Result<Vec<PageInfo>, ImposeError> {
+    let infos = analyze_pages(doc, assume_bleed_mm)?;
+    if !split_spreads {
+        return Ok(infos);
+    }
+    let spreads = spread_pages(&infos);
+    if spreads.is_empty() {
+        return Ok(infos);
+    }
+    let mut out = vec![];
+    for p in infos {
+        if spreads.contains(&p.index) {
+            out.extend(split(&p));
+        } else {
+            out.push(p);
+        }
+    }
+    for (i, p) in out.iter_mut().enumerate() {
+        p.index = i;
+    }
+    Ok(out)
+}
+
+fn analyze_pages(doc: &Document, assume_bleed_mm: f64) -> Result<Vec<PageInfo>, ImposeError> {
+    let mut infos = vec![];
+    for (i, pid) in page_ids(doc).into_iter().enumerate() {
+        let pd = doc.get_dictionary(pid).map_err(|e| ImposeError(e.to_string()))?;
+        let media = inherited(doc, pid, b"MediaBox").and_then(|o| rect_of(doc, o)).unwrap_or([0.0, 0.0, 612.0, 792.0]);
+        let crop = inherited(doc, pid, b"CropBox").and_then(|o| rect_of(doc, o)).unwrap_or(media);
+        let crop = intersect(&crop, &media);
+        let trim_box = dict_get(doc, pd, b"TrimBox").and_then(|o| rect_of(doc, o));
+        let has_trim = trim_box.is_some();
+        let trim = match trim_box {
+            Some(t) => intersect(&t, &media),
+            None => {
+                let inset = mm(assume_bleed_mm);
+                let t = [crop[0] + inset, crop[1] + inset, crop[2] - inset, crop[3] - inset];
+                if t[2] - t[0] < 1.0 || t[3] - t[1] < 1.0 {
+                    return Err(ImposeError(tf("err_inset", &[("page", &(i + 1)), ("mm", &fmt_g(assume_bleed_mm))])));
+                }
+                t
+            }
+        };
+        let limit = match dict_get(doc, pd, b"BleedBox").and_then(|o| rect_of(doc, o)) {
+            Some(b) => intersect(&b, &media),
+            None => crop,
+        };
+        let limit = [limit[0].min(trim[0]), limit[1].min(trim[1]), limit[2].max(trim[2]), limit[3].max(trim[3])];
+        let rot = inherited(doc, pid, b"Rotate").and_then(num).map(|v| (v as i64).rem_euclid(360) as i32).unwrap_or(0);
+        let rot = if [0, 90, 180, 270].contains(&rot) { rot } else { 0 };
+        let (w, h) = (trim[2] - trim[0], trim[3] - trim[1]);
+        let (vis_w, vis_h) = if rot == 90 || rot == 270 { (h, w) } else { (w, h) };
+        let avail = (trim[0] - limit[0])
+            .min(trim[1] - limit[1])
+            .min(limit[2] - trim[2])
+            .min(limit[3] - trim[3])
+            .max(0.0);
+        infos.push(PageInfo {
+            index: i,
+            trim,
+            limit,
+            media,
+            rotate: rot,
+            has_trim,
+            vis_w,
+            vis_h,
+            bleed_avail: avail,
+            r: raw_to_visual(&trim, rot),
+            pdf_page: i,
+            half: String::new(),
+        });
+    }
+    Ok(infos)
+}
+
+impl PageInfo {
+    pub fn blank(w: f64, h: f64) -> PageInfo {
+        PageInfo {
+            index: 0,
+            trim: [0.0, 0.0, w, h],
+            limit: [0.0, 0.0, w, h],
+            media: [0.0, 0.0, w, h],
+            rotate: 0,
+            has_trim: true,
+            vis_w: w,
+            vis_h: h,
+            bleed_avail: 0.0,
+            r: IDENTITY,
+            pdf_page: 0,
+            half: String::new(),
+        }
+    }
+}
+
+/// Python's `f"{v:g}"` for the values that appear in messages.
+pub fn fmt_g(v: f64) -> String {
+    if v == v.trunc() && v.abs() < 1e15 {
+        format!("{}", v as i64)
+    } else {
+        let s = format!("{v:.6}");
+        s.trim_end_matches('0').trim_end_matches('.').to_string()
+    }
+}
+
+/// '1-4, 7, 10-' → zero-based indexes. Empty string = all pages.
+pub fn parse_range(text: &str, n: usize) -> Result<Vec<usize>, ImposeError> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Ok((0..n).collect());
+    }
+    let parts: Vec<&str> = text.split(|c: char| c == ',' || c == ';' || c.is_whitespace()).filter(|p| !p.is_empty()).collect();
+    let mut out = vec![];
+    for part in parts {
+        let seq: Vec<i64> = if let Some((a, b)) = part.split_once('-') {
+            let ok = |s: &str| s.chars().all(|c| c.is_ascii_digit());
+            if !ok(a) || !ok(b) {
+                return Err(ImposeError(tf("err_range", &[("part", &part)])));
+            }
+            let a: i64 = if a.is_empty() { 1 } else { a.parse().unwrap_or(0) };
+            let b: i64 = if b.is_empty() { n as i64 } else { b.parse().unwrap_or(0) };
+            if b >= a { (a..=b).collect() } else { (b..=a).rev().collect() }
+        } else if !part.is_empty() && part.chars().all(|c| c.is_ascii_digit()) {
+            vec![part.parse().unwrap_or(0)]
+        } else {
+            return Err(ImposeError(tf("err_range", &[("part", &part)])));
+        };
+        for p in seq {
+            if p < 1 || p > n as i64 {
+                return Err(ImposeError(tf("err_page_missing", &[("p", &p), ("n", &n)])));
+            }
+            out.push((p - 1) as usize);
+        }
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ranges() {
+        assert_eq!(parse_range("", 3).unwrap(), vec![0, 1, 2]);
+        assert_eq!(parse_range("1-3, 5", 6).unwrap(), vec![0, 1, 2, 4]);
+        assert_eq!(parse_range("4-2", 6).unwrap(), vec![3, 2, 1]);
+        assert_eq!(parse_range("5-", 6).unwrap(), vec![4, 5]);
+        assert_eq!(parse_range("-2", 6).unwrap(), vec![0, 1]);
+        assert!(parse_range("7", 6).is_err());
+        assert!(parse_range("x", 6).is_err());
+    }
+}

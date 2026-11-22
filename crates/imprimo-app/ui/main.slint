@@ -509,41 +509,55 @@ export component AppWindow inherits Window {
                 }
                 }
                 Rectangle { horizontal-stretch: 1; }
-                // workflow tabs
-                HorizontalLayout {
-                    spacing: 4px;
-                    for t[i] in [
-                        { icon: @image-url("icons/layout-template.svg"), tip: T.t("tab_impose") },
-                        { icon: @image-url("icons/stamp.svg"), tip: T.t("tab_finish") },
-                        { icon: @image-url("icons/file-check.svg"), tip: T.t("tab_output") },
-                    ]: Rectangle {
-                        height: 32px;
-                        y: (parent.height - 32px) / 2;
-                        width: tl.preferred-width + 20px;
-                        border-radius: 6px;
-                        background: i == root.tab ? Theme.accent : tta.has-hover ? Theme.control-hover : transparent;
-                        tl := HorizontalLayout {
-                            padding-left: 10px;
-                            padding-right: 10px;
-                            spacing: 7px;
-                            alignment: center;
-                            VerticalLayout {
-                                alignment: center;
-                                Icon {
-                                    source: t.icon;
-                                    tint: i == root.tab ? Theme.accent-text : Theme.text-dim;
+                // workflow tabs: pills in a dark rounded track (like Affinity's personas)
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        height: 38px;
+                        width: tabs-row.preferred-width;
+                        border-radius: 19px;
+                        background: #17181B;
+                        border-width: 1px;
+                        border-color: #2E3036;
+                        tabs-row := HorizontalLayout {
+                            padding: 3px;
+                            spacing: 2px;
+                            for t[i] in [
+                                { icon: @image-url("icons/layout-template.svg"), tip: T.t("tab_impose") },
+                                { icon: @image-url("icons/stamp.svg"), tip: T.t("tab_finish") },
+                                { icon: @image-url("icons/file-check.svg"), tip: T.t("tab_output") },
+                            ]: Rectangle {
+                                width: tl.preferred-width;
+                                border-radius: 16px;
+                                background: i == root.tab ? Theme.accent : tta.has-hover ? #ffffff10 : transparent;
+                                animate background { duration: 120ms; }
+                                tl := HorizontalLayout {
+                                    padding-left: 16px;
+                                    padding-right: 18px;
+                                    spacing: 8px;
+                                    alignment: center;
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Icon {
+                                            source: t.icon;
+                                            width: 17px;
+                                            height: 17px;
+                                            tint: i == root.tab ? Theme.accent-text : Theme.text-dim;
+                                        }
+                                    }
+                                    Text {
+                                        text: t.tip;
+                                        color: i == root.tab ? Theme.accent-text : Theme.text-dim;
+                                        font-size: 13px;
+                                        font-weight: i == root.tab ? 600 : 500;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                                tta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.tab = i; }
                                 }
                             }
-                            Text {
-                                text: t.tip;
-                                color: i == root.tab ? Theme.accent-text : Theme.text;
-                                font-weight: i == root.tab ? 600 : 400;
-                                vertical-alignment: center;
-                            }
-                        }
-                        tta := TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => { root.tab = i; }
                         }
                     }
                 }

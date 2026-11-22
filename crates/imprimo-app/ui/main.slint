@@ -235,7 +235,7 @@ component PillTab inherits Rectangle {
     callback clicked();
     width: lay.preferred-width;
     border-radius: 16px;
-    background: !root.active && ta.has-hover ? #ffffff10 : transparent;
+    // hover: only the text and the icon light up (no gray pill under them)
     property <color> fg: root.active ? Theme.accent-text : ta.has-hover ? Theme.text : Theme.text-dim;
     animate fg { duration: 200ms; }
     lay := HorizontalLayout {

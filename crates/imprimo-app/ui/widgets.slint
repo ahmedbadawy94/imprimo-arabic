@@ -691,12 +691,15 @@ export component Tabs inherits HorizontalLayout {
 // Vertical scroll area with a thin scrollbar.
 export component ScrollView inherits Rectangle {
     clip: true;
+    preferred-height: col.preferred-height;
     fl := Flickable {
         viewport-width: self.width;
         content-height: col.preferred-height;
         col := VerticalLayout {
             x: 0;
+            y: 0;
             width: fl.width;
+            height: self.preferred-height;
             @children
         }
     }

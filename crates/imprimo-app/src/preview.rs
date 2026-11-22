@@ -51,6 +51,18 @@ pub struct Frame {
     pub sources: Vec<PreviewSource>,
     pub guides: bool,
     pub filename: String,
+    pub tags: Option<Tags>,
+}
+
+/// Page tags: a small dark tag in the top-left corner of every page – ▲ points to the head
+/// of the page, then the page number and the page size. The tag turns with the page.
+#[derive(Clone)]
+pub struct Tags {
+    pub blank: String,
+    pub labels: Vec<String>,        // per page index: "3", or the gang letter "B"
+    pub jobs: Vec<Option<usize>>,   // gang run: job of every page (its color)
+    pub halves: Vec<String>,        // split spreads: "page 3 · left half", "" otherwise
+    pub dpr: f64,
 }
 
 pub enum Request {
@@ -279,6 +291,9 @@ impl Worker {
             ..Default::default()
         };
         let mut r = render_sources(&[], &frame.plan, &frame.settings, &opts)?;
+        if let Some(tags) = &frame.tags {
+            add_tags(&mut r.doc, &frame.plan.sides[side], tags, s2w);
+        }
         let mut bytes = vec![];
         r.doc.save_to(&mut bytes).map_err(|e| e.to_string())?;
         let b = &self.b;
@@ -390,4 +405,164 @@ unsafe fn render_page(b: &dyn PdfiumLibraryBindings, pg: FPDF_PAGE, w: u32, h: u
         }
     }
     Pixmap::from_vec(buf, tiny_skia::IntSize::from_wh(w, h)?)
+}
+
+const TAG_H: f64 = 18.0; // logical px – the same size on screen at every zoom
+const TAG_FONT: f64 = 11.0;
+const TAG_INSET: f64 = 4.0;
+const JOB_COLOURS: [(u8, u8, u8); 6] = [(24, 95, 165), (153, 60, 29), (15, 110, 86), (83, 74, 183), (153, 53, 86), (133, 79, 11)];
+const PAGE_NAMES: [(&str, f64, f64); 9] = [
+    ("A0", 841.0, 1189.0),
+    ("A1", 594.0, 841.0),
+    ("A2", 420.0, 594.0),
+    ("A3", 297.0, 420.0),
+    ("A4", 210.0, 297.0),
+    ("A5", 148.0, 210.0),
+    ("A6", 105.0, 148.0),
+    ("A7", 74.0, 105.0),
+    ("DL", 99.0, 210.0),
+];
+
+/// “A5”, “DL”, or “90×50” – the trimmed page size in mm, either orientation.
+pub fn page_size_label(w_pt: f64, h_pt: f64) -> String {
+    let (w, h) = (w_pt * 25.4 / 72.0, h_pt * 25.4 / 72.0);
+    let (a, b) = (w.min(h), w.max(h));
+    for (name, x, y) in PAGE_NAMES {
+        if (a - x).abs() <= 1.0 && (b - y).abs() <= 1.0 {
+            return name.into();
+        }
+    }
+    format!("{w:.0}×{h:.0}")
+}
+
+fn rrect(x: f64, y: f64, w: f64, h: f64, r: f64) -> String {
+    use imprimo_core::geom::n;
+    let k = 0.5523 * r;
+    format!(
+        "{} {} m {} {} l {} {} {} {} {} {} c {} {} l {} {} {} {} {} {} c {} {} l {} {} {} {} {} {} c {} {} l {} {} {} {} {} {} c h",
+        n(x + r), n(y),
+        n(x + w - r), n(y),
+        n(x + w - r + k), n(y), n(x + w), n(y + r - k), n(x + w), n(y + r),
+        n(x + w), n(y + h - r),
+        n(x + w), n(y + h - r + k), n(x + w - r + k), n(y + h), n(x + w - r), n(y + h),
+        n(x + r), n(y + h),
+        n(x + r - k), n(y + h), n(x), n(y + h - r + k), n(x), n(y + h - r),
+        n(x), n(y + r),
+        n(x), n(y + r - k), n(x + r - k), n(y), n(x + r), n(y)
+    )
+}
+
+/// Appends the page tags to the overlay page (vector, with the slug font).
+fn add_tags(doc: &mut lopdf::Document, side: &Side, tags: &Tags, s2w: &Matrix) {
+    use imprimo_core::fonts::{encode_str, make_font, text_width};
+    use imprimo_core::geom::{mat, n};
+    use lopdf::Object;
+    let scale = s2w[0].hypot(s2w[1]) / tags.dpr; // logical px per pt
+    if scale <= 0.0 {
+        return;
+    }
+    let k = 1.0 / scale;
+    let mut ops: Vec<String> = vec![];
+    for it in &side.items {
+        let (pw, ph) = (it.w * scale, it.h * scale);
+        if pw.min(ph) < TAG_H + 2.0 * TAG_INSET {
+            continue;
+        }
+        // tag space: 1 unit = 1 px, y down, origin = top-left corner of the upright page
+        let t2s = chain(&[[k, 0.0, 0.0, -k, TAG_INSET * k, it.h - TAG_INSET * k], it.matrix]);
+        let avail = pw - 2.0 * TAG_INSET;
+        let (pad, tri, gap) = (6.0, 7.0, 5.0);
+        let text = |x: f64, s: &str, gray: f64| -> String {
+            format!("{} g BT /F1 {} Tf 1 0 0 -1 {} {} Tm ({}) Tj ET", n(gray), n(TAG_FONT), n(x), n(TAG_H / 2.0 + TAG_FONT * 0.36), encode_str(s))
+        };
+        let Some(page) = it.page else {
+            let w = pad * 2.0 + text_width(&tags.blank, TAG_FONT);
+            if w > avail {
+                continue;
+            }
+            ops.push(format!("q {} cm 1 w [3 2] 0 d 0.43 G 1 g {} B {} Q", mat(&t2s), rrect(0.0, 0.0, w, TAG_H, 4.0), text(pad, &tags.blank, 0.35)));
+            continue;
+        };
+        let num = tags.labels.get(page).cloned().unwrap_or_else(|| (page + 1).to_string());
+        let size = page_size_label(it.w, it.h);
+        let (w_num, w_size) = (text_width(&num, TAG_FONT), text_width(&size, TAG_FONT));
+        let full = pad + tri + gap + w_num + gap + 1.0 + gap + w_size + pad;
+        let short = pad + tri + gap + w_num + pad;
+        let (w, with_size) = if full <= avail {
+            (full, true)
+        } else if short <= avail {
+            (short, false)
+        } else {
+            continue;
+        };
+        let (r, g, b) = match tags.jobs.get(page).copied().flatten() {
+            Some(j) => JOB_COLOURS[j % JOB_COLOURS.len()],
+            None => (28, 28, 30),
+        };
+        let c = |v: u8| n(v as f64 / 255.0);
+        let mut o = format!("q {} cm {} {} {} rg {} f", mat(&t2s), c(r), c(g), c(b), rrect(0.0, 0.0, w, TAG_H, 4.0));
+        let cy = TAG_H / 2.0;
+        o += &format!(
+            " 1 g {} {} m {} {} l {} {} l h f",
+            n(pad),
+            n(cy + tri * 0.42),
+            n(pad + tri / 2.0),
+            n(cy - tri * 0.5),
+            n(pad + tri),
+            n(cy + tri * 0.42)
+        );
+        let mut x = pad + tri + gap;
+        o += &format!(" {}", text(x, &num, 1.0));
+        x += w_num + gap;
+        if with_size {
+            o += &format!(" 0.55 G 1 w {} 4 m {} {} l S", n(x), n(x), n(TAG_H - 4.0));
+            x += 1.0 + gap;
+            o += &format!(" {}", text(x, &size, 0.78));
+        }
+        if let Some(h) = tags.halves.get(page).filter(|h| !h.is_empty()) {
+            let hw = pad * 2.0 + text_width(h, TAG_FONT);
+            if hw <= avail && ph > 2.0 * TAG_H + 3.0 * TAG_INSET {
+                o += &format!(" 0.25 g q 1 0 0 1 0 {} cm {} f {} Q", n(TAG_H + 3.0), rrect(0.0, 0.0, hw, TAG_H, 4.0), text(pad, h, 1.0));
+            }
+        }
+        o += " Q";
+        ops.push(o);
+    }
+    if ops.is_empty() {
+        return;
+    }
+    let Some((_, pid)) = doc.get_pages().into_iter().next() else { return };
+    let font_ref = {
+        let pd = doc.get_dictionary(pid).ok();
+        let res = pd.and_then(|d| d.get(b"Resources").ok()).and_then(|r| r.as_dict().ok());
+        res.and_then(|r| r.get(b"Font").ok()).and_then(|f| f.as_dict().ok()).and_then(|f| f.get(b"F1").ok()).cloned()
+    };
+    let font_ref = match font_ref {
+        Some(f) => f,
+        None => Object::Reference(make_font(doc)),
+    };
+    let content_id = {
+        let Ok(pd) = doc.get_dictionary_mut(pid) else { return };
+        if let Ok(Object::Dictionary(res)) = pd.get_mut(b"Resources") {
+            let mut fonts = match res.get(b"Font") {
+                Ok(Object::Dictionary(f)) => f.clone(),
+                _ => lopdf::Dictionary::new(),
+            };
+            fonts.set("F1", font_ref);
+            res.set("Font", Object::Dictionary(fonts));
+        }
+        match pd.get(b"Contents") {
+            Ok(Object::Reference(id)) => *id,
+            _ => return,
+        }
+    };
+    if let Ok(Object::Stream(st)) = doc.get_object_mut(content_id) {
+        let mut body = st.content.clone();
+        body.extend_from_slice(b"\n");
+        for o in ops {
+            body.extend(o.chars().map(|c| if (c as u32) < 256 { c as u8 } else { b'?' }));
+            body.push(b'\n');
+        }
+        st.set_content(body);
+    }
 }

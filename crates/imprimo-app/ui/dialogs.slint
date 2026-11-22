@@ -1,7 +1,7 @@
 // Small windows: a line of text, managing job presets.
 
-import { Button, LineEdit, StandardListView, Palette } from "std-widgets.slint";
-import { T } from "widgets.slint";
+import { Button, LineEdit, StandardListView, Palette, ComboBox, CheckBox, ScrollView, TextEdit } from "std-widgets.slint";
+import { T, Hint, NumField, IntField, Row, Theme } from "widgets.slint";
 
 export component InputDialog inherits Window {
     in property <string> dlg-title;
@@ -80,6 +80,440 @@ export component PresetsDialog inherits Window {
             Button {
                 text: "↓";
                 clicked => { root.move(root.current, 1); }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Button {
+                text: T.t("close");
+                clicked => { root.close-dialog(); }
+            }
+        }
+    }
+}
+
+
+// Cover with spine: spine calculator, template, assembling the cover.
+export component CoverDialog inherits Window {
+    in-out property <float> w: 148;
+    in-out property <float> h: 210;
+    in-out property <float> pages: 64;
+    in-out property <int> paper: 0;
+    in property <[string]> papers;
+    in-out property <float> caliper: 0.1;
+    in-out property <float> hinge: 0;
+    in-out property <float> bleed: 3;
+    in property <string> result;
+    callback paper-chosen(int);
+    callback caliper-edited();
+    callback update();
+    callback save-template();
+    callback make-cover();
+    callback close-dialog();
+    title: T.t("cover_title");
+    width: 580px;
+    VerticalLayout {
+        padding: 16px;
+        spacing: 8px;
+        Text {
+            text: T.t("cover_intro");
+            wrap: word-wrap;
+        }
+        Row {
+            label: T.t("cover_size");
+            label-width: 170px;
+            NumField {
+                value <=> root.w;
+                minimum: 20;
+                step: 1;
+                edited => { root.update(); }
+            }
+            Text {
+                text: "×";
+                vertical-alignment: center;
+            }
+            NumField {
+                value <=> root.h;
+                minimum: 20;
+                step: 1;
+                edited => { root.update(); }
+            }
+        }
+        Row {
+            label: T.t("cover_pages");
+            label-width: 170px;
+            NumField {
+                value <=> root.pages;
+                minimum: 4;
+                maximum: 5000;
+                step: 2;
+                decimals: 0;
+                suffix: "";
+                edited => { root.update(); }
+            }
+        }
+        Row {
+            label: T.t("cover_paper");
+            label-width: 170px;
+            ComboBox {
+                model: root.papers;
+                current-index <=> root.paper;
+                selected => { root.paper-chosen(self.current-index); }
+            }
+        }
+        Row {
+            label: T.t("cover_caliper");
+            label-width: 170px;
+            NumField {
+                value <=> root.caliper;
+                minimum: 0.03;
+                maximum: 1;
+                step: 0.005;
+                decimals: 3;
+                edited => { root.caliper-edited(); }
+            }
+        }
+        Row {
+            label: T.t("cover_hinge");
+            label-width: 170px;
+            NumField {
+                value <=> root.hinge;
+                maximum: 20;
+                edited => { root.update(); }
+            }
+        }
+        Row {
+            label: T.t("cover_bleed");
+            label-width: 170px;
+            NumField {
+                value <=> root.bleed;
+                maximum: 10;
+                edited => { root.update(); }
+            }
+        }
+        Text {
+            text: root.result;
+            wrap: word-wrap;
+            font-weight: 600;
+        }
+        Hint { text: T.t("cover_caliper_tip") + " " + T.t("cover_check"); }
+        Text {
+            text: T.t("cover_step1");
+            font-weight: 700;
+        }
+        Hint { text: T.t("cover_step1_hint"); }
+        Button {
+            text: T.t("cover_save_tpl");
+            clicked => { root.save-template(); }
+        }
+        Text {
+            text: T.t("cover_step2");
+            font-weight: 700;
+        }
+        Hint { text: T.t("cover_make_hint"); }
+        Button {
+            text: T.t("cover_make");
+            clicked => { root.make-cover(); }
+        }
+        HorizontalLayout {
+            alignment: end;
+            Button {
+                text: T.t("close");
+                clicked => { root.close-dialog(); }
+            }
+        }
+    }
+}
+
+export struct SpotRow {
+    name: string,
+    usage: string,
+    cmyk: string,
+    print: string,
+    swatch: color,
+    aliases: string,
+}
+
+// Spot color library and the .ase export.
+export component SpotsDialog inherits Window {
+    in property <[SpotRow]> rows;
+    in-out property <int> current: 0;
+    callback copy-name(int);
+    callback save-ase();
+    callback close-dialog();
+    title: T.t("spots_title");
+    width: 760px;
+    height: 520px;
+    VerticalLayout {
+        padding: 14px;
+        spacing: 8px;
+        Text {
+            text: T.t("spots_intro");
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Text { text: T.t("spots_col_name"); font-weight: 700; width: 160px; }
+            Text { text: T.t("spots_col_use"); font-weight: 700; horizontal-stretch: 1; }
+            Text { text: T.t("spots_col_cmyk"); font-weight: 700; width: 120px; }
+            Text { text: T.t("spots_col_print"); font-weight: 700; width: 70px; }
+        }
+        ScrollView {
+            vertical-stretch: 1;
+            VerticalLayout {
+                for r[i] in root.rows: Rectangle {
+                    background: i == root.current ? Theme.accent.with-alpha(0.25) : transparent;
+                    border-radius: 3px;
+                    TouchArea {
+                        clicked => { root.current = i; }
+                        double-clicked => { root.copy-name(i); }
+                    }
+                    HorizontalLayout {
+                        padding: 4px;
+                        spacing: 8px;
+                        HorizontalLayout {
+                            width: 160px;
+                            spacing: 6px;
+                            Rectangle {
+                                width: 16px;
+                                height: 16px;
+                                background: r.swatch;
+                                border-width: 1px;
+                                border-color: Theme.panel-line;
+                            }
+                            Text { text: r.name; font-weight: 700; vertical-alignment: center; }
+                        }
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            Text { text: r.usage; wrap: word-wrap; }
+                            Text { text: r.aliases; color: Theme.hint; font-size: 11px; wrap: word-wrap; }
+                        }
+                        Text { text: r.cmyk; width: 120px; }
+                        Text { text: r.print; width: 70px; }
+                    }
+                }
+            }
+        }
+        Hint { text: T.t("spots_howto"); }
+        HorizontalLayout {
+            spacing: 8px;
+            Button {
+                text: T.t("spots_copy");
+                clicked => { root.copy-name(root.current); }
+            }
+            Button {
+                text: T.t("spots_save");
+                clicked => { root.save-ase(); }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Button {
+                text: T.t("close");
+                clicked => { root.close-dialog(); }
+            }
+        }
+    }
+}
+
+export struct Lesson {
+    title: string,
+    desc: string,
+    ok: bool,
+}
+
+// Help → Sample files: the lessons, opened with their preset.
+export component ExamplesDialog inherits Window {
+    in property <[Lesson]> lessons;
+    in property <bool> has-dir;
+    in-out property <int> current: 0;
+    callback open-lesson(int);
+    callback guide();
+    callback folder();
+    callback close-dialog();
+    title: T.t("ex_title");
+    width: 640px;
+    height: 520px;
+    VerticalLayout {
+        padding: 14px;
+        spacing: 8px;
+        Text {
+            text: T.t("ex_intro");
+            wrap: word-wrap;
+        }
+        ScrollView {
+            vertical-stretch: 1;
+            VerticalLayout {
+                spacing: 2px;
+                for l[i] in root.lessons: Rectangle {
+                    background: i == root.current ? Theme.accent.with-alpha(0.25) : transparent;
+                    border-radius: 3px;
+                    TouchArea {
+                        enabled: l.ok;
+                        clicked => { root.current = i; }
+                        double-clicked => { root.open-lesson(i); }
+                    }
+                    VerticalLayout {
+                        padding: 6px;
+                        Text {
+                            text: l.title;
+                            font-weight: 700;
+                            color: l.ok ? Palette.foreground : Theme.hint;
+                        }
+                        Text {
+                            text: l.desc;
+                            wrap: word-wrap;
+                            color: Theme.hint;
+                        }
+                    }
+                }
+            }
+        }
+        if !root.has-dir: Text {
+            text: T.t("ex_missing");
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Button {
+                text: T.t("ex_open");
+                primary: true;
+                enabled: root.has-dir;
+                clicked => { root.open-lesson(root.current); }
+            }
+            Button {
+                text: T.t("ex_guide");
+                clicked => { root.guide(); }
+            }
+            Button {
+                text: T.t("ex_folder");
+                enabled: root.has-dir;
+                clicked => { root.folder(); }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Button {
+                text: T.t("close");
+                clicked => { root.close-dialog(); }
+            }
+        }
+    }
+}
+
+// About: version, license, links.
+export component AboutDialog inherits Window {
+    in property <string> version;
+    in property <string> components;
+    callback link(string);
+    callback show-license();
+    callback show-notices();
+    callback close-dialog();
+    title: T.t("about_title");
+    width: 560px;
+    VerticalLayout {
+        padding: 18px;
+        spacing: 12px;
+        HorizontalLayout {
+            spacing: 18px;
+            Image {
+                source: @image-url("../assets/icon.png");
+                width: 96px;
+                height: 96px;
+            }
+            VerticalLayout {
+                spacing: 6px;
+                Text {
+                    text: "Imprimo";
+                    font-size: 26px;
+                    font-weight: 600;
+                }
+                Text { text: T.f("about_version", "v=" + root.version); }
+                Text {
+                    text: T.t("about_desc");
+                    wrap: word-wrap;
+                }
+                Text { text: "© Maxim Darák"; }
+                Text {
+                    text: T.t("about_credits");
+                    wrap: word-wrap;
+                }
+            }
+        }
+        Text {
+            text: T.f("about_license", "gpl=GNU GPL v3.0");
+            wrap: word-wrap;
+        }
+        Text {
+            text: T.t("about_commercial");
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Button {
+                text: "github.com/imprimo-imposition/imprimo";
+                clicked => { root.link("repo"); }
+            }
+            Button {
+                text: "ko-fi.com/imprimo";
+                clicked => { root.link("support"); }
+            }
+        }
+        Text {
+            text: root.components;
+            color: Theme.hint;
+            font-size: 11px;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Button {
+                text: T.t("about_show_license");
+                clicked => { root.show-license(); }
+            }
+            Button {
+                text: T.t("about_show_notices");
+                clicked => { root.show-notices(); }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Button {
+                text: T.t("close");
+                primary: true;
+                clicked => { root.close-dialog(); }
+            }
+        }
+    }
+}
+
+// A long read-only text (license, third-party notices) or the problem report.
+export component TextDialog inherits Window {
+    in property <string> dlg-title;
+    in property <string> intro;
+    in-out property <string> body;
+    in property <bool> editable;
+    in property <string> action1;
+    in property <string> action2;
+    callback act(int);
+    callback close-dialog();
+    title: root.dlg-title;
+    width: 720px;
+    height: 620px;
+    VerticalLayout {
+        padding: 12px;
+        spacing: 8px;
+        if root.intro != "": Text {
+            text: root.intro;
+            wrap: word-wrap;
+        }
+        TextEdit {
+            vertical-stretch: 1;
+            text <=> root.body;
+            read-only: !root.editable;
+            font-size: 12px;
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            if root.action1 != "": Button {
+                text: root.action1;
+                clicked => { root.act(1); }
+            }
+            if root.action2 != "": Button {
+                text: root.action2;
+                clicked => { root.act(2); }
             }
             Rectangle { horizontal-stretch: 1; }
             Button {

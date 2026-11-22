@@ -14,11 +14,12 @@ imprimo-core.workspace = true
 lopdf.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-slint = "1.19"
+slint = { version = "1.19", features = ["unstable-winit-030"] }
 pdfium-render = "0.9"
 tiny-skia = "0.11"
 rfd = "0.18"
 directories = "6"
+arboard = { version = "3", default-features = false }
 
 [build-dependencies]
 slint-build = "1.19"

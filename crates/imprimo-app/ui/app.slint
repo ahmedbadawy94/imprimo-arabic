@@ -3,9 +3,9 @@
 import { Button, CheckBox, ComboBox, LineEdit, ScrollView, Palette } from "std-widgets.slint";
 import { T, Theme, Hint, StepHeader, Section, Row, NumField, IntField, ToolBtn, CheckItem, CheckList } from "widgets.slint";
 
-import { InputDialog, PresetsDialog } from "dialogs.slint";
+import { InputDialog, PresetsDialog, CoverDialog, SpotsDialog, SpotRow, ExamplesDialog, Lesson, AboutDialog, TextDialog } from "dialogs.slint";
 
-export { T, Theme, CheckItem, InputDialog, PresetsDialog, Palette }
+export { T, Theme, CheckItem, InputDialog, PresetsDialog, CoverDialog, SpotsDialog, SpotRow, ExamplesDialog, Lesson, AboutDialog, TextDialog, Palette }
 
 // Every value of the panel; Rust turns it into imprimo_core::Settings.
 export struct Form {
@@ -546,7 +546,7 @@ export component AppWindow inherits Window {
                             edited(v) => { root.job-qty(i, v); }
                         }
                         ToolBtn {
-                            text: "✕";
+                            text: "×";
                             enabled: !j.main;
                             clicked => { root.job-remove(i); }
                         }
@@ -1010,7 +1010,7 @@ export component AppWindow inherits Window {
                             clicked => { root.crease-pick(); }
                         }
                         if root.st.crease-has-file: ToolBtn {
-                            text: "✕";
+                            text: "×";
                             clicked => { root.crease-clear(); }
                         }
                     }
@@ -1078,7 +1078,7 @@ export component AppWindow inherits Window {
                                     }
                                 }
                                 ToolBtn {
-                                    text: "✕";
+                                    text: "×";
                                     clicked => { root.layer-removed(i); }
                                 }
                             }

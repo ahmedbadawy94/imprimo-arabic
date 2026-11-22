@@ -2439,6 +2439,7 @@ checksum = "6e44b0a4eaa4c82f441d50a963f2d5f05a787240aeee097597033e72accfd22f"
 name = "imprimo-app"
 version = "0.8.1"
 dependencies = [
+ "arboard",
  "directories",
  "imprimo-core",
  "lopdf",
@@ -4429,6 +4430,7 @@ dependencies = [
  "const-field-offset",
  "i-slint-backend-linuxkms",
  "i-slint-backend-selector",
+ "i-slint-backend-winit",
  "i-slint-common",
  "i-slint-core",
  "i-slint-core-macros",

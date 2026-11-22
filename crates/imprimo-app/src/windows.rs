@@ -1,0 +1,529 @@
+//! Secondary windows: cover with spine, spot colors, sample lessons, about, report, updates.
+
+use std::path::{Path, PathBuf};
+
+use imprimo_core::cover::{caliper, crease_positions, num_txt, prepare, spine_width, write_template, PAPERS};
+use imprimo_core::i18n::{get_language, t, tf};
+use imprimo_core::spots::{ase_bytes, SPOTS};
+use imprimo_core::{APP_NAME, VERSION};
+use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+
+use crate::app::{strip_tags, with_app, REPO_URL, SUPPORT_URL, WEBSITE};
+use crate::{dialogs, open_path, AboutDialog, AppWindow, CoverDialog, ExamplesDialog, Lesson, SpotRow, SpotsDialog, TextDialog};
+
+fn ss(s: impl Into<SharedString>) -> SharedString {
+    s.into()
+}
+
+macro_rules! closer {
+    ($d:expr) => {{
+        let w = $d.as_weak();
+        move || {
+            if let Some(d) = w.upgrade() {
+                let _ = d.hide();
+            }
+        }
+    }};
+}
+
+// ---------------------------------------------------------------- cover
+
+pub fn cover(ui: &AppWindow) {
+    let Ok(d) = CoverDialog::new() else { return };
+    crate::install_tr!(d);
+    let (w, h, pages, bleed, last_dir) = with_app(|a| {
+        let (w, h, p) = a.plan_book_size(ui);
+        (w, h, p, ui.get_form().bleed as f64, a.last_dir.clone())
+    })
+    .unwrap_or((148.0, 210.0, 64, 3.0, String::new()));
+    let mut papers: Vec<SharedString> = PAPERS
+        .iter()
+        .map(|(key, g, v)| {
+            let bulk = imprimo_core::analyze::fmt_g(*v);
+            let bulk = if get_language() == "sk" { bulk.replace('.', ",") } else { bulk };
+            ss(tf(&format!("cover_paper_{key}"), &[("g", g), ("v", &bulk)]))
+        })
+        .collect();
+    papers.push(ss(t("cover_paper_custom")));
+    d.set_papers(ModelRc::new(VecModel::from(papers)));
+    d.set_w(((w * 10.0).round() / 10.0) as f32);
+    d.set_h(((h * 10.0).round() / 10.0) as f32);
+    d.set_pages((pages + pages % 2).max(4) as f32);
+    d.set_caliper(caliper(PAPERS[0].1, PAPERS[0].2) as f32);
+    d.set_bleed(bleed as f32);
+
+    let spine = |d: &CoverDialog| (spine_width(d.get_pages() as usize, d.get_caliper() as f64) * 10.0).round() / 10.0;
+    let update = move |d: &CoverDialog| {
+        let s = spine(d);
+        let (w, h, b) = (d.get_w() as f64, d.get_h() as f64, d.get_bleed() as f64);
+        let cw = 2.0 * w + s;
+        d.set_result(ss(strip_tags(&tf(
+            "cover_result",
+            &[("s", &num_txt(s)), ("w", &num_txt(cw)), ("h", &num_txt(h)), ("wb", &num_txt(cw + 2.0 * b)), ("hb", &num_txt(h + 2.0 * b))],
+        ))));
+    };
+    update(&d);
+    let dw = d.as_weak();
+    d.on_update(move || {
+        if let Some(d) = dw.upgrade() {
+            update(&d);
+        }
+    });
+    let dw = d.as_weak();
+    d.on_paper_chosen(move |i| {
+        let Some(d) = dw.upgrade() else { return };
+        if let Some((_, g, v)) = PAPERS.get(i as usize) {
+            d.set_caliper(caliper(*g, *v) as f32);
+        }
+        update(&d);
+    });
+    let dw = d.as_weak();
+    d.on_caliper_edited(move || {
+        let Some(d) = dw.upgrade() else { return };
+        if let Some((_, g, v)) = PAPERS.get(d.get_paper() as usize) {
+            if (caliper(*g, *v) as f32 - d.get_caliper()).abs() > 1e-6 {
+                d.set_paper(PAPERS.len() as i32); // custom
+            }
+        }
+        update(&d);
+    });
+    let dw = d.as_weak();
+    let dir = last_dir.clone();
+    d.on_save_template(move || {
+        let Some(d) = dw.upgrade() else { return };
+        let (w, h, s) = (d.get_w() as f64, d.get_h() as f64, spine(&d));
+        let name = tf("cover_tpl_file", &[("w", &num_txt(w)), ("h", &num_txt(h)), ("s", &num_txt(s))]);
+        let Some(p) = rfd::FileDialog::new()
+            .set_title(t("cover_save_tpl").trim_end_matches('…'))
+            .set_directory(&dir)
+            .set_file_name(&name)
+            .add_filter("PDF", &["pdf"])
+            .save_file()
+        else {
+            return;
+        };
+        let mut path = p.to_string_lossy().into_owned();
+        if !path.to_lowercase().ends_with(".pdf") {
+            path += ".pdf";
+        }
+        let info = tf(
+            "cover_tpl_info",
+            &[("w", &num_txt(w)), ("h", &num_txt(h)), ("s", &num_txt(s)), ("p", &(d.get_pages() as usize)), ("c", &format!("{:.3}", d.get_caliper()))],
+        );
+        match write_template(&path, w, h, s, d.get_bleed() as f64, d.get_hinge() as f64, &info) {
+            Ok(_) => dialogs::info(&tf("cover_saved_tpl", &[("path", &path)])),
+            Err(e) => dialogs::error(&tf("save_fail", &[("err", &e)])),
+        }
+    });
+    let (dw, uw) = (d.as_weak(), ui.as_weak());
+    d.on_make_cover(move || {
+        let (Some(d), Some(ui)) = (dw.upgrade(), uw.upgrade()) else { return };
+        let Some(src) = dialogs::open_pdf(&t("cover_open_title"), &last_dir) else { return };
+        let (w, h, s) = (d.get_w() as f64, d.get_h() as f64, spine(&d));
+        let res = match prepare(&src, w, h, s) {
+            Ok(r) => r,
+            Err(e) => {
+                dialogs::warn(&e.0);
+                return;
+            }
+        };
+        let mut notes = res.warnings.clone();
+        if res.blank_spine {
+            notes.push(tf("cover_joined", &[("name", &Path::new(&res.path).file_name().unwrap_or_default().to_string_lossy())]));
+            notes.push(t("cover_blank_spine"));
+        }
+        if !notes.is_empty() {
+            dialogs::info(&notes.join("\n\n"));
+        }
+        let pos = crease_positions(w, res.spine_mm, d.get_hinge() as f64);
+        let _ = d.hide();
+        with_app(|a| a.open_cover(&ui, &res.path, &pos, res.two_sided));
+    });
+    d.on_close_dialog(closer!(d));
+    let _ = d.show();
+}
+
+// ---------------------------------------------------------------- spot colors
+
+pub fn spots(last_dir: &str) {
+    let Ok(d) = SpotsDialog::new() else { return };
+    crate::install_tr!(d);
+    let rows: Vec<SpotRow> = SPOTS
+        .iter()
+        .map(|sp| {
+            let [c, m, y, k] = sp.cmyk.map(|v| v / 100.0);
+            let rgb = |x: f32| (((1.0 - x) * (1.0 - k)) * 255.0).round() as u8;
+            SpotRow {
+                name: ss(sp.name),
+                usage: ss(t(&format!("spot_use_{}", sp.kind))),
+                cmyk: ss(sp.cmyk.iter().map(|v| imprimo_core::analyze::fmt_g(*v as f64)).collect::<Vec<_>>().join(" / ")),
+                print: ss(if sp.technical { t("spots_no") } else { t("spots_yes") }),
+                swatch: slint::Color::from_rgb_u8(rgb(c), rgb(m), rgb(y)),
+                aliases: ss(tf("spots_aliases", &[("names", &sp.aliases.join(", "))])),
+            }
+        })
+        .collect();
+    d.set_rows(ModelRc::new(VecModel::from(rows)));
+    let dw = d.as_weak();
+    d.on_copy_name(move |i| {
+        let Some(d) = dw.upgrade() else { return };
+        if let Some(sp) = SPOTS.get(i as usize) {
+            if let Ok(mut cb) = arboard::Clipboard::new() {
+                let _ = cb.set_text(sp.name);
+            }
+            d.set_current(i);
+            dialogs::info(&tf("spots_copied", &[("name", &sp.name)]));
+        }
+    });
+    let dir = last_dir.to_string();
+    d.on_save_ase(move || {
+        let Some(p) = rfd::FileDialog::new()
+            .set_title(t("spots_save"))
+            .set_directory(&dir)
+            .set_file_name("Imprimo-spot-colors.ase")
+            .add_filter("Adobe Swatch Exchange", &["ase"])
+            .save_file()
+        else {
+            return;
+        };
+        let mut path = p.to_string_lossy().into_owned();
+        if !path.to_lowercase().ends_with(".ase") {
+            path += ".ase";
+        }
+        match std::fs::write(&path, ase_bytes(&SPOTS, None)) {
+            Ok(_) => dialogs::info(&tf("spots_saved", &[("path", &path)])),
+            Err(e) => dialogs::warn(&tf("save_fail", &[("err", &e)])),
+        }
+    });
+    d.on_close_dialog(closer!(d));
+    let _ = d.show();
+}
+
+// ---------------------------------------------------------------- sample lessons
+
+/// (lesson, main PDF, preset key)
+pub const LESSONS: [(&str, &str, &str); 11] = [
+    ("01", "01_vizitky_90x50_obojstranne.pdf", "preset_cards"),
+    ("02", "02_vizitka_bez_spadavky.pdf", "preset_cards_1s"),
+    ("03", "03_pozvanka_A5_na_polovicu.pdf", "preset_invite"),
+    ("04", "04_DL_skladacka_zavinovacia.pdf", "preset_dl"),
+    ("05", "05_brozura_A5_12_stran.pdf", "preset_booklet"),
+    ("06", "06_vstupenky_cut_and_stack.pdf", "preset_tickets"),
+    ("07", "07_vizitka_s_lakom.pdf", "preset_cards_1s"),
+    ("08", "08_chybne_pdf_na_preflight.pdf", ""),
+    ("09", "09_plagat_A2.pdf", "preset_poster"),
+    ("10", "10_vizitky_jana.pdf", "preset_gang_cards"),
+    ("11", "11_zbornik_A6_48_stran.pdf", "preset_signatures"),
+];
+
+/// examples/ next to the app (zip, .app Resources) or the Python checkout (development).
+pub fn examples_dir() -> Option<PathBuf> {
+    let mut dirs = vec![];
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(d) = exe.parent() {
+            dirs.push(d.join("examples"));
+            dirs.push(d.join("../Resources/examples"));
+            dirs.push(d.join("../examples"));
+        }
+    }
+    dirs.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../imprimo/examples"));
+    dirs.into_iter().find(|d| d.is_dir())
+}
+
+pub fn examples(ui: &AppWindow) {
+    let Ok(d) = ExamplesDialog::new() else { return };
+    crate::install_tr!(d);
+    let dir = examples_dir();
+    let lessons: Vec<Lesson> = LESSONS
+        .iter()
+        .map(|(num, pdf, _)| Lesson {
+            title: ss(format!("{num}  {}", t(&format!("ex_{num}")))),
+            desc: ss(t(&format!("ex_{num}_d"))),
+            ok: dir.as_ref().is_some_and(|d| d.join(pdf).is_file()),
+        })
+        .collect();
+    d.set_lessons(ModelRc::new(VecModel::from(lessons)));
+    d.set_has_dir(dir.is_some());
+    let (dw, uw, dir2) = (d.as_weak(), ui.as_weak(), dir.clone());
+    d.on_open_lesson(move |i| {
+        let (Some(d), Some(ui), Some(dir)) = (dw.upgrade(), uw.upgrade(), dir2.clone()) else { return };
+        let Some((_, pdf, preset)) = LESSONS.get(i as usize) else { return };
+        let _ = d.hide();
+        let path = dir.join(pdf).to_string_lossy().into_owned();
+        with_app(|a| {
+            a.open_file(&ui, &path);
+            if !preset.is_empty() && a.src.is_some() {
+                let idx = imprimo_core::presets::builtins().iter().position(|p| p.builtin == *preset);
+                if let Some(k) = idx {
+                    ui.set_job_index(k as i32 + 1);
+                    a.job_chosen(&ui, k as i32 + 1);
+                }
+            }
+        });
+    });
+    d.on_guide(|| {
+        let name = if get_language() == "sk" { "CITAJ-MA.md" } else { "README.md" };
+        open_path(&format!("{REPO_URL}/blob/main/examples/{name}"));
+    });
+    d.on_folder(move || {
+        if let Some(d) = &dir {
+            open_path(&d.to_string_lossy());
+        }
+    });
+    d.on_close_dialog(closer!(d));
+    let _ = d.show();
+}
+
+// ---------------------------------------------------------------- about, license
+
+pub fn component_versions() -> String {
+    let os = if cfg!(target_os = "macos") {
+        "macOS"
+    } else if cfg!(windows) {
+        "Windows"
+    } else {
+        "Linux"
+    };
+    format!("Rust · Slint 1.19 · lopdf 0.47 · PDFium (bblanchon chromium/8138) · {os} {}", std::env::consts::ARCH)
+}
+
+fn find_doc(names: &[&str]) -> Option<String> {
+    let mut dirs = vec![];
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(d) = exe.parent() {
+            dirs.push(d.to_path_buf());
+            dirs.push(d.join("../Resources"));
+            dirs.push(d.join(".."));
+        }
+    }
+    dirs.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
+    for d in dirs {
+        for n in names {
+            if let Ok(t) = std::fs::read_to_string(d.join(n)) {
+                return Some(t);
+            }
+        }
+    }
+    None
+}
+
+pub fn text_window(title: &str, intro: &str, body: &str, editable: bool, actions: (&str, &str), act: impl Fn(&TextDialog, i32) + 'static) {
+    let Ok(d) = TextDialog::new() else { return };
+    crate::install_tr!(d);
+    d.set_dlg_title(ss(title));
+    d.set_intro(ss(intro));
+    d.set_body(ss(body));
+    d.set_editable(editable);
+    d.set_action1(ss(actions.0));
+    d.set_action2(ss(actions.1));
+    let dw = d.as_weak();
+    d.on_act(move |i| {
+        if let Some(d) = dw.upgrade() {
+            act(&d, i);
+        }
+    });
+    d.on_close_dialog(closer!(d));
+    let _ = d.show();
+}
+
+pub fn license() {
+    match find_doc(&["LICENSE", "LICENSE.txt"]) {
+        Some(txt) => text_window(&t("about_show_license"), "", &txt, false, ("", ""), |_, _| {}),
+        None => open_path("https://www.gnu.org/licenses/gpl-3.0.html"),
+    }
+}
+
+pub fn notices() {
+    match find_doc(&["THIRD-PARTY-NOTICES.txt"]) {
+        Some(txt) => text_window(&t("about_show_notices"), "", &txt, false, ("", ""), |_, _| {}),
+        None => open_path(&format!("{REPO_URL}/blob/main/THIRD-PARTY-NOTICES.txt")),
+    }
+}
+
+pub fn about() {
+    let Ok(d) = AboutDialog::new() else { return };
+    crate::install_tr!(d);
+    d.set_version(ss(VERSION));
+    d.set_components(ss(component_versions()));
+    d.on_link(|which| open_path(if which == "repo" { REPO_URL } else { SUPPORT_URL }));
+    d.on_show_license(license);
+    d.on_show_notices(notices);
+    d.on_close_dialog(closer!(d));
+    let _ = d.show();
+}
+
+// ---------------------------------------------------------------- report a problem
+
+fn urlencode(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(b as char),
+            b' ' => out.push('+'),
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
+pub fn report(ui: &AppWindow) {
+    let info = with_app(|a| {
+        let mut lines = vec![format!("{APP_NAME} {VERSION} (Rust)"), format!("System: {}", std::env::consts::OS), component_versions()];
+        lines.push(format!("Language: {}", get_language()));
+        if let (Some(_), Some(prof)) = (&a.src, &a.profile) {
+            lines.push(format!("File: (name hidden) · {}", prof.pdfx.clone().or(prof.pdfa.clone()).unwrap_or("no PDF/X".into())));
+        }
+        let s = a.read_settings(ui);
+        lines.push(format!("Mode: {}", s.mode));
+        if let Some(p) = &a.plan {
+            lines.push(format!("Result: {}", p.summary(&s)));
+            if !p.warnings.is_empty() {
+                lines.push(format!("Warnings: {}", p.warnings.join(" | ")));
+            }
+        }
+        lines.join("\n")
+    })
+    .unwrap_or_default();
+    let body = format!("{}\n\n\n---\n{info}", t("report_what_ph"));
+    text_window(
+        &t("report_title"),
+        &strip_tags(&t("report_intro")),
+        &body,
+        true,
+        (&t("report_copy"), &t("report_github")),
+        move |d, i| {
+            let text = d.get_body().to_string();
+            if let Ok(mut cb) = arboard::Clipboard::new() {
+                let _ = cb.set_text(text.clone());
+            }
+            if i == 2 {
+                let (what, sys) = text.split_once("\n---\n").unwrap_or((&text, ""));
+                let title = what.lines().next().unwrap_or("").chars().take(80).collect::<String>();
+                let title = if title.trim().is_empty() { t("report_default_title") } else { title };
+                let url = format!(
+                    "{REPO_URL}/issues/new?template=bug_report.yml&title={}&description={}&system={}",
+                    urlencode(&title),
+                    urlencode(what.trim()),
+                    urlencode(&sys.chars().take(4000).collect::<String>())
+                );
+                open_path(&url);
+            }
+        },
+    );
+}
+
+// ---------------------------------------------------------------- updates
+
+pub const LATEST_URL: &str = "https://imprimo-imposition.github.io/imprimo/latest.json";
+
+fn version_tuple(v: &str) -> Vec<u32> {
+    v.trim().trim_start_matches('v').split('.').map(|p| p.chars().filter(|c| c.is_ascii_digit()).collect::<String>().parse().unwrap_or(0)).collect()
+}
+
+/// latest.json with the system curl (Windows 10/11, macOS and Linux have it) – one plain
+/// download of a small public file, nothing about the user is sent.
+fn fetch_latest() -> Result<serde_json::Value, String> {
+    let exe = if cfg!(windows) {
+        let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+        format!(r"{root}\System32\curl.exe")
+    } else {
+        "curl".into()
+    };
+    let mut cmd = std::process::Command::new(exe);
+    cmd.args(["-fsSL", "--max-time", "8", "-A", &format!("Imprimo/{VERSION}"), LATEST_URL]);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let out = cmd.output().map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+    }
+    serde_json::from_slice(&out.stdout).map_err(|e| e.to_string())
+}
+
+/// auto = at start, at most once a day, silent unless there is a newer version.
+pub fn check_updates(ui: &AppWindow, auto: bool) {
+    if auto {
+        let skip = with_app(|a| {
+            if !a.store.bool("updates/auto", true) {
+                return true;
+            }
+            let today = chrono_today();
+            if a.store.str("updates/last", "") == today {
+                return true;
+            }
+            a.store.set("updates/last", today);
+            false
+        })
+        .unwrap_or(true);
+        if skip {
+            return;
+        }
+    } else {
+        with_app(|a| a.status(ui, &t("upd_checking"), 5));
+    }
+    let uw = ui.as_weak();
+    std::thread::spawn(move || {
+        let res = fetch_latest();
+        let _ = slint::invoke_from_event_loop(move || {
+            let Some(_ui) = uw.upgrade() else { return };
+            update_result(res, auto);
+        });
+    });
+}
+
+fn chrono_today() -> String {
+    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    (secs / 86400).to_string()
+}
+
+fn update_result(res: Result<serde_json::Value, String>, auto: bool) {
+    let info = match res {
+        Ok(v) if v.get("version").is_some() => v,
+        Ok(_) | Err(_) => {
+            if !auto && dialogs::confirm(&t("upd_failed"), &t("upd_open_web"), &t("close")) {
+                open_path(WEBSITE);
+            }
+            return;
+        }
+    };
+    let latest = info["version"].as_str().unwrap_or("0").to_string();
+    if version_tuple(&latest) <= version_tuple(VERSION) {
+        if !auto {
+            dialogs::info(&tf("upd_current", &[("v", &VERSION)]));
+        }
+        return;
+    }
+    if auto && with_app(|a| a.store.str("updates/skipped", "") == latest).unwrap_or(false) {
+        return;
+    }
+    let lang = get_language();
+    let notes: Vec<String> = info["notes"][lang.as_str()]
+        .as_array()
+        .or(info["notes"]["en"].as_array())
+        .map(|a| a.iter().filter_map(|v| v.as_str().map(|s| format!("• {s}"))).collect())
+        .unwrap_or_default();
+    let key = if cfg!(windows) {
+        "win"
+    } else if cfg!(target_os = "macos") {
+        "mac"
+    } else {
+        "linux"
+    };
+    let url = info["downloads"][key].as_str().or(info["page"].as_str()).unwrap_or(WEBSITE).to_string();
+    let msg = format!(
+        "{}\n\n{}\n\n{}",
+        strip_tags(&tf("upd_new", &[("v", &latest), ("cur", &VERSION)])),
+        notes.join("\n"),
+        strip_tags(&t("upd_how"))
+    );
+    match dialogs::three(&msg, &t("upd_download"), &t("upd_later"), &if auto { t("upd_skip") } else { t("close") }) {
+        1 => open_path(&url),
+        0 if auto => {
+            with_app(|a| a.store.set("updates/skipped", latest.clone()));
+        }
+        _ => {}
+    }
+}

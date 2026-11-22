@@ -23,7 +23,7 @@ use imprimo_core::{ImposeError, APP_NAME, VERSION};
 use lopdf::{Dictionary, Document, Object};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
-use crate::preview::{Frame, Preview, PreviewSource, Reply, Request};
+use crate::preview::{Frame, Preview, PreviewSource, Reply, Request, Tags};
 use crate::store::Store;
 use crate::{AppWindow, CheckItem, FileLine, JobRow, LayerData, PickCell, Thumb};
 
@@ -1528,6 +1528,7 @@ impl App {
         let fill = (s.bleed_fill.clone(), mm(s.bleed.max(0.0)));
         let main_path = if self.gang_active { self.gang.as_ref()?.path.clone() } else { PathBuf::from(self.path.as_ref()?) };
         let infos = self.infos.clone()?;
+        let infos_len = infos.len();
         let mut sources = vec![];
         // the crease PDF is drawn as green guides, not as a layer
         let visible: Vec<&LayerEntry> = if self.gang_active {
@@ -1549,7 +1550,31 @@ impl App {
         for e in visible.iter().filter(|e| e.layer.position != "below") {
             sources.push(lsrc(e));
         }
-        Some(Frame { plan, settings: s, sources, guides: ui.get_guides(), filename: self.path.as_deref().map(basename).unwrap_or_default() })
+        let tags = ui.get_numbers().then(|| {
+            let blank = t("pn_blank");
+            let labels = (0..infos_len)
+                .map(|p| if self.gang_active { self.gang_job_of(p).map(gang_letter).unwrap_or((p + 1).to_string()) } else { (p + 1).to_string() })
+                .collect();
+            let jobs = (0..infos_len).map(|p| if self.gang_active { self.gang_job_of(p) } else { None }).collect();
+            let halves = self
+                .infos
+                .as_ref()
+                .map(|v| {
+                    v.iter()
+                        .map(|i| {
+                            if i.half.is_empty() {
+                                String::new()
+                            } else {
+                                let side = if i.half == "left" { t("pn_left") } else { t("pn_right") };
+                                tf("pn_half", &[("page", &(i.pdf_page + 1)), ("half", &side)])
+                            }
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            Tags { blank, labels, jobs, halves, dpr: ui.window().scale_factor() as f64 }
+        });
+        Some(Frame { plan, settings: s, sources, guides: ui.get_guides(), filename: self.path.as_deref().map(basename).unwrap_or_default(), tags })
     }
 
     pub fn render_current(&mut self, ui: &AppWindow) {

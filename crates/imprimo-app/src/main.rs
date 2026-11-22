@@ -4,10 +4,39 @@
 
 slint::include_modules!();
 
+
+/// Translations and number formatting for the texts of a window (every Slint window
+/// has its own copy of the `T` global).
+#[macro_export]
+macro_rules! install_tr {
+    ($w:expr) => {{
+        let tr = $w.global::<$crate::T>();
+        tr.on_tr(|_rev, key| $crate::app::strip_tags(&imprimo_core::i18n::t(&key)).into());
+        tr.on_trf(|_rev, key, params| {
+            let pairs: Vec<(String, String)> =
+                params.split('|').filter_map(|p| p.split_once('=').map(|(a, b)| (a.to_string(), b.to_string()))).collect();
+            let refs: Vec<(&str, &dyn std::fmt::Display)> = pairs.iter().map(|(a, b)| (a.as_str(), b as &dyn std::fmt::Display)).collect();
+            $crate::app::strip_tags(&imprimo_core::i18n::tf(&key, &refs)).into()
+        });
+        tr.on_fmt_num(|v, dec, comma| {
+            let s = format!("{:.*}", dec.max(0) as usize, v);
+            if comma { s.replace('.', ",").into() } else { s.into() }
+        });
+        tr.on_parse_num(|text, fallback| {
+            let s: String = text.trim().replace(',', ".").chars().take_while(|c| c.is_ascii_digit() || *c == '.' || *c == '-').collect();
+            s.parse::<f32>().unwrap_or(fallback)
+        });
+        tr.set_decimal_comma(imprimo_core::i18n::get_language() == "sk");
+        // texts evaluated before the callbacks existed are evaluated again
+        tr.set_rev(tr.get_rev() + 1);
+    }};
+}
+
 mod app;
 mod dialogs;
 mod preview;
 mod store;
+mod windows;
 
 use app::{with_app, App, APP};
 use imprimo_core::i18n::{self, t};
@@ -35,25 +64,7 @@ pub fn open_path(path: &str) {
 fn main() -> Result<(), slint::PlatformError> {
     let ui = AppWindow::new()?;
 
-    // translations for the .slint texts
-    let tr = ui.global::<T>();
-    tr.on_tr(|_rev, key| i18n::t(&key).into());
-    tr.on_trf(|_rev, key, params| {
-        let pairs: Vec<(String, String)> = params
-            .split('|')
-            .filter_map(|p| p.split_once('=').map(|(a, b)| (a.to_string(), b.to_string())))
-            .collect();
-        let refs: Vec<(&str, &dyn std::fmt::Display)> = pairs.iter().map(|(a, b)| (a.as_str(), b as &dyn std::fmt::Display)).collect();
-        app::strip_tags(&i18n::tf(&key, &refs)).into()
-    });
-    tr.on_fmt_num(|v, dec, comma| {
-        let s = format!("{:.*}", dec.max(0) as usize, v);
-        if comma { s.replace('.', ",").into() } else { s.into() }
-    });
-    tr.on_parse_num(|text, fallback| {
-        let s: String = text.trim().replace(',', ".").chars().take_while(|c| c.is_ascii_digit() || *c == '.' || *c == '-').collect();
-        s.parse::<f32>().unwrap_or(fallback)
-    });
+    install_tr!(ui);
 
     let app = App::new(&ui);
     APP.with(|a| *a.borrow_mut() = Some(app));
@@ -217,36 +228,31 @@ fn main() -> Result<(), slint::PlatformError> {
     });
     on!(on_show_about, |ui, a| {
         let _ = (&ui, &a);
-        dialogs::info(&format!(
-            "{} {}\n\n{}",
-            imprimo_core::APP_NAME,
-            imprimo_core::VERSION,
-            app::strip_tags(&t("about_text"))
-        ));
+        windows::about()
     });
     on!(on_license, |ui, a| {
         let _ = (&ui, &a);
-        open_path("https://www.gnu.org/licenses/gpl-3.0.html")
+        windows::license()
     });
     on!(on_check_updates, |ui, a| {
-        let _ = (&ui, &a);
-        open_path(app::WEBSITE)
+        let _ = &a;
+        windows::check_updates(&ui, false)
     });
     on!(on_report, |ui, a| {
-        let _ = (&ui, &a);
-        open_path(&format!("{}/issues", app::REPO_URL))
+        let _ = &a;
+        windows::report(&ui)
     });
     on!(on_examples, |ui, a| {
-        let _ = (&ui, &a);
-        open_path(&format!("{}/tree/main/examples", app::REPO_URL))
+        let _ = &a;
+        windows::examples(&ui)
     });
     on!(on_cover, |ui, a| {
-        let _ = (&ui, &a);
-        dialogs::info(&t("cover_action"))
+        let _ = &a;
+        windows::cover(&ui)
     });
     on!(on_spots, |ui, a| {
-        let _ = (&ui, &a);
-        dialogs::info(&t("spots_action"))
+        let _ = &ui;
+        windows::spots(&a.last_dir.clone())
     });
 
     // the theme menu shows the stored choice
@@ -265,6 +271,57 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     } else {
         with_app(|a| a.refresh(&ui));
+    }
+
+    // PDFs dropped anywhere on the window (several files come one event each)
+    {
+        use slint::winit_030::{winit, WinitWindowAccessor};
+        let dropped: std::rc::Rc<std::cell::RefCell<Vec<String>>> = Default::default();
+        let w = ui.as_weak();
+        ui.window().on_winit_window_event(move |_win, ev| {
+            if let winit::event::WindowEvent::DroppedFile(p) = ev {
+                let first = dropped.borrow().is_empty();
+                dropped.borrow_mut().push(p.to_string_lossy().into_owned());
+                if first {
+                    let (w, dropped) = (w.clone(), dropped.clone());
+                    // open after the drop returns, so Finder is not kept waiting
+                    slint::Timer::single_shot(std::time::Duration::from_millis(60), move || {
+                        let paths = std::mem::take(&mut *dropped.borrow_mut());
+                        if let Some(ui) = w.upgrade() {
+                            with_app(|a| a.drop_files(&ui, paths));
+                        }
+                    });
+                }
+            }
+            slint::winit_030::EventResult::Propagate
+        });
+    }
+
+    // development: open a window at start for screenshots (tools/shot.sh)
+    #[cfg(debug_assertions)]
+    if let Ok(which) = std::env::var("IMPRIMO_DEBUG_WINDOW") {
+        let w = ui.as_weak();
+        slint::Timer::single_shot(std::time::Duration::from_millis(1500), move || {
+            let Some(ui) = w.upgrade() else { return };
+            match which.as_str() {
+                "cover" => windows::cover(&ui),
+                "spots" => windows::spots(""),
+                "examples" => windows::examples(&ui),
+                "about" => windows::about(),
+                "report" => windows::report(&ui),
+                _ => {}
+            }
+        });
+    }
+
+    // a newer version? (at most once a day, silent otherwise)
+    {
+        let w = ui.as_weak();
+        slint::Timer::single_shot(std::time::Duration::from_secs(4), move || {
+            if let Some(ui) = w.upgrade() {
+                windows::check_updates(&ui, true);
+            }
+        });
     }
 
     ui.window().on_close_requested({
@@ -286,6 +343,7 @@ fn main() -> Result<(), slint::PlatformError> {
 /// A small window asking for one line of text.
 fn ask_text(title: &str, prompt: &str, value: &str, done: impl Fn(String) + 'static) {
     let Ok(d) = InputDialog::new() else { return };
+    install_tr!(d);
     d.set_dlg_title(title.into());
     d.set_prompt(prompt.into());
     d.set_value(value.into());
@@ -308,6 +366,7 @@ fn ask_text(title: &str, prompt: &str, value: &str, done: impl Fn(String) + 'sta
 /// Rename, delete and reorder the user's job presets.
 fn manage_presets(ui: &AppWindow, a: &mut app::App) {
     let Ok(d) = PresetsDialog::new() else { return };
+    install_tr!(d);
         let refill = |d: &PresetsDialog, a: &app::App, sel: i32| {
         let names = preset_items(a);
         let n = names.len() as i32;

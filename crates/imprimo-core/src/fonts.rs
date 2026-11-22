@@ -105,3 +105,26 @@ mod tests {
         assert_eq!(encode("90×50 – ľ"), b"90x50 \x96 l".to_vec());
     }
 }
+
+/// Width of a text set in the slug font at `size` pt (cp1252, as `encode` writes it).
+pub fn text_width(text: &str, size: f64) -> f64 {
+    static W: std::sync::OnceLock<Vec<i64>> = std::sync::OnceLock::new();
+    let widths = W.get_or_init(|| {
+        serde_json::from_str::<Metrics>(include_str!("../assets/slug-font.json")).map(|m| m.widths).unwrap_or_default()
+    });
+    let mut w = 0i64;
+    let enc = encode(text);
+    let mut i = 0;
+    while i < enc.len() {
+        let mut b = enc[i];
+        if b == b'\\' && i + 1 < enc.len() {
+            i += 1;
+            b = enc[i];
+        }
+        if b >= 32 {
+            w += widths.get((b - 32) as usize).copied().unwrap_or(500);
+        }
+        i += 1;
+    }
+    w as f64 * size / 1000.0
+}

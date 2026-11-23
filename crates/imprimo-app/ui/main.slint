@@ -370,6 +370,10 @@ export component AppWindow inherits Window {
     callback open-recent(int);
     callback clear-recent();
     callback save();
+    callback open-project();
+    callback save-project();
+    callback save-project-as();
+    callback package-project();
     callback quit-app();
     callback job-chosen(int);
     callback job-save();
@@ -517,7 +521,13 @@ export component AppWindow inherits Window {
                     title: T.t("file_menu");
                     entries: [
                     { title: T.t("open_action"), enabled: true, checked: false, separator: false },
+                    { title: T.t("proj_open"), enabled: true, checked: false, separator: false },
                     { title: T.t("wiz_action"), enabled: true, checked: false, separator: false },
+                    { title: "", enabled: false, checked: false, separator: true },
+                    { title: T.t("proj_save"), enabled: root.file-lines.length > 0, checked: false, separator: false },
+                    { title: T.t("proj_save_as"), enabled: root.file-lines.length > 0, checked: false, separator: false },
+                    { title: T.t("proj_pack"), enabled: root.file-lines.length > 0, checked: false, separator: false },
+                    { title: "", enabled: false, checked: false, separator: true },
                     { title: T.t("save_action"), enabled: root.can-save, checked: false, separator: false },
                     { title: "", enabled: false, checked: false, separator: true },
                     { title: T.t("recent_clear"), enabled: root.recent.length > 0, checked: false, separator: false },
@@ -526,10 +536,14 @@ export component AppWindow inherits Window {
                     ];
                     activated(i) => {
                         if i == 0 { root.open-file(); }
-                        else if i == 1 { root.open-wizard(); }
-                        else if i == 2 { root.save(); }
-                        else if i == 4 { root.clear-recent(); }
-                        else if i == 6 { root.quit-app(); }
+                        else if i == 1 { root.open-project(); }
+                        else if i == 2 { root.open-wizard(); }
+                        else if i == 4 { root.save-project(); }
+                        else if i == 5 { root.save-project-as(); }
+                        else if i == 6 { root.package-project(); }
+                        else if i == 8 { root.save(); }
+                        else if i == 10 { root.clear-recent(); }
+                        else if i == 12 { root.quit-app(); }
                     }
                 }
                 DropMenu {

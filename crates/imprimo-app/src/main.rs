@@ -170,7 +170,7 @@ fn main() -> Result<(), slint::PlatformError> {
     });
     on!(on_open_recent, |ui, a, i: i32| {
         if let Some(p) = a.recent().get(i as usize).cloned() {
-            a.open_file(&ui, &p);
+            a.open_any(&ui, &p);
         }
     });
     on!(on_clear_recent, |ui, a| {
@@ -179,10 +179,33 @@ fn main() -> Result<(), slint::PlatformError> {
     });
     on!(on_save, |ui, a| a.save(&ui));
     on!(on_quit_app, |ui, a| {
+        if !a.may_close(&ui) {
+            return;
+        }
         a.store_settings(&ui);
         a.cleanup();
         let _ = slint::quit_event_loop();
     });
+    on!(on_open_project, |ui, a| {
+        let Some(p) = rfd::FileDialog::new()
+            .set_title(t("proj_open").trim_end_matches('…'))
+            .set_directory(&a.last_dir)
+            .add_filter(t("proj_filter"), &["imprimo"])
+            .pick_file()
+        else {
+            return;
+        };
+        if a.may_close(&ui) {
+            a.open_project(&ui, &p.to_string_lossy());
+        }
+    });
+    on!(on_save_project, |ui, a| {
+        a.save_project(&ui, false);
+    });
+    on!(on_save_project_as, |ui, a| {
+        a.save_project(&ui, true);
+    });
+    on!(on_package_project, |ui, a| a.package_project(&ui));
     on!(on_job_chosen, |ui, a, i: i32| a.job_chosen(&ui, i));
     on!(on_job_save, |ui, a| {
         let suggest = a.current_user_preset_name(&ui);
@@ -554,7 +577,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let w = ui.as_weak();
         slint::Timer::single_shot(std::time::Duration::from_millis(50), move || {
             if let Some(ui) = w.upgrade() {
-                with_app(|a| a.open_file(&ui, &p));
+                with_app(|a| a.open_any(&ui, &p));
             }
         });
     } else {
@@ -679,6 +702,12 @@ fn main() -> Result<(), slint::PlatformError> {
                 "settings" => ui.global::<SettingsDlg>().set_open(true),
                 "welcome" => ui.global::<WelcomeDlg>().set_open(true),
                 "hot" => ui.global::<HotDlg>().set_open(true),
+                // IMPRIMO_DEBUG_PROJECT=/path/x.imprimo: save the current job as a project
+                "saveproject" => {
+                    if let Ok(p) = std::env::var("IMPRIMO_DEBUG_PROJECT") {
+                        with_app(|a| a.write_project(&ui, std::path::Path::new(&p)));
+                    }
+                }
                 // IMPRIMO_DEBUG_EDITS="1,rot,dup": select page 1 (0-based logical), then the ops
                 "edits" => {
                     let spec = std::env::var("IMPRIMO_DEBUG_EDITS").unwrap_or_default();
@@ -689,6 +718,9 @@ fn main() -> Result<(), slint::PlatformError> {
                                 Err(_) if part == "append" => a.append_pdfs(&ui, vec![a.path.clone().unwrap_or_default()]),
                                 Err(_) => a.page_edit(&ui, part),
                             }
+                        }
+                        if let Ok(p) = std::env::var("IMPRIMO_DEBUG_PROJECT") {
+                            a.write_project(&ui, std::path::Path::new(&p));
                         }
                     });
                 }
@@ -796,6 +828,9 @@ fn main() -> Result<(), slint::PlatformError> {
         let w = ui.as_weak();
         move || {
             if let Some(ui) = w.upgrade() {
+                if with_app(|a| a.may_close(&ui)) == Some(false) {
+                    return slint::CloseRequestResponse::KeepWindowShown;
+                }
                 with_app(|a| {
                     let sz = ui.window().size().to_logical(ui.window().scale_factor());
                     a.store.set("window_w", sz.width as f64);

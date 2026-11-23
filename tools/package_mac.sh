@@ -47,6 +47,12 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>CFBundleTypeRole</key><string>Viewer</string>
     <key>LSHandlerRank</key><string>Alternate</string>
     <key>LSItemContentTypes</key><array><string>com.adobe.pdf</string></array>
+  </dict><dict>
+    <key>CFBundleTypeName</key><string>Imprimo project</string>
+    <key>CFBundleTypeRole</key><string>Editor</string>
+    <key>LSHandlerRank</key><string>Owner</string>
+    <key>CFBundleTypeExtensions</key><array><string>imprimo</string></array>
+    <key>CFBundleTypeIconFile</key><string>imprimo.icns</string>
   </dict></array>
   <key>NSHumanReadableCopyright</key><string>© Maxim Darák</string>
   <key>NSRequiresAquaSystemAppearance</key><false/>

@@ -8,6 +8,11 @@
                 activated => { root.open-file(); }
             }
             MenuItem {
+                title: T.t("proj_open");
+                shortcut: @keys(Control + Shift + O);
+                activated => { root.open-project(); }
+            }
+            MenuItem {
                 title: T.t("wiz_action");
                 activated => { root.open-wizard(); }
             }
@@ -25,9 +30,28 @@
                 }
             }
             MenuSeparator { }
+            MenuSeparator { }
+            MenuItem {
+                title: T.t("proj_save");
+                shortcut: @keys(Control + S);
+                enabled: root.file-lines.length > 0;
+                activated => { root.save-project(); }
+            }
+            MenuItem {
+                title: T.t("proj_save_as");
+                shortcut: @keys(Control + Shift + S);
+                enabled: root.file-lines.length > 0;
+                activated => { root.save-project-as(); }
+            }
+            MenuItem {
+                title: T.t("proj_pack");
+                enabled: root.file-lines.length > 0;
+                activated => { root.package-project(); }
+            }
+            MenuSeparator { }
             MenuItem {
                 title: T.t("save_action");
-                shortcut: @keys(Control + S);
+                shortcut: @keys(Control + E);
                 enabled: root.can-save;
                 activated => { root.save(); }
             }

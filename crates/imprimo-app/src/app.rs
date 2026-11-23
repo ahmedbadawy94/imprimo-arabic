@@ -1,7 +1,7 @@
 //! Main window logic (the Python MainWindow): panel ↔ Settings, plan, preview, saving.
 
 use std::cell::RefCell;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -104,6 +104,7 @@ pub struct App {
     /// page edits: the PDF as opened, appended PDFs, the page list and its file for pdfium
     base: Option<Arc<Document>>,
     extra_docs: Vec<Arc<Document>>,
+    extra_paths: Vec<String>,
     edits: Option<Vec<imprimo_core::pages::PageSrc>>,
     edit_path: Option<PathBuf>,
     page_sel: BTreeSet<usize>, // selected pages (of the imposed PDF, 0-based)
@@ -132,6 +133,8 @@ pub struct App {
     pages_model: Rc<VecModel<Thumb>>,
     pages_for: usize, // the infos the page thumbnails show (pointer)
     pub hot: Option<crate::hotfolder::HotFolder>,
+    pub project: Option<PathBuf>,
+    pub dirty: bool,
     pub batch: Vec<PathBuf>,
     batch_cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
     sides: Vec<Thumb>, // left panel, Sheets tab
@@ -177,6 +180,7 @@ impl App {
             infos_key: None,
             base: None,
             extra_docs: vec![],
+            extra_paths: vec![],
             edits: None,
             edit_path: None,
             page_sel: BTreeSet::new(),
@@ -199,6 +203,8 @@ impl App {
             pages_model: Rc::new(VecModel::default()),
             pages_for: 0,
             hot: None,
+            project: None,
+            dirty: false,
             batch: vec![],
             batch_cancel: None,
             sides: vec![],
@@ -594,6 +600,7 @@ impl App {
         if self.loading {
             return;
         }
+        self.set_dirty(ui, true);
         self.update_visibility(ui);
         self.sync_job(ui);
         let weak = self.ui.clone();
@@ -842,6 +849,9 @@ impl App {
         self.src = Some(doc.clone());
         self.base = Some(doc.clone());
         self.extra_docs.clear();
+        self.extra_paths.clear();
+        self.project = None;
+        self.dirty = false;
         self.edits = None;
         self.page_sel.clear();
         ui.set_pages_edited(false);
@@ -2249,6 +2259,281 @@ impl App {
         }
     }
 
+    // ------------------------------------------------------------ project
+
+    pub fn set_dirty(&mut self, ui: &AppWindow, dirty: bool) {
+        self.dirty = dirty && self.src.is_some();
+        let name = self.project.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned());
+        let mut title = format!("{APP_NAME} {VERSION}");
+        if let Some(n) = name {
+            title = format!("{title} — {n}");
+        }
+        if self.dirty && self.project.is_some() {
+            title.push_str(" •");
+        }
+        ui.set_app_title(ss(title));
+    }
+
+    fn file_ref(p: &str, dir: &Path) -> serde_json::Value {
+        let abs = std::fs::canonicalize(p).map(|x| x.to_string_lossy().into_owned()).unwrap_or_else(|_| p.to_string());
+        let rel = pathdiff(Path::new(&abs), dir).unwrap_or_default();
+        serde_json::json!({ "path": abs, "rel": rel })
+    }
+
+    /// The job as JSON: PDFs (absolute and relative to the project), page edits, layers,
+    /// gang jobs, settings and the sheet.
+    fn project_json(&self, ui: &AppWindow, dir: &Path, rename: &dyn Fn(&str) -> String) -> Option<serde_json::Value> {
+        let src = self.path.clone()?;
+        let s = self.read_settings(ui);
+        let fr = |p: &str| Self::file_ref(&rename(p), dir);
+        let jobs: Vec<serde_json::Value> = self.jobs.iter().map(|j| serde_json::json!({ "file": fr(&j.path), "qty": j.qty, "main": j.main })).collect();
+        let layers: Vec<serde_json::Value> = self
+            .layers
+            .iter()
+            .map(|e| {
+                let mut l = e.layer.clone();
+                l.path = String::new();
+                serde_json::json!({ "file": fr(&e.layer.path), "layer": l })
+            })
+            .collect();
+        Some(serde_json::json!({
+            "format": "imprimo-project",
+            "version": 1,
+            "app": format!("{APP_NAME} {VERSION}"),
+            "source": fr(&src),
+            "appended": self.extra_paths.iter().map(|p| fr(p)).collect::<Vec<_>>(),
+            "edits": self.edits,
+            "settings": serde_json::to_value(&s).unwrap_or_default(),
+            "sheet_key": self.sheet_key(ui),
+            "layers": layers,
+            "jobs": jobs,
+        }))
+    }
+
+    /// Save (as): asks for a file when there is none yet. False when cancelled or failed.
+    pub fn save_project(&mut self, ui: &AppWindow, ask: bool) -> bool {
+        if self.src.is_none() {
+            crate::dialogs::info(&t("proj_no_file"));
+            return false;
+        }
+        let path = match (&self.project, ask) {
+            (Some(p), false) => p.clone(),
+            _ => {
+                let stem = self.path.as_deref().map(|p| Path::new(p).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()).unwrap_or_default();
+                let Some(p) = rfd::FileDialog::new()
+                    .set_title(t("proj_save_as").trim_end_matches('…'))
+                    .set_directory(&self.last_dir)
+                    .set_file_name(format!("{stem}.imprimo"))
+                    .add_filter(t("proj_filter"), &["imprimo"])
+                    .save_file()
+                else {
+                    return false;
+                };
+                if p.extension().is_none() { p.with_extension("imprimo") } else { p }
+            }
+        };
+        self.write_project(ui, &path)
+    }
+
+    pub fn write_project(&mut self, ui: &AppWindow, path: &Path) -> bool {
+        let path = path.to_path_buf();
+        let dir = path.parent().map(|d| d.to_path_buf()).unwrap_or_default();
+        let Some(v) = self.project_json(ui, &dir, &|p| p.to_string()) else { return false };
+        match std::fs::write(&path, serde_json::to_string_pretty(&v).unwrap_or_default()) {
+            Ok(_) => {
+                self.project = Some(path.clone());
+                self.add_recent(&path.to_string_lossy());
+                self.fill_recent(ui);
+                self.set_dirty(ui, false);
+                self.status(ui, &tf("proj_saved", &[("name", &basename(&path.to_string_lossy()))]), 6);
+                true
+            }
+            Err(e) => {
+                crate::dialogs::error(&tf("save_fail", &[("err", &e.to_string())]));
+                false
+            }
+        }
+    }
+
+    /// A folder with the project and copies of all its PDFs.
+    pub fn package_project(&mut self, ui: &AppWindow) {
+        let Some(src) = self.path.clone() else {
+            crate::dialogs::info(&t("proj_no_file"));
+            return;
+        };
+        let Some(parent) = rfd::FileDialog::new().set_title(t("proj_pack_choose")).set_directory(&self.last_dir).pick_folder() else { return };
+        let stem = self
+            .project
+            .as_ref()
+            .and_then(|p| p.file_stem())
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_else(|| Path::new(&src).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default());
+        let dir = crate::hotfolder::free_name(&parent, &stem, "");
+        if let Err(e) = std::fs::create_dir_all(&dir) {
+            crate::dialogs::error(&tf("save_fail", &[("err", &e.to_string())]));
+            return;
+        }
+        let mut all: Vec<String> = vec![src.clone()];
+        all.extend(self.extra_paths.iter().cloned());
+        all.extend(self.layers.iter().map(|e| e.layer.path.clone()));
+        all.extend(self.jobs.iter().map(|j| j.path.clone()));
+        let mut copies: HashMap<String, String> = HashMap::new();
+        for p in all {
+            if copies.contains_key(&p) {
+                continue;
+            }
+            let name = Path::new(&p).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let (st, ext) = name.rsplit_once('.').map(|(a, b)| (a.to_string(), format!(".{b}"))).unwrap_or((name.clone(), String::new()));
+            let target = crate::hotfolder::free_name(&dir, &st, &ext);
+            if let Err(e) = std::fs::copy(&p, &target) {
+                crate::dialogs::error(&tf("save_fail", &[("err", &format!("{name}: {e}"))]));
+                return;
+            }
+            copies.insert(p, target.to_string_lossy().into_owned());
+        }
+        let rename = |p: &str| copies.get(p).cloned().unwrap_or_else(|| p.to_string());
+        let Some(v) = self.project_json(ui, &dir, &rename) else { return };
+        let path = dir.join(format!("{stem}.imprimo"));
+        if let Err(e) = std::fs::write(&path, serde_json::to_string_pretty(&v).unwrap_or_default()) {
+            crate::dialogs::error(&tf("save_fail", &[("err", &e.to_string())]));
+            return;
+        }
+        crate::dialogs::info(&tf("proj_packed", &[("path", &dir.to_string_lossy())]));
+        crate::open_path(&dir.to_string_lossy());
+    }
+
+    /// Opens a project; PDFs that moved are looked for next to the project and in the
+    /// folders where the others were found, the main one can be found by hand.
+    pub fn open_project(&mut self, ui: &AppWindow, path: &str) {
+        let v: serde_json::Value = match std::fs::read_to_string(path).map_err(|e| e.to_string()).and_then(|t| serde_json::from_str::<serde_json::Value>(&t).map_err(|e| e.to_string())) {
+            Ok(v) if v.get("format").and_then(|f| f.as_str()) == Some("imprimo-project") => v,
+            Ok(_) => {
+                crate::dialogs::warn(&tf("proj_bad", &[("err", &"format")]));
+                return;
+            }
+            Err(e) => {
+                crate::dialogs::warn(&tf("proj_bad", &[("err", &e)]));
+                return;
+            }
+        };
+        let dir = Path::new(path).parent().map(|d| d.to_path_buf()).unwrap_or_default();
+        let mut search: Vec<PathBuf> = vec![dir.clone()];
+        let resolve = |f: &serde_json::Value, search: &[PathBuf]| -> Option<String> {
+            let abs = f.get("path").and_then(|x| x.as_str()).unwrap_or("");
+            if !abs.is_empty() && Path::new(abs).is_file() {
+                return Some(abs.to_string());
+            }
+            let rel = f.get("rel").and_then(|x| x.as_str()).unwrap_or("");
+            if !rel.is_empty() && dir.join(rel).is_file() {
+                return Some(dir.join(rel).to_string_lossy().into_owned());
+            }
+            let name = Path::new(abs).file_name()?;
+            search.iter().map(|d| d.join(name)).find(|p| p.is_file()).map(|p| p.to_string_lossy().into_owned())
+        };
+        let name_of = |f: &serde_json::Value| Path::new(f.get("path").and_then(|x| x.as_str()).unwrap_or("?")).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let srcref = v.get("source").cloned().unwrap_or_default();
+        let src = match resolve(&srcref, &search) {
+            Some(p) => p,
+            None => {
+                if !crate::dialogs::confirm(&tf("proj_missing", &[("name", &name_of(&srcref))]), &t("proj_find"), &t("proj_skip")) {
+                    return;
+                }
+                let Some(p) = crate::dialogs::open_pdf(&t("proj_find"), &dir.to_string_lossy()) else { return };
+                p
+            }
+        };
+        if let Some(d) = Path::new(&src).parent() {
+            search.push(d.to_path_buf());
+        }
+        let mut skipped: Vec<String> = vec![];
+        self.loading = true;
+        self.open_file(ui, &src);
+        self.loading = false;
+        if self.src.is_none() {
+            return;
+        }
+        // settings first (they decide how the edits and layers are analyzed)
+        if let Ok(s) = serde_json::from_value::<Settings>(v.get("settings").cloned().unwrap_or_default()) {
+            let key = v.get("sheet_key").and_then(|k| k.as_str()).unwrap_or("").to_string();
+            self.apply_settings(ui, &s, if key.is_empty() { None } else { Some(&key) });
+        }
+        // appended PDFs and page edits
+        let mut ok_extra = true;
+        for f in v.get("appended").and_then(|a| a.as_array()).cloned().unwrap_or_default() {
+            match resolve(&f, &search).and_then(|p| open_pdf(&p).ok().map(|d| (p, d))) {
+                Some((p, d)) => {
+                    self.extra_docs.push(Arc::new(d));
+                    self.extra_paths.push(p);
+                }
+                None => {
+                    ok_extra = false;
+                    skipped.push(name_of(&f));
+                }
+            }
+        }
+        if let Some(list) = v.get("edits").filter(|e| !e.is_null()).and_then(|e| serde_json::from_value::<Vec<imprimo_core::pages::PageSrc>>(e.clone()).ok()) {
+            let n = self.extra_docs.len();
+            let list: Vec<_> = list
+                .into_iter()
+                .filter(|p| match p {
+                    imprimo_core::pages::PageSrc::Page { doc, .. } | imprimo_core::pages::PageSrc::Blank { doc, .. } => doc <= &n,
+                })
+                .collect();
+            if ok_extra || !list.is_empty() {
+                self.edits = Some(list);
+                self.apply_edits(ui);
+            }
+        }
+        // layers
+        for l in v.get("layers").and_then(|a| a.as_array()).cloned().unwrap_or_default() {
+            let f = l.get("file").cloned().unwrap_or_default();
+            let Some(p) = resolve(&f, &search) else {
+                skipped.push(name_of(&f));
+                continue;
+            };
+            let saved: Option<Layer> = serde_json::from_value(l.get("layer").cloned().unwrap_or_default()).ok();
+            match self.load_layer(ui, &p, saved.as_ref().map(|x| x.kind.as_str()).unwrap_or("")) {
+                Ok(mut e) => {
+                    if let Some(mut s) = saved {
+                        s.path = p.clone();
+                        e.layer = s;
+                    }
+                    self.layers.push(e);
+                }
+                Err(_) => skipped.push(name_of(&f)),
+            }
+        }
+        self.rebuild_layer_rows(ui);
+        // gang jobs
+        let jobs = v.get("jobs").and_then(|a| a.as_array()).cloned().unwrap_or_default();
+        if !jobs.is_empty() {
+            self.ensure_jobs(ui);
+            for j in jobs {
+                let qty = j.get("qty").and_then(|q| q.as_u64()).unwrap_or(100) as usize;
+                if j.get("main").and_then(|m| m.as_bool()) == Some(true) {
+                    if let Some(m) = self.jobs.first_mut() {
+                        m.qty = qty;
+                    }
+                    continue;
+                }
+                let f = j.get("file").cloned().unwrap_or_default();
+                match resolve(&f, &search).and_then(|p| open_pdf(&p).ok().map(|d| (p, d))) {
+                    Some((p, d)) => self.jobs.push(Job { path: p, doc: Arc::new(d), qty, main: false }),
+                    None => skipped.push(name_of(&f)),
+                }
+            }
+            self.rebuild_job_rows(ui);
+        }
+        self.refresh(ui);
+        self.project = Some(PathBuf::from(path));
+        self.add_recent(path);
+        self.fill_recent(ui);
+        self.set_dirty(ui, false);
+        if !skipped.is_empty() {
+            crate::dialogs::warn(&tf("proj_skipped", &[("names", &skipped.join("\n"))]));
+        }
+    }
+
     // ------------------------------------------------------------ page edits
 
     /// The file pdfium shows for the open PDF: the edited one while there are edits.
@@ -2357,6 +2642,7 @@ impl App {
         self.page_sel = sel.into_iter().collect();
         self.edits = Some(list);
         self.apply_edits(ui);
+        self.set_dirty(ui, true);
     }
 
     /// Drag and drop in the left panel: the selection (or page `from`) goes before `to`.
@@ -2411,6 +2697,7 @@ impl App {
                 Ok(d) => {
                     let d = Arc::new(d);
                     self.extra_docs.push(d.clone());
+                    self.extra_paths.push(p.clone());
                     let k = self.extra_docs.len();
                     list.extend((0..page_ids(&d).len()).map(|i| PageSrc::Page { doc: k, page: i, rot: 0 }));
                 }
@@ -2424,6 +2711,7 @@ impl App {
     pub fn reset_edits(&mut self, ui: &AppWindow) {
         self.edits = None;
         self.extra_docs.clear();
+        self.extra_paths.clear();
         self.page_sel.clear();
         self.src = self.base.clone();
         self.after_source_change(ui);
@@ -3057,7 +3345,33 @@ impl App {
         }
     }
 
+    /// Unsaved project changes: save, discard or stay (false).
+    pub fn may_close(&mut self, ui: &AppWindow) -> bool {
+        if !self.dirty || self.project.is_none() {
+            return true;
+        }
+        match crate::dialogs::three(&t("proj_unsaved"), &t("proj_unsaved_save"), &t("proj_unsaved_discard"), &t("cancel")) {
+            1 => self.save_project(ui, false),
+            2 => true,
+            _ => false,
+        }
+    }
+
+    /// A PDF or an Imprimo project.
+    pub fn open_any(&mut self, ui: &AppWindow, path: &str) {
+        if path.to_lowercase().ends_with(".imprimo") {
+            self.open_project(ui, path);
+        } else {
+            self.open_file(ui, path);
+        }
+    }
+
     pub fn drop_files(&mut self, ui: &AppWindow, paths: Vec<String>) {
+        if let Some(p) = paths.iter().find(|p| p.to_lowercase().ends_with(".imprimo")) {
+            let p = p.clone();
+            self.open_project(ui, &p);
+            return;
+        }
         if ui.global::<crate::BatchDlg>().get_open() && !ui.global::<crate::BatchDlg>().get_running() {
             self.batch_add(ui, paths);
             return;
@@ -3238,4 +3552,22 @@ pub fn effective_language(choice: &str) -> String {
 #[allow(dead_code)]
 fn _unused(m: &ModelRc<SharedString>) -> usize {
     m.row_count()
+}
+
+/// `path` relative to `base` ("../x/y.pdf"), both absolute.
+fn pathdiff(path: &Path, base: &Path) -> Option<String> {
+    let base = std::fs::canonicalize(base).unwrap_or_else(|_| base.to_path_buf());
+    let (p, b): (Vec<_>, Vec<_>) = (path.components().collect(), base.components().collect());
+    let common = p.iter().zip(b.iter()).take_while(|(x, y)| x == y).count();
+    if common == 0 {
+        return None;
+    }
+    let mut out = PathBuf::new();
+    for _ in common..b.len() {
+        out.push("..");
+    }
+    for c in &p[common..] {
+        out.push(c.as_os_str());
+    }
+    Some(out.to_string_lossy().into_owned())
 }

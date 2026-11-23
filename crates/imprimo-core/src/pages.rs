@@ -8,7 +8,8 @@ use lopdf::{Dictionary, Document, Object, ObjectId};
 
 use crate::pdf::{inherited, name, page_ids, rect_of, rect_obj, Copier};
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
 pub enum PageSrc {
     /// Page `page` (0-based) of document `doc` (0 = the open PDF), turned by `rot` degrees
     /// clockwise on top of its own /Rotate.

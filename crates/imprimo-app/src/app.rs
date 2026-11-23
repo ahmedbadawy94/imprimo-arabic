@@ -674,6 +674,28 @@ impl App {
 
     // ------------------------------------------------------------ job presets
 
+    /// The guide “What are you printing?”: its job, both sides, sheet (0 SRA3, 1 A3, 2 A4).
+    pub fn apply_wizard(&mut self, ui: &AppWindow, job: usize, both: bool, sheet: usize) {
+        let key = match job {
+            0 | 2 => if both { "preset_cards" } else { "preset_cards_1s" },
+            1 => "preset_cards_1s",
+            3 => "preset_invite",
+            4 => "preset_booklet",
+            5 => "preset_signatures",
+            6 => "preset_tickets",
+            _ => "preset_poster",
+        };
+        let Some(k) = presets::builtins().iter().position(|p| p.builtin == key) else { return };
+        self.job_chosen(ui, k as i32 + 1);
+        let sheet_key = ["SRA3 (320 × 450)", "A3 (297 × 420)", "A4 (210 × 297)"][sheet.min(2)];
+        let mut s = self.read_settings(ui);
+        if job == 6 {
+            s.duplex = both;
+        }
+        self.apply_settings(ui, &s, Some(sheet_key));
+        self.changed(ui);
+    }
+
     pub fn job_chosen(&mut self, ui: &AppWindow, index: i32) {
         let Some(p) = self.job_at(index) else { return };
         let mut s = p.to_settings();

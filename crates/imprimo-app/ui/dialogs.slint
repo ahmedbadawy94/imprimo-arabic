@@ -661,6 +661,9 @@ export component SettingsPanel inherits Modal {
     in property <int> language-index;
     in property <int> theme-index;
     in property <bool> updates-auto;
+    in property <bool> novice;
+    callback level(bool);
+    callback wizard();
     callback language(int);
     callback theme(int);
     callback updates-auto-changed(bool);
@@ -689,6 +692,23 @@ export component SettingsPanel inherits Modal {
                 selected => { root.theme(self.current-index); }
             }
         }
+        Row {
+            label: T.t("level");
+            label-width: 130px;
+            ComboBox {
+                model: [T.t("level_novice"), T.t("level_advanced")];
+                current-index: root.novice ? 0 : 1;
+                selected => { root.level(self.current-index == 0); }
+            }
+        }
+        HorizontalLayout {
+            padding-left: 138px; // under the fields (label 130 + spacing 8)
+            Button {
+                text: T.t("wiz_action");
+                clicked => { root.wizard(); }
+            }
+            Rectangle { horizontal-stretch: 1; }
+        }
         CheckBox {
             text: T.t("upd_auto");
             checked: root.updates-auto;
@@ -700,6 +720,289 @@ export component SettingsPanel inherits Modal {
                 text: T.t("close");
                 primary: true;
                 clicked => { SettingsDlg.open = false; }
+            }
+        }
+    }
+}
+
+// Small pills to pick one answer (wizard questions).
+component Choice inherits HorizontalLayout {
+    in property <[string]> items;
+    in-out property <int> current;
+    spacing: 4px;
+    alignment: end;
+    for it[i] in root.items: Rectangle {
+        width: max(54px, ct.preferred-width + 20px);
+        height: 26px;
+        border-radius: 13px;
+        background: i == root.current ? Theme.accent.with-alpha(0.22) : cta.has-hover ? Theme.control-hover : Theme.control;
+        border-width: 1px;
+        border-color: i == root.current ? Theme.accent.with-alpha(0.7) : Theme.border;
+        ct := Text {
+            text: it;
+            font-size: 12px;
+            color: i == root.current ? Theme.accent : Theme.text;
+            font-weight: i == root.current ? 600 : 400;
+        }
+        cta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.current = i; }
+        }
+    }
+}
+
+// First start: beginner (with the guide) or advanced.
+export global WelcomeDlg {
+    in-out property <bool> open;
+}
+
+export component WelcomePanel inherits Modal {
+    callback chosen(bool); // true = beginner
+    in-out property <bool> novice: true;
+    title: T.t("welcome_title");
+    card-width: 520px;
+    close => { WelcomeDlg.open = false; root.chosen(root.novice); }
+    VerticalLayout {
+        padding: 16px;
+        padding-top: 4px;
+        spacing: 12px;
+        Text {
+            text: T.t("welcome_intro");
+            color: Theme.text-dim;
+            wrap: word-wrap;
+        }
+        Rectangle {
+            height: 130px;
+            property <length> cw: (self.width - 10px) / 2;
+            for o[i] in [
+                { icon: @image-url("icons/book-open.svg"), name: T.t("level_novice"), desc: T.t("level_novice_d") },
+                { icon: @image-url("icons/settings.svg"), name: T.t("level_advanced"), desc: T.t("level_advanced_d") },
+            ]: Rectangle {
+                property <bool> on: (i == 0) == root.novice;
+                x: i * (parent.cw + 10px);
+                width: parent.cw;
+                height: parent.height;
+                border-radius: 10px;
+                background: self.on ? Theme.accent.with-alpha(0.16) : ota.has-hover ? Theme.control-hover : Theme.control;
+                border-width: 1px;
+                border-color: self.on ? Theme.accent.with-alpha(0.7) : Theme.border;
+                VerticalLayout {
+                    padding: 12px;
+                    spacing: 6px;
+                    alignment: start;
+                    Icon {
+                        source: o.icon;
+                        width: 22px;
+                        height: 22px;
+                        tint: on ? Theme.accent : Theme.text-dim;
+                    }
+                    Text {
+                        text: o.name;
+                        font-weight: 600;
+                        color: on ? Theme.accent : Theme.text;
+                    }
+                    Text {
+                        text: o.desc;
+                        color: Theme.text-dim;
+                        font-size: 11px;
+                        wrap: word-wrap;
+                    }
+                }
+                ota := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.novice = i == 0; }
+                }
+            }
+        }
+        HorizontalLayout {
+            alignment: end;
+            Button {
+                text: T.t("wiz_continue");
+                primary: true;
+                clicked => { WelcomeDlg.open = false; root.chosen(root.novice); }
+            }
+        }
+    }
+}
+
+// The guide “What are you printing?”: job, a few questions, summary.
+export global WizardDlg {
+    in-out property <bool> open;
+    in-out property <int> step: 0;
+    in-out property <int> job: 0;
+    in-out property <int> duplex: 0;  // 0 yes, 1 no
+    in-out property <int> sheet: 0;   // SRA3, A3, A4
+}
+
+export component WizardPanel inherits Modal {
+    in property <bool> has-file;
+    callback finish(int, bool, int); // job, both sides, sheet
+    property <[{icon: image, name: string}]> jobs: [
+        { icon: @image-url("icons/users.svg"), name: T.t("wiz_job_cards") },
+        { icon: @image-url("icons/stamp.svg"), name: T.t("wiz_job_labels") },
+        { icon: @image-url("icons/file-text.svg"), name: T.t("wiz_job_flyers") },
+        { icon: @image-url("icons/book-open.svg"), name: T.t("wiz_job_invite") },
+        { icon: @image-url("icons/book-copy.svg"), name: T.t("wiz_job_booklet") },
+        { icon: @image-url("icons/layers.svg"), name: T.t("wiz_job_book") },
+        { icon: @image-url("icons/scissors.svg"), name: T.t("wiz_job_tickets") },
+        { icon: @image-url("icons/grid-2x2.svg"), name: T.t("wiz_job_poster") },
+    ];
+    // cards, flyers and tickets ask about both sides; the rest is fixed by the job
+    property <bool> asks-duplex: WizardDlg.job == 0 || WizardDlg.job == 2 || WizardDlg.job == 6;
+    property <[string]> sheets: ["SRA3", "A3", "A4"];
+    property <[string]> presets: [
+        WizardDlg.duplex == 0 ? "preset_cards" : "preset_cards_1s", "preset_cards_1s",
+        WizardDlg.duplex == 0 ? "preset_cards" : "preset_cards_1s", "preset_invite", "preset_booklet",
+        "preset_signatures", "preset_tickets", "preset_poster"];
+    title: T.t("wiz_title");
+    card-width: 600px;
+    close => { WizardDlg.open = false; }
+    VerticalLayout {
+        padding: 16px;
+        padding-top: 0px;
+        spacing: 10px;
+        Text {
+            text: T.f("wiz_step", "n=" + (WizardDlg.step + 1));
+            color: Theme.text-faint;
+            font-size: 11px;
+        }
+        if WizardDlg.step == 0: VerticalLayout {
+            spacing: 10px;
+            Text {
+                text: T.t("wiz_intro");
+                color: Theme.text-dim;
+                wrap: word-wrap;
+            }
+            // 4 × 2 tiles of one size
+            Rectangle {
+                height: 2 * 74px + 8px;
+                property <length> cw: (self.width - 3 * 8px) / 4;
+                for j[i] in root.jobs: Rectangle {
+                    x: mod(i, 4) * (parent.cw + 8px);
+                    y: floor(i / 4) * (74px + 8px);
+                    width: parent.cw;
+                    height: 74px;
+                    border-radius: 8px;
+                    background: i == WizardDlg.job ? Theme.accent.with-alpha(0.2) : jta.has-hover ? Theme.control-hover : Theme.control;
+                    border-width: 1px;
+                    border-color: i == WizardDlg.job ? Theme.accent.with-alpha(0.7) : Theme.border;
+                    Icon {
+                        y: 12px;
+                        source: j.icon;
+                        width: 20px;
+                        height: 20px;
+                        tint: i == WizardDlg.job ? Theme.accent : Theme.text-dim;
+                    }
+                    Text {
+                        x: 4px;
+                        y: 38px;
+                        width: parent.width - 8px;
+                        height: 32px;
+                        text: j.name;
+                        font-size: 11px;
+                        wrap: word-wrap;
+                        overflow: elide;
+                        horizontal-alignment: center;
+                        color: i == WizardDlg.job ? Theme.accent : Theme.text;
+                        font-weight: i == WizardDlg.job ? 600 : 400;
+                    }
+                    jta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { WizardDlg.job = i; }
+                        double-clicked => { WizardDlg.job = i; WizardDlg.step = 1; }
+                    }
+                }
+            }
+        }
+        if WizardDlg.step == 1: VerticalLayout {
+            spacing: 10px;
+            Text {
+                text: root.jobs[WizardDlg.job].name;
+                font-weight: 600;
+                color: Theme.text;
+            }
+            if root.asks-duplex: HorizontalLayout {
+                spacing: 10px;
+                Text {
+                    text: T.t("wiz_q_duplex");
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    color: Theme.text;
+                }
+                Choice {
+                    items: [T.t("yes"), T.t("no")];
+                    current <=> WizardDlg.duplex;
+                }
+            }
+            HorizontalLayout {
+                spacing: 10px;
+                Text {
+                    text: T.t("wiz_q_sheet");
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    color: Theme.text;
+                }
+                Choice {
+                    items: root.sheets;
+                    current <=> WizardDlg.sheet;
+                }
+            }
+            Text {
+                text: T.t("wiz_bleed_note");
+                color: Theme.text-faint;
+                font-size: 11px;
+                wrap: word-wrap;
+            }
+        }
+        if WizardDlg.step == 2: VerticalLayout {
+            spacing: 8px;
+            Text {
+                text: T.t("wiz_done");
+                font-weight: 600;
+                color: Theme.text;
+            }
+            Text {
+                text: root.jobs[WizardDlg.job].name
+                    + (root.asks-duplex ? " · " + (WizardDlg.duplex == 0 ? T.t("wiz_two") : T.t("wiz_one")) : "")
+                    + " · " + T.f("wiz_sheet", "s=" + root.sheets[WizardDlg.sheet]);
+                color: Theme.text;
+                wrap: word-wrap;
+            }
+            Text {
+                text: T.f("wiz_preset", "p=" + T.t(root.presets[WizardDlg.job]));
+                color: Theme.text-dim;
+                wrap: word-wrap;
+            }
+            Text {
+                text: T.t("wiz_after");
+                color: Theme.text-faint;
+                font-size: 11px;
+                wrap: word-wrap;
+            }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            if WizardDlg.step == 0: Button {
+                text: T.t("wiz_skip");
+                clicked => { WizardDlg.open = false; }
+            }
+            if WizardDlg.step > 0: Button {
+                text: T.t("wiz_back");
+                clicked => { WizardDlg.step -= 1; }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            if WizardDlg.step < 2: Button {
+                text: T.t("wiz_next");
+                primary: true;
+                clicked => { WizardDlg.step += 1; }
+            }
+            if WizardDlg.step == 2: Button {
+                text: root.has-file ? T.t("wiz_apply") : T.t("wiz_open");
+                primary: true;
+                clicked => {
+                    WizardDlg.open = false;
+                    root.finish(WizardDlg.job, !root.asks-duplex || WizardDlg.duplex == 0, WizardDlg.sheet);
+                }
             }
         }
     }

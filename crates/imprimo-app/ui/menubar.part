@@ -7,6 +7,10 @@
                 shortcut: @keys(Control + O);
                 activated => { root.open-file(); }
             }
+            MenuItem {
+                title: T.t("wiz_action");
+                activated => { root.open-wizard(); }
+            }
             Menu {
                 title: T.t("recent_menu");
                 for f[i] in root.recent: MenuItem {

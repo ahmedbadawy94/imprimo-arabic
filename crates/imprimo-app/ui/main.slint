@@ -3,9 +3,9 @@
 import { Palette } from "std-widgets.slint";
 import { T, Tip, Theme, Icon, Hint, Label, StepHeader, Section, Row, Button, IconButton, CheckBox, Switch, ComboBox, LineEdit, NumField, IntField, ToolBtn, Segmented, SegItem, Tabs, ScrollView, CheckItem, CheckList, IssueItem } from "widgets.slint";
 
-import { InputDlg, InputPanel, PresetsDlg, PresetsPanel, CoverDlg, CoverPanel, SpotsDlg, SpotsPanel, SpotRow, ExamplesDlg, ExamplesPanel, Lesson, AboutDlg, AboutPanel, TextDlg, TextPanel, SettingsDlg, SettingsPanel } from "dialogs.slint";
+import { InputDlg, InputPanel, PresetsDlg, PresetsPanel, CoverDlg, CoverPanel, SpotsDlg, SpotsPanel, SpotRow, ExamplesDlg, ExamplesPanel, Lesson, AboutDlg, AboutPanel, TextDlg, TextPanel, SettingsDlg, SettingsPanel, WelcomeDlg, WelcomePanel, WizardDlg, WizardPanel } from "dialogs.slint";
 
-export { T, Theme, CheckItem, IssueItem, SegItem, InputDlg, PresetsDlg, CoverDlg, SpotsDlg, SpotRow, ExamplesDlg, Lesson, AboutDlg, TextDlg, SettingsDlg, Palette }
+export { T, Theme, CheckItem, IssueItem, SegItem, InputDlg, PresetsDlg, CoverDlg, SpotsDlg, SpotRow, ExamplesDlg, Lesson, AboutDlg, TextDlg, SettingsDlg, WelcomeDlg, WizardDlg, Palette }
 
 // Every value of the panel; Rust turns it into imprimo_core::Settings.
 export struct Form {
@@ -368,6 +368,13 @@ export component AppWindow inherits Window {
     callback examples();
     callback show-about();
     in-out property <bool> updates-auto: true;
+    in-out property <bool> novice: false;
+    callback level-chosen(bool);
+    callback wizard-finish(int, bool, int);
+    public function open-wizard() {
+        WizardDlg.step = 0;
+        WizardDlg.open = true;
+    }
     callback updates-auto-changed(bool);
     callback license();
     callback check-updates();
@@ -470,6 +477,7 @@ export component AppWindow inherits Window {
                     title: T.t("file_menu");
                     entries: [
                     { title: T.t("open_action"), enabled: true, checked: false, separator: false },
+                    { title: T.t("wiz_action"), enabled: true, checked: false, separator: false },
                     { title: T.t("save_action"), enabled: root.can-save, checked: false, separator: false },
                     { title: "", enabled: false, checked: false, separator: true },
                     { title: T.t("recent_clear"), enabled: root.recent.length > 0, checked: false, separator: false },
@@ -478,9 +486,10 @@ export component AppWindow inherits Window {
                     ];
                     activated(i) => {
                         if i == 0 { root.open-file(); }
-                        else if i == 1 { root.save(); }
-                        else if i == 3 { root.clear-recent(); }
-                        else if i == 5 { root.quit-app(); }
+                        else if i == 1 { root.open-wizard(); }
+                        else if i == 2 { root.save(); }
+                        else if i == 4 { root.clear-recent(); }
+                        else if i == 6 { root.quit-app(); }
                     }
                 }
                 DropMenu {
@@ -657,6 +666,11 @@ export component AppWindow inherits Window {
                             text: T.t("open_pdf");
                             icon: @image-url("icons/folder-open.svg");
                             clicked => { root.open-file(); }
+                        }
+                        if root.novice: Button {
+                            text: T.t("wiz_button");
+                            icon: @image-url("icons/book-open.svg");
+                            clicked => { root.open-wizard(); }
                         }
                         if root.file-lines.length == 0: Hint {
                             text: T.t("no_file");
@@ -2113,12 +2127,40 @@ export component AppWindow inherits Window {
         language-index: root.language-index;
         theme-index: root.theme-index;
         updates-auto: root.updates-auto;
+        novice: root.novice;
+        level(n) => {
+            root.novice = n;
+            root.level-chosen(n);
+        }
+        wizard => {
+            SettingsDlg.open = false;
+            root.open-wizard();
+        }
         language(i) => { root.language(i); }
         theme(i) => { root.theme(i); }
         updates-auto-changed(on) => {
             root.updates-auto = on;
             root.updates-auto-changed(on);
         }
+    }
+    if WelcomeDlg.open: WelcomePanel {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        chosen(n) => {
+            root.novice = n;
+            root.level-chosen(n);
+            if n { root.open-wizard(); }
+        }
+    }
+    if WizardDlg.open: WizardPanel {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        has-file: root.can-save;
+        finish(job, both, sheet) => { root.wizard-finish(job, both, sheet); }
     }
     if InputDlg.open: InputPanel { x: 0; y: 0; width: root.width; height: root.height; }
 

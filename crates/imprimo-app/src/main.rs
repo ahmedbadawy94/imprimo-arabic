@@ -308,6 +308,18 @@ fn main() -> Result<(), slint::PlatformError> {
         let _ = (&ui, &a);
         open_path(app::SUPPORT_URL)
     });
+    on!(on_level_chosen, |ui, a, novice: bool| {
+        let _ = &ui;
+        a.store.set("level", if novice { "novice" } else { "advanced" });
+    });
+    on!(on_wizard_finish, |ui, a, job: i32, both: bool, sheet: i32| {
+        a.apply_wizard(&ui, job.max(0) as usize, both, sheet.max(0) as usize);
+        if a.src.is_none() {
+            if let Some(p) = dialogs::open_pdf(&t("open_title"), &a.last_dir.clone()) {
+                a.open_file(&ui, &p);
+            }
+        }
+    });
     on!(on_updates_auto_changed, |ui, a, on: bool| {
         let _ = &ui;
         a.store.set("updates/auto", on);
@@ -346,6 +358,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let i = ["system", "light", "dark"].iter().position(|m| *m == a.store.str("theme", "system")).unwrap_or(0);
         ui.set_theme_index(i as i32);
         ui.set_updates_auto(a.store.bool("updates/auto", true));
+        ui.set_novice(a.store.str("level", "") == "novice");
     });
     // the title bar color can be set only once the system window exists
     {
@@ -368,6 +381,12 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     } else {
         with_app(|a| a.refresh(&ui));
+        // first start: beginner or advanced; beginners start with the guide
+        match with_app(|a| a.store.str("level", "")).unwrap_or_default().as_str() {
+            "" => ui.global::<WelcomeDlg>().set_open(true),
+            "novice" => ui.invoke_open_wizard(),
+            _ => {}
+        }
     }
 
     // PDFs dropped anywhere on the window (several files come one event each)
@@ -478,6 +497,12 @@ fn main() -> Result<(), slint::PlatformError> {
                 "examples" => windows::examples(&ui),
                 "about" => windows::about(),
                 "settings" => ui.global::<SettingsDlg>().set_open(true),
+                "welcome" => ui.global::<WelcomeDlg>().set_open(true),
+                w if w.starts_with("wizard") => {
+                    let g = ui.global::<WizardDlg>();
+                    g.set_step(w.trim_start_matches("wizard").parse::<i32>().unwrap_or(1) - 1);
+                    g.set_open(true);
+                }
                 "report" => windows::report(&ui),
                 "tabs" => {
                     // switch the tabs every second (to watch the sliding pill)

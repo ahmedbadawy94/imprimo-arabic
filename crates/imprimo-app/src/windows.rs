@@ -141,6 +141,7 @@ pub fn cover(ui: &AppWindow) {
     });
     d.on_close_dialog(closer!(d));
     let _ = d.show();
+    crate::attach_to_main(&d);
 }
 
 // ---------------------------------------------------------------- spot colors
@@ -197,6 +198,7 @@ pub fn spots(last_dir: &str) {
     });
     d.on_close_dialog(closer!(d));
     let _ = d.show();
+    crate::attach_to_main(&d);
 }
 
 // ---------------------------------------------------------------- sample lessons
@@ -272,6 +274,7 @@ pub fn examples(ui: &AppWindow) {
     });
     d.on_close_dialog(closer!(d));
     let _ = d.show();
+    crate::attach_to_main(&d);
 }
 
 // ---------------------------------------------------------------- about, license
@@ -324,6 +327,7 @@ pub fn text_window(title: &str, intro: &str, body: &str, editable: bool, actions
     });
     d.on_close_dialog(closer!(d));
     let _ = d.show();
+    crate::attach_to_main(&d);
 }
 
 pub fn license() {
@@ -350,6 +354,7 @@ pub fn about() {
     d.on_show_notices(notices);
     d.on_close_dialog(closer!(d));
     let _ = d.show();
+    crate::attach_to_main(&d);
 }
 
 // ---------------------------------------------------------------- report a problem

@@ -100,12 +100,88 @@ pub fn open_path(path: &str) {
     let _ = std::process::Command::new("xdg-open").arg(path).spawn();
 }
 
+thread_local! {
+    /// The main window's native handle, once it exists: every later window (Spot colors,
+    /// Cover with spine, About…) belongs to it – it stays above it, minimizes with it and
+    /// cannot get lost behind it.
+    static MAIN_HANDLE: std::cell::Cell<Option<slint::winit_030::winit::raw_window_handle::RawWindowHandle>> =
+        const { std::cell::Cell::new(None) };
+}
+
+fn install_window_hook() {
+    let r = slint::BackendSelector::new()
+        .with_winit_window_attributes_hook(|attrs| {
+            let Some(h) = MAIN_HANDLE.with(|m| m.get()) else { return attrs };
+            #[cfg(target_os = "windows")]
+            {
+                use slint::winit_030::winit::platform::windows::WindowAttributesExtWindows;
+                match h {
+                    slint::winit_030::winit::raw_window_handle::RawWindowHandle::Win32(w) => attrs.with_owner_window(w.hwnd.get()),
+                    _ => attrs,
+                }
+            }
+            #[cfg(not(target_os = "windows"))]
+            {
+                // macOS: attached after showing (see attach_to_main) – a parent set here
+                // shows the window too early for Slint's accessibility adapter
+                let _ = h;
+                attrs
+            }
+        })
+        .select();
+    if let Err(e) = r {
+        eprintln!("window hook: {e}");
+    }
+}
+
+/// Remembers the main window (after it was created) as the owner of all later windows.
+fn remember_main_window(ui: &AppWindow) {
+    use slint::winit_030::winit::raw_window_handle::HasWindowHandle;
+    use slint::winit_030::WinitWindowAccessor;
+    let h = ui.window().with_winit_window(|w| w.window_handle().ok().map(|h| h.as_raw())).flatten();
+    if h.is_some() {
+        MAIN_HANDLE.with(|m| m.set(h));
+    }
+}
+
+/// macOS: makes a just shown window a child of the main window (stays above it, minimizes
+/// and moves with it). Windows gets the same through the owner window in the hook.
+pub fn attach_to_main<C: slint::ComponentHandle + 'static>(d: &C) {
+    #[cfg(target_os = "macos")]
+    {
+        let d = d.clone_strong(); // the caller's handle is gone when this runs
+        slint::Timer::single_shot(std::time::Duration::from_millis(30), move || {
+            use objc2::msg_send;
+            use objc2::runtime::AnyObject;
+            use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+            use slint::winit_030::WinitWindowAccessor;
+            let Some(RawWindowHandle::AppKit(p)) = MAIN_HANDLE.with(|m| m.get()) else { return };
+            let child = d.window().with_winit_window(|w| w.window_handle().ok().map(|h| h.as_raw())).flatten();
+
+            let Some(RawWindowHandle::AppKit(c)) = child else { return };
+            // SAFETY: both views belong to live windows of this app, on the main thread
+            unsafe {
+                let pv = &*(p.ns_view.as_ptr() as *const AnyObject);
+                let cv = &*(c.ns_view.as_ptr() as *const AnyObject);
+                let pw: *mut AnyObject = msg_send![pv, window];
+                let cw: *mut AnyObject = msg_send![cv, window];
+                if !pw.is_null() && !cw.is_null() && pw != cw {
+                    let _: () = msg_send![&*pw, addChildWindow: &*cw, ordered: 1isize];
+                }
+            }
+        });
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = d;
+}
+
 fn main() -> Result<(), slint::PlatformError> {
     if let Ok(spec) = std::env::var("IMPRIMO_PROXY_TEST") {
         preview::proxy_selftest(&spec);
         return Ok(());
     }
     crash::install();
+    install_window_hook();
     let ui = AppWindow::new()?;
 
     install_tr!(ui);
@@ -334,6 +410,7 @@ fn main() -> Result<(), slint::PlatformError> {
             if let Some(ui) = w.upgrade() {
                 let mode = with_app(|a| a.store.str("theme", "system")).unwrap_or_default();
                 set_theme(&ui, &mode);
+                remember_main_window(&ui);
             }
         });
     }
@@ -448,6 +525,16 @@ fn main() -> Result<(), slint::PlatformError> {
 
     // development: open a window at start for screenshots (tools/shot.sh)
     #[cfg(debug_assertions)]
+    // debug: minimize the main window after N s (side windows must go with it)
+    if let Some(secs) = std::env::var("IMPRIMO_DEBUG_MINIMIZE").ok().and_then(|v| v.parse::<u64>().ok()) {
+        let w = ui.as_weak();
+        slint::Timer::single_shot(std::time::Duration::from_secs(secs), move || {
+            use slint::winit_030::WinitWindowAccessor;
+            if let Some(ui) = w.upgrade() {
+                ui.window().with_winit_window(|w| w.set_minimized(true));
+            }
+        });
+    }
     if let Ok(which) = std::env::var("IMPRIMO_DEBUG_WINDOW") {
         let w = ui.as_weak();
         slint::Timer::single_shot(std::time::Duration::from_millis(1500), move || {
@@ -561,6 +648,7 @@ fn ask_text(title: &str, prompt: &str, value: &str, done: impl Fn(String) + 'sta
         }
     });
     let _ = d.show();
+    attach_to_main(&d);
 }
 
 /// Rename, delete and reorder the user's job presets.
@@ -625,6 +713,7 @@ fn manage_presets(ui: &AppWindow, a: &mut app::App) {
         }
     });
     let _ = d.show();
+    attach_to_main(&d);
 }
 
 fn preset_items(a: &app::App) -> Vec<slint::SharedString> {

@@ -14,7 +14,7 @@ use imprimo_core::i18n::{self, get_language, t, tf};
 use imprimo_core::pdf::{inherited, page_ids, Copier};
 use imprimo_core::pdfinfo::{detect_profile, icc_from_file, system_cmyk_profiles, SourceProfile};
 use imprimo_core::plan::{build_plan, gang_letter, tile_name, GangJob, Plan};
-use imprimo_core::preflight::{evaluate, evaluate_layer, scan, Findings, Level};
+use imprimo_core::preflight::{evaluate_layer, scan, Findings, Level};
 use imprimo_core::presets::{self, Preset};
 use imprimo_core::render::{Layer, PageMap, LAYER_KINDS};
 use imprimo_core::settings::{Settings, MODES, SHEET_PRESETS};

@@ -23,6 +23,10 @@ jpeg-decoder = "0.3"
 sys-locale = "0.3"
 arboard = { version = "3", default-features = false }
 
+# sharper text than the OpenGL renderer at 100 % scaling (Windows, Linux)
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+slint = { version = "1.19", features = ["unstable-winit-030", "renderer-skia"] }
+
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 

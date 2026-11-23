@@ -174,6 +174,7 @@ component DropMenu inherits Rectangle {
         text: root.title;
         color: Theme.text-dim;
         font-size: Theme.font;
+        vertical-alignment: center;
     }
     ta := TouchArea {
         clicked => { pop.show(); }
@@ -477,7 +478,10 @@ export component AppWindow inherits Window {
                     vertical-alignment: center;
                 }
                 Rectangle { width: 10px; }
-                if root.in-window-menu: HorizontalLayout {
+                // centered on the bar like the logo and the tabs
+                if root.in-window-menu: VerticalLayout {
+                    alignment: center;
+                HorizontalLayout {
                     spacing: 0px;
                     alignment: start;
                 DropMenu {
@@ -574,6 +578,7 @@ export component AppWindow inherits Window {
                         else if i == 6 { root.github(); }
                         else if i == 7 { root.support(); }
                     }
+                }
                 }
                 }
                 Rectangle { horizontal-stretch: 1; }

@@ -44,6 +44,8 @@ macro_rules! install_tr {
 
 mod app;
 mod crash;
+#[cfg(all(unix, not(target_os = "macos")))]
+mod linux;
 mod hotfolder;
 #[cfg(target_os = "macos")]
 mod macos_open;
@@ -119,6 +121,17 @@ fn main() -> Result<(), slint::PlatformError> {
         return Ok(());
     }
     crash::install();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        linux::install_desktop_entry();
+        if let Err(e) = linux::backend().select() {
+            eprintln!("backend: {e}");
+        }
+    }
+    #[cfg(windows)]
+    if let Err(e) = slint::BackendSelector::new().renderer_name("skia".into()).select() {
+        eprintln!("backend: {e}");
+    }
     let ui = AppWindow::new()?;
     MAIN_UI.with(|m| *m.borrow_mut() = Some(ui.as_weak()));
     #[cfg(target_os = "macos")]

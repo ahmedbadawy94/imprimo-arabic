@@ -1219,3 +1219,178 @@ export component FoldPanel inherits Modal {
         }
     }
 }
+
+// Signatures (V2 / sewn): sheets → folded signatures → gathered one after another (spine
+// view with the collation marks) → milled and glued, or sewn.
+export struct SigInfo {
+    start: int,  // first page
+    pages: int,
+}
+
+export global SigFoldDlg {
+    in-out property <bool> open;
+    in-out property <[SigInfo]> sigs;
+    in-out property <bool> sewn;
+}
+
+export component SigFoldPanel inherits Modal {
+    property <int> shown: min(SigFoldDlg.sigs.length, 8);
+    property <int> phase: 0;
+    property <int> last-page: SigFoldDlg.sigs.length > 0 ? SigFoldDlg.sigs[SigFoldDlg.sigs.length - 1].start + SigFoldDlg.sigs[SigFoldDlg.sigs.length - 1].pages - 1 : 0;
+    property <length> stage-w: 540px;
+    property <length> stage-h: 230px;
+    property <length> gap: 12px;
+    // step 1: sheets in a row
+    property <length> sheet-w: min(110px, (root.stage-w - 24px - (root.shown - 1) * root.gap) / max(1, root.shown));
+    property <length> sheet-h: root.sheet-w * 0.72;
+    // step 2: folded signatures (a page)
+    property <length> page-w: root.sheet-w * 0.5;
+    property <length> page-h: root.page-w * 1.4;
+    // steps 3–4: spine view, one slab per signature, thickness by its pages
+    property <length> slab-h: 150px;
+    property <length> unit: min(2px, (root.stage-w - 120px) / max(1, root.last-page));
+    title: T.t("sigf_title");
+    card-width: 600px;
+    close => { SigFoldDlg.open = false; }
+    Timer {
+        interval: 2600ms;
+        running: SigFoldDlg.open && root.phase < 3;
+        triggered => { root.phase += 1; }
+    }
+    VerticalLayout {
+        padding: 16px;
+        padding-top: 4px;
+        spacing: 10px;
+        Rectangle {
+            height: root.stage-h;
+            background: Theme.workspace;
+            border-radius: 8px;
+            clip: true;
+            property <length> row-w: root.shown * root.sheet-w + (root.shown - 1) * root.gap;
+            property <length> slabs-w: (root.last-page / 1) * root.unit + root.shown * 6px;
+            for sg[i] in SigFoldDlg.sigs: sb := Rectangle {
+                property <length> thick: max(6px, sg.pages * root.unit + 4px);
+                property <length> spine-x: (parent.width - parent.slabs-w) / 2 + sg.start * root.unit + i * 6px;
+                visible: i < root.shown;
+                width: root.phase == 0 ? root.sheet-w : root.phase == 1 ? root.page-w : self.thick;
+                height: root.phase == 0 ? root.sheet-h : root.phase == 1 ? root.page-h : root.slab-h;
+                x: root.phase <= 1 ? (parent.width - parent.row-w) / 2 + i * (root.sheet-w + root.gap) + (root.phase == 1 ? (root.sheet-w - root.page-w) / 2 : 0px) : self.spine-x;
+                y: (parent.height - self.height) / 2 - (root.phase <= 1 ? 12px : 0px);
+                background: root.phase >= 2 ? #e9ebf0 : white;
+                border-width: 1px;
+                border-color: #b8bcc6;
+                animate x, y, width, height { duration: 1000ms; easing: ease-in-out; }
+                // fold lines on the flat sheet
+                Rectangle {
+                    x: parent.width / 2;
+                    width: 1px;
+                    height: parent.height;
+                    background: #8b9cf5;
+                    opacity: root.phase == 0 ? 1 : 0;
+                }
+                Rectangle {
+                    y: parent.height / 2;
+                    width: parent.width;
+                    height: 1px;
+                    background: #8b9cf5;
+                    opacity: root.phase == 0 && sg.pages >= 8 ? 1 : 0;
+                }
+                // the signature's thickness lines when folded
+                for l in min(6, sg.pages / 4): Rectangle {
+                    x: parent.width - 3px - l * 2px;
+                    width: 1px;
+                    height: parent.height;
+                    background: #c9ccd5;
+                    opacity: root.phase == 1 ? 1 : 0;
+                }
+                // collation mark: a black step on the spine, lower for every signature
+                Rectangle {
+                    x: 1px;
+                    width: parent.width - 2px;
+                    y: 8px + mod(i, 8) * ((root.slab-h - 30px) / 8);
+                    height: (root.slab-h - 30px) / 8;
+                    background: #202124;
+                    opacity: root.phase >= 2 ? 1 : 0;
+                    animate opacity { duration: 400ms; delay: 700ms; }
+                }
+                Text {
+                    y: parent.height + 6px;
+                    width: max(parent.width, 70px);
+                    x: (parent.width - self.width) / 2;
+                    horizontal-alignment: center;
+                    text: T.f("sigf_sig", "n=" + (i + 1)) + "\n" + T.f("sigf_pages", "a=" + sg.start + "|b=" + (sg.start + sg.pages - 1));
+                    font-size: 10px;
+                    color: Theme.text-dim;
+                    opacity: root.phase <= 1 ? 1 : 0;
+                    animate opacity { duration: 300ms; }
+                }
+            }
+            // step 4: glue under the milled spine, or the thread
+            Rectangle {
+                x: (parent.width - parent.slabs-w) / 2 - 6px;
+                width: parent.slabs-w + 6px;
+                y: (parent.height + root.slab-h) / 2 + 2px;
+                height: 8px;
+                border-radius: 3px;
+                background: SigFoldDlg.sewn ? transparent : #f2c14e;
+                opacity: root.phase == 3 ? 1 : 0;
+                animate opacity { duration: 500ms; }
+            }
+            if SigFoldDlg.sewn: Rectangle {
+                x: (parent.width - parent.slabs-w) / 2 - 6px;
+                width: parent.slabs-w + 6px;
+                y: (parent.height - 2px) / 2;
+                height: 2px;
+                background: #e0592a;
+                opacity: root.phase == 3 ? 1 : 0;
+                animate opacity { duration: 500ms; }
+            }
+            Text {
+                x: 14px;
+                y: 12px;
+                text: "1 → … → " + root.last-page;
+                font-size: 16px;
+                font-weight: 600;
+                color: Theme.accent;
+                opacity: root.phase == 3 ? 1 : 0;
+                animate opacity { duration: 500ms; delay: 500ms; }
+            }
+            if SigFoldDlg.sigs.length > root.shown: Text {
+                x: 10px;
+                y: parent.height - 20px;
+                text: T.t("fold_more");
+                font-size: 11px;
+                color: Theme.text-faint;
+            }
+        }
+        Text {
+            text: [T.t("sigf_s1"), T.t("sigf_s2"), T.t("sigf_s3"), SigFoldDlg.sewn ? T.t("sigf_s4_sewn") : T.t("sigf_s4_perfect")][root.phase];
+            wrap: word-wrap;
+            color: Theme.text;
+            min-height: 50px;
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            for i in 4: Rectangle {
+                width: 22px;
+                height: 6px;
+                border-radius: 3px;
+                background: i <= root.phase ? Theme.accent : Theme.control-hover;
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.phase = i; }
+                }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Button {
+                text: T.t("fold_replay");
+                clicked => { root.phase = 0; }
+            }
+            Button {
+                text: T.t("close");
+                primary: true;
+                clicked => { SigFoldDlg.open = false; }
+            }
+        }
+    }
+}

@@ -310,6 +310,23 @@ fn main() -> Result<(), slint::PlatformError> {
     });
     on!(on_show_fold, |ui, a| {
         let Some(p) = &a.plan else { return };
+        if !p.signatures.is_empty() {
+            let mut start = 1;
+            let sigs: Vec<SigInfo> = p
+                .signatures
+                .iter()
+                .map(|n| {
+                    let s = SigInfo { start, pages: *n as i32 };
+                    start += *n as i32;
+                    s
+                })
+                .collect();
+            let g = ui.global::<SigFoldDlg>();
+            g.set_sigs(slint::ModelRc::new(slint::VecModel::from(sigs)));
+            g.set_sewn(a.read_settings(&ui).binding == "sewn");
+            g.set_open(true);
+            return;
+        }
         let g = ui.global::<FoldDlg>();
         g.set_sheets(p.n_sheets.max(1) as i32);
         g.set_open(true);
@@ -516,6 +533,16 @@ fn main() -> Result<(), slint::PlatformError> {
                 "about" => windows::about(),
                 "settings" => ui.global::<SettingsDlg>().set_open(true),
                 "welcome" => ui.global::<WelcomeDlg>().set_open(true),
+                "sigfold" => {
+                    let sigs: Vec<SigInfo> = [16, 16, 16, 8].iter().scan(1, |st, n| {
+                        let s = SigInfo { start: *st, pages: *n };
+                        *st += n;
+                        Some(s)
+                    }).collect();
+                    let g = ui.global::<SigFoldDlg>();
+                    g.set_sigs(slint::ModelRc::new(slint::VecModel::from(sigs)));
+                    g.set_open(true);
+                }
                 "fold" => {
                     ui.global::<FoldDlg>().set_sheets(3);
                     ui.global::<FoldDlg>().set_open(true);

@@ -3,9 +3,9 @@
 import { Palette } from "std-widgets.slint";
 import { T, Tip, Theme, Icon, Hint, Label, StepHeader, Section, Row, Button, IconButton, CheckBox, Switch, ComboBox, LineEdit, NumField, IntField, ToolBtn, Segmented, SegItem, Tabs, ScrollView, CheckItem, CheckList, IssueItem } from "widgets.slint";
 
-import { InputDlg, InputPanel, PresetsDlg, PresetsPanel, CoverDlg, CoverPanel, SpotsDlg, SpotsPanel, SpotRow, ExamplesDlg, ExamplesPanel, Lesson, AboutDlg, AboutPanel, TextDlg, TextPanel, SettingsDlg, SettingsPanel, WelcomeDlg, WelcomePanel, WizardDlg, WizardPanel, FoldDlg, FoldPanel } from "dialogs.slint";
+import { InputDlg, InputPanel, PresetsDlg, PresetsPanel, CoverDlg, CoverPanel, SpotsDlg, SpotsPanel, SpotRow, ExamplesDlg, ExamplesPanel, Lesson, AboutDlg, AboutPanel, TextDlg, TextPanel, SettingsDlg, SettingsPanel, WelcomeDlg, WelcomePanel, WizardDlg, WizardPanel, FoldDlg, FoldPanel, SigFoldDlg, SigFoldPanel, SigInfo } from "dialogs.slint";
 
-export { T, Theme, CheckItem, IssueItem, SegItem, InputDlg, PresetsDlg, CoverDlg, SpotsDlg, SpotRow, ExamplesDlg, Lesson, AboutDlg, TextDlg, SettingsDlg, WelcomeDlg, WizardDlg, FoldDlg, Palette }
+export { T, Theme, CheckItem, IssueItem, SegItem, InputDlg, PresetsDlg, CoverDlg, SpotsDlg, SpotRow, ExamplesDlg, Lesson, AboutDlg, TextDlg, SettingsDlg, WelcomeDlg, WizardDlg, FoldDlg, SigFoldDlg, SigInfo, Palette }
 
 // Every value of the panel; Rust turns it into imprimo_core::Settings.
 export struct Form {
@@ -1300,6 +1300,12 @@ export component AppWindow inherits Window {
                         }
                         Hint { text: T.t("sig_hint"); }
                         Button {
+                            text: T.t("fold_action");
+                            icon: @image-url("icons/book-copy.svg");
+                            enabled: root.can-save;
+                            clicked => { root.show-fold(); }
+                        }
+                        Button {
                             text: T.t("cover_action");
                             clicked => { root.cover(); }
                         }
@@ -2187,6 +2193,7 @@ export component AppWindow inherits Window {
         finish(job, both, sheet) => { root.wizard-finish(job, both, sheet); }
     }
     if FoldDlg.open: FoldPanel { x: 0; y: 0; width: root.width; height: root.height; }
+    if SigFoldDlg.open: SigFoldPanel { x: 0; y: 0; width: root.width; height: root.height; }
     if InputDlg.open: InputPanel { x: 0; y: 0; width: root.width; height: root.height; }
 
     // tooltip (see Tip in widgets.slint)

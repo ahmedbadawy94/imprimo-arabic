@@ -776,7 +776,7 @@ export component WelcomePanel inherits Modal {
             height: 130px;
             property <length> cw: (self.width - 10px) / 2;
             for o[i] in [
-                { icon: @image-url("icons/book-open.svg"), name: T.t("level_novice"), desc: T.t("level_novice_d") },
+                { icon: @image-url("icons/wand-sparkles.svg"), name: T.t("level_novice"), desc: T.t("level_novice_d") },
                 { icon: @image-url("icons/settings.svg"), name: T.t("level_advanced"), desc: T.t("level_advanced_d") },
             ]: Rectangle {
                 property <bool> on: (i == 0) == root.novice;

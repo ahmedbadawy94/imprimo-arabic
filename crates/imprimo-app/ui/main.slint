@@ -633,6 +633,11 @@ export component AppWindow inherits Window {
                         }
                         Rectangle { width: 6px; }
                         IconButton {
+                            icon: @image-url("icons/wand-sparkles.svg");
+                            tip: T.t("wiz_tip");
+                            clicked => { root.open-wizard(); }
+                        }
+                        IconButton {
                             icon: @image-url("icons/settings.svg");
                             tip: T.t("settings_tip");
                             clicked => { SettingsDlg.open = true; }
@@ -671,11 +676,6 @@ export component AppWindow inherits Window {
                             text: T.t("open_pdf");
                             icon: @image-url("icons/folder-open.svg");
                             clicked => { root.open-file(); }
-                        }
-                        if root.novice: Button {
-                            text: T.t("wiz_button");
-                            icon: @image-url("icons/book-open.svg");
-                            clicked => { root.open-wizard(); }
                         }
                         if root.file-lines.length == 0: Hint {
                             text: T.t("no_file");
@@ -1041,7 +1041,7 @@ export component AppWindow inherits Window {
                                 }
                             }
                         }
-                        if root.preview-message != "": Rectangle {
+                        if root.preview-message != "" && root.file-lines.length > 0: Rectangle {
                             background: Theme.preview-bg;
                             Text {
                                 text: root.preview-message;
@@ -1050,6 +1050,47 @@ export component AppWindow inherits Window {
                                 horizontal-alignment: center;
                                 vertical-alignment: center;
                                 width: parent.width - 80px;
+                            }
+                        }
+                        // no file yet: the two ways to start
+                        if root.file-lines.length == 0: Rectangle {
+                            background: Theme.preview-bg;
+                            VerticalLayout {
+                                alignment: center;
+                                spacing: 14px;
+                                HorizontalLayout {
+                                    alignment: center;
+                                    Text {
+                                        text: T.t("drop_here");
+                                        color: Theme.text-dim;
+                                    }
+                                }
+                                HorizontalLayout {
+                                    alignment: center;
+                                    Button {
+                                        text: T.t("open_pdf");
+                                        icon: @image-url("icons/folder-open.svg");
+                                        primary: true;
+                                        clicked => { root.open-file(); }
+                                    }
+                                }
+                                HorizontalLayout {
+                                    alignment: center;
+                                    padding-top: 10px;
+                                    Text {
+                                        text: T.t("empty_or");
+                                        color: Theme.text-faint;
+                                        font-size: 11px;
+                                    }
+                                }
+                                HorizontalLayout {
+                                    alignment: center;
+                                    Button {
+                                        text: T.t("wiz_action");
+                                        icon: @image-url("icons/wand-sparkles.svg");
+                                        clicked => { root.open-wizard(); }
+                                    }
+                                }
                             }
                         }
                         // rendering takes a while: a small spinner in the corner (shown after 250 ms)
@@ -1249,7 +1290,7 @@ export component AppWindow inherits Window {
                         }
                         Button {
                             text: T.t("fold_action");
-                            icon: @image-url("icons/book-open.svg");
+                            icon: @image-url("icons/circle-play.svg");
                             enabled: root.can-save;
                             clicked => { root.show-fold(); }
                         }
@@ -1301,7 +1342,7 @@ export component AppWindow inherits Window {
                         Hint { text: T.t("sig_hint"); }
                         Button {
                             text: T.t("fold_action");
-                            icon: @image-url("icons/book-copy.svg");
+                            icon: @image-url("icons/circle-play.svg");
                             enabled: root.can-save;
                             clicked => { root.show-fold(); }
                         }

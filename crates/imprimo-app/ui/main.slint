@@ -406,6 +406,11 @@ export component AppWindow inherits Window {
     changed tab => { root.tab-changed(root.tab); }
     in property <[Thumb]> pages;                // source pages (left panel)
     in property <length> pages-height;
+    in property <[Thumb]> sides;                // sheet sides (left panel, Sheets tab)
+    in property <length> sides-height;
+    in-out property <int> side-tab: 0;          // left panel: 0 file + pages, 1 sheets
+    callback side-clicked(int);
+    callback side-tab-changed();
     in property <[Tick]> ruler-x;
     in property <[Tick]> ruler-y;
     in property <string> check-level;           // ok | warn | error (status bar)
@@ -638,15 +643,16 @@ export component AppWindow inherits Window {
                 background: Theme.panel;
                 VerticalLayout {
                     Tabs {
-                        labels: [T.t("file")];
-                        current: 0;
+                        labels: [T.t("file"), T.t("sheets_tab")];
+                        current <=> root.side-tab;
                         height: 40px; // the line under it continues the toolbar's edge
+                        selected => { root.side-tab-changed(); }
                     }
                     Rectangle {
                         height: 1px;
                         background: Theme.divider;
                     }
-                    VerticalLayout {
+                    if root.side-tab == 0: VerticalLayout {
                         padding: 12px;
                         spacing: 5px;
                         Button {
@@ -667,11 +673,61 @@ export component AppWindow inherits Window {
                         min-width: 0px;
                     }
                     }
-                    Rectangle {
+                    if root.side-tab == 0: Rectangle {
                         height: 1px;
                         background: Theme.divider;
                     }
-                    Flickable {
+                    if root.side-tab == 1: Flickable {
+                        vertical-stretch: 1;
+                        content-height: root.sides-height;
+                        for p[i] in root.sides: Rectangle {
+                            x: p.x;
+                            y: p.y;
+                            width: p.w;
+                            height: p.h + 18px;
+                            Rectangle {
+                                x: -3px;
+                                y: -3px;
+                                width: p.w + 6px;
+                                height: p.h + 6px;
+                                border-radius: 4px;
+                                border-width: p.current ? 2px : 0px;
+                                border-color: Theme.accent;
+                            }
+                            Rectangle {
+                                width: p.w;
+                                height: p.h;
+                                x: 0;
+                                y: 0;
+                                background: white;
+                                drop-shadow-blur: 4px;
+                                drop-shadow-color: Theme.shadow;
+                                Image {
+                                    x: 0;
+                                    y: 0;
+                                    width: p.w;
+                                    height: p.h;
+                                    source: p.img;
+                                    image-fit: contain;
+                                }
+                            }
+                            Text {
+                                y: p.h + 3px;
+                                height: 14px;
+                                width: p.w;
+                                text: p.label;
+                                color: p.current ? Theme.accent : Theme.text-faint;
+                                font-size: 11px;
+                                horizontal-alignment: center;
+                                overflow: elide;
+                            }
+                            TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.side-clicked(i); }
+                            }
+                        }
+                    }
+                    if root.side-tab == 0: Flickable {
                         vertical-stretch: 1;
                         content-height: root.pages-height;
                         for p[i] in root.pages: Rectangle {

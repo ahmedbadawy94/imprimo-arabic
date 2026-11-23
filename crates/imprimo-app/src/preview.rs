@@ -205,6 +205,8 @@ pub enum Request {
     Sheet { frame: Frame, side: usize, w: u32, h: u32, s2w: Matrix, bg: [u8; 3], token: u64 },
     /// Thumbnails of all sides (each fitted into `size` px).
     Overview { frame: Frame, size: u32, token: u64, first: usize },
+    /// Thumbnails of the sheet sides for the left panel (Sheets tab), low priority, resumable.
+    SideThumbs { frame: Frame, size: u32, token: u64 },
     /// Thumbnails of the source pages (left panel), each fitted into `size` px.
     Pages { source: PreviewSource, size: u32, token: u64 },
     /// Forget the cached bitmaps (a file was closed or replaced).
@@ -215,6 +217,7 @@ pub enum Reply {
     Sheet { img: Pixmap, token: u64 },
     Thumb { index: usize, img: Pixmap, token: u64 },
     Page { index: usize, img: Pixmap, token: u64 },
+    SideThumb { index: usize, img: Pixmap, token: u64 },
     Error(String),
 }
 
@@ -310,8 +313,9 @@ fn worker(b: Box<dyn PdfiumLibraryBindings>, rx: Receiver<Request>, on_reply: im
     let mut w = Worker { stats: Stats::default(), wanted: vec![], b, docs: HashMap::new(), proxies: HashMap::new(), cache: vec![], size: 0 };
     let mut pending: Vec<Request> = vec![];
     let mut page_job: Option<(PreviewSource, u32, u64, usize)> = None;
+    let mut side_job: Option<(Frame, u32, u64, usize)> = None;
     loop {
-        if pending.is_empty() && page_job.is_none() {
+        if pending.is_empty() && page_job.is_none() && side_job.is_none() {
             match rx.recv() {
                 Ok(r) => pending.push(r),
                 Err(_) => return,
@@ -329,6 +333,7 @@ fn worker(b: Box<dyn PdfiumLibraryBindings>, rx: Receiver<Request>, on_reply: im
                 r @ Request::Pages { .. } => pages = Some(r),
                 r @ Request::Sheet { .. } => sheet = Some(r),
                 r @ Request::Overview { .. } => overview = Some(r),
+                Request::SideThumbs { frame, size, token } => side_job = Some((frame, size, token, 0)),
             }
         }
         if clear {
@@ -387,6 +392,29 @@ fn worker(b: Box<dyn PdfiumLibraryBindings>, rx: Receiver<Request>, on_reply: im
             }
             if timing() {
                 eprintln!("overview {done}/{n} thumbnails: {:.0} ms", t0.elapsed().as_secs_f64() * 1000.0);
+            }
+        }
+        // sheet thumbnails (left panel, Sheets tab): resumed after every newer request
+        if let Some((frame, size, token, mut next)) = side_job.take() {
+            let n = frame.plan.sides.len();
+            while next < n {
+                pending.extend(rx.try_iter());
+                if !pending.is_empty() {
+                    break;
+                }
+                let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| w.thumb(&frame, next, size)));
+                match res {
+                    Ok(Ok(img)) => on_reply(Reply::SideThumb { index: next, img, token }),
+                    other if timing() => eprintln!("side thumb {next}: {:?}", other.map(|r| r.err())),
+                    _ => {}
+                }
+                next += 1;
+            }
+            if next < n {
+                side_job = Some((frame, size, token, next));
+            }
+            if !pending.is_empty() {
+                continue;
             }
         }
         // source page thumbnails (left panel): lowest priority, resumed after every newer request

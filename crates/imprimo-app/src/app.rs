@@ -124,6 +124,10 @@ pub struct App {
     pages: Vec<Thumb>,
     pages_model: Rc<VecModel<Thumb>>,
     pages_for: usize, // the infos the page thumbnails show (pointer)
+    sides: Vec<Thumb>, // left panel, Sheets tab
+    sides_model: Rc<VecModel<Thumb>>,
+    sides_for: usize, // the plan the sheet thumbnails show (pointer)
+    side_token: u64,
     page_token: u64,
     /// undo / redo: (settings, sheet key) after every change
     history: Vec<(Settings, String)>,
@@ -179,6 +183,10 @@ impl App {
             pages: vec![],
             pages_model: Rc::new(VecModel::default()),
             pages_for: 0,
+            sides: vec![],
+            sides_model: Rc::new(VecModel::default()),
+            sides_for: 0,
+            side_token: 0,
             page_token: 0,
             history: vec![],
             hist_idx: 0,
@@ -1500,6 +1508,7 @@ impl App {
         self.update_preflight(ui, &s);
         self.update_summaries(ui);
         self.render_current(ui);
+        self.request_sides(ui);
     }
 
     fn selected_pages(&self, ui: &AppWindow, logical: bool) -> BTreeSet<usize> {
@@ -1769,6 +1778,15 @@ impl App {
                     self.pages_model.set_row_data(index, th.clone());
                 }
             }
+            Reply::SideThumb { index, img, token } => {
+                if token != self.side_token {
+                    return;
+                }
+                if let Some(th) = self.sides.get_mut(index) {
+                    th.img = to_image(img);
+                    self.sides_model.set_row_data(index, th.clone());
+                }
+            }
             Reply::Error(e) => {
                 self.waiting = false;
                 ui.set_busy(false);
@@ -1823,6 +1841,62 @@ impl App {
         let dpr = ui.window().scale_factor() as f64;
         let source = PreviewSource { path, doc: main_doc, infos, map: PageMap::Same, opacity: 1.0, fill: ("off".into(), 0.0) };
         p.send(Request::Pages { source, size: (col_w * 1.3 * dpr) as u32, token: self.page_token });
+    }
+
+    /// Left panel, Sheets tab: one thumbnail per sheet side (one column), rendered by the worker.
+    pub fn request_sides(&mut self, ui: &AppWindow) {
+        if ui.get_side_tab() != 1 {
+            return;
+        }
+        let Some(plan) = self.plan.clone() else {
+            self.sides.clear();
+            self.sides_model.set_vec(vec![]);
+            self.sides_for = 0;
+            return;
+        };
+        let key = Arc::as_ptr(&plan) as usize;
+        if key == self.sides_for {
+            return;
+        }
+        self.sides_for = key;
+        let (box_w, gap) = (190.0f64, 14.0f64);
+        let k = (box_w / plan.sheet_w).min(box_w * 1.2 / plan.sheet_h);
+        let (w, h) = (plan.sheet_w * k, plan.sheet_h * k);
+        let labels = self.side_labels();
+        let old = std::mem::take(&mut self.sides);
+        for i in 0..plan.sides.len() {
+            self.sides.push(Thumb {
+                x: ((220.0 - w) / 2.0) as f32,
+                y: (gap + i as f64 * (h + 18.0 + gap)) as f32,
+                w: w as f32,
+                h: h as f32,
+                img: old.get(i).map(|t| t.img.clone()).unwrap_or_default(),
+                label: ss(labels.get(i).cloned().unwrap_or_default()),
+                current: i == self.side_idx,
+            });
+        }
+        ui.set_sides_height((gap + plan.sides.len() as f64 * (h + 18.0 + gap)) as f32);
+        self.sides_model.set_vec(self.sides.clone());
+        ui.set_sides(ModelRc::from(self.sides_model.clone()));
+        let Some(mut frame) = self.frame(ui) else { return };
+        frame.tags = None; // too small for page tags; the label names the pages
+        self.side_token += 1;
+        if std::env::var_os("IMPRIMO_TIMING").is_some() {
+            eprintln!("side thumbs: {} sides, preview {}", plan.sides.len(), self.preview.is_some());
+        }
+        let size = (w.max(h) * ui.window().scale_factor() as f64) as u32;
+        if let Some(p) = &self.preview {
+            p.send(Request::SideThumbs { frame, size, token: self.side_token });
+        }
+    }
+
+    pub fn side_clicked(&mut self, ui: &AppWindow, i: usize) {
+        let n = self.plan.as_ref().map(|p| p.sides.len()).unwrap_or(0);
+        if i < n {
+            self.side_idx = i;
+            self.update_nav(ui);
+            self.render_current(ui);
+        }
     }
 
     /// The first sheet side with page `i`.
@@ -2183,6 +2257,13 @@ impl App {
                     if th.current != cur {
                         th.current = cur;
                         self.pages_model.set_row_data(i, th.clone());
+                    }
+                }
+                for (i, th) in self.sides.iter_mut().enumerate() {
+                    let cur = i == self.side_idx;
+                    if th.current != cur {
+                        th.current = cur;
+                        self.sides_model.set_row_data(i, th.clone());
                     }
                 }
             }

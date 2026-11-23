@@ -118,6 +118,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let h = st.get("window_h").and_then(|v| v.as_f64()).unwrap_or(900.0).max(680.0);
         ui.window().set_size(slint::LogicalSize::new(w as f32, h as f32));
         ui.set_tab(st.get("tab").and_then(|v| v.as_i64()).unwrap_or(0).clamp(0, 2) as i32);
+        ui.set_side_tab(st.get("side_tab").and_then(|v| v.as_i64()).unwrap_or(0).clamp(0, 1) as i32);
     }
     APP.with(|a| *a.borrow_mut() = Some(app));
 
@@ -247,6 +248,11 @@ fn main() -> Result<(), slint::PlatformError> {
     on!(on_view_double, |ui, a, x: f32, y: f32| a.toggle_zoom(&ui, x as f64, y as f64));
     on!(on_thumb_clicked, |ui, a, i: i32| a.open_side(&ui, i as usize));
     on!(on_page_clicked, |ui, a, i: i32| a.page_clicked(&ui, i as usize));
+    on!(on_side_clicked, |ui, a, i: i32| a.side_clicked(&ui, i as usize));
+    on!(on_side_tab_changed, |ui, a| {
+        a.store.set("side_tab", ui.get_side_tab() as f64);
+        a.request_sides(&ui);
+    });
     on!(on_undo, |ui, a| a.undo_redo(&ui, -1));
     on!(on_tab_changed, |ui, a, i: i32| {
         let _ = &ui;

@@ -44,6 +44,8 @@ macro_rules! install_tr {
 
 mod app;
 mod crash;
+#[cfg(target_os = "macos")]
+mod macos_open;
 mod dialogs;
 mod preview;
 mod store;
@@ -118,6 +120,8 @@ fn main() -> Result<(), slint::PlatformError> {
     crash::install();
     let ui = AppWindow::new()?;
     MAIN_UI.with(|m| *m.borrow_mut() = Some(ui.as_weak()));
+    #[cfg(target_os = "macos")]
+    macos_open::install();
 
     install_tr!(ui);
 
@@ -464,18 +468,6 @@ fn main() -> Result<(), slint::PlatformError> {
 
     // development: open a window at start for screenshots (tools/shot.sh)
     #[cfg(debug_assertions)]
-    // development: open a window at start for screenshots (tools/shot.sh)
-    #[cfg(debug_assertions)]
-    // debug: minimize the main window after N s (side windows must go with it)
-    if let Some(secs) = std::env::var("IMPRIMO_DEBUG_MINIMIZE").ok().and_then(|v| v.parse::<u64>().ok()) {
-        let w = ui.as_weak();
-        slint::Timer::single_shot(std::time::Duration::from_secs(secs), move || {
-            use slint::winit_030::WinitWindowAccessor;
-            if let Some(ui) = w.upgrade() {
-                ui.window().with_winit_window(|w| w.set_minimized(true));
-            }
-        });
-    }
     if let Ok(which) = std::env::var("IMPRIMO_DEBUG_WINDOW") {
         let w = ui.as_weak();
         slint::Timer::single_shot(std::time::Duration::from_millis(1500), move || {

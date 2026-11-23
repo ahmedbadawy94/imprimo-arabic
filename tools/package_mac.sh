@@ -4,6 +4,7 @@
 set -e
 cd "$(dirname "$0")/.."
 V=$(grep -m1 '^version' Cargo.toml | sed 's/.*"\(.*\)".*/\1/')
+VN=${V%%-*} # macOS wants plain numbers in the bundle version (0.9.0-beta.1 → 0.9.0)
 export MACOSX_DEPLOYMENT_TARGET=11.0
 [ -f vendor/pdfium/mac-univ/lib/libpdfium.dylib ] || tools/fetch_pdfium.sh mac-univ
 cargo build --release -p imprimo-app --target aarch64-apple-darwin
@@ -36,8 +37,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleLocalizations</key><array><string>en</string><string>sk</string></array>
   <key>CFBundleName</key><string>Imprimo RS</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>$V</string>
-  <key>CFBundleVersion</key><string>$V</string>
+  <key>CFBundleShortVersionString</key><string>$VN</string>
+  <key>CFBundleVersion</key><string>$VN</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.graphics-design</string>
   <key>LSMinimumSystemVersion</key><string>11.0</string>
   <key>NSHighResolutionCapable</key><true/>

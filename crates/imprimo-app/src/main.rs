@@ -144,35 +144,56 @@ fn remember_main_window(ui: &AppWindow) {
     }
 }
 
+thread_local! {
+    static MAIN_UI: std::cell::RefCell<Option<slint::Weak<AppWindow>>> = const { std::cell::RefCell::new(None) };
+}
+
 /// macOS: makes a just shown window a child of the main window (stays above it, minimizes
 /// and moves with it). Windows gets the same through the owner window in the hook.
+/// The native windows appear a moment after show(), so this retries for a while.
 pub fn attach_to_main<C: slint::ComponentHandle + 'static>(d: &C) {
     #[cfg(target_os = "macos")]
-    {
-        let d = d.clone_strong(); // the caller's handle is gone when this runs
-        slint::Timer::single_shot(std::time::Duration::from_millis(30), move || {
-            use objc2::msg_send;
-            use objc2::runtime::AnyObject;
-            use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
-            use slint::winit_030::WinitWindowAccessor;
-            let Some(RawWindowHandle::AppKit(p)) = MAIN_HANDLE.with(|m| m.get()) else { return };
-            let child = d.window().with_winit_window(|w| w.window_handle().ok().map(|h| h.as_raw())).flatten();
-
-            let Some(RawWindowHandle::AppKit(c)) = child else { return };
-            // SAFETY: both views belong to live windows of this app, on the main thread
-            unsafe {
-                let pv = &*(p.ns_view.as_ptr() as *const AnyObject);
-                let cv = &*(c.ns_view.as_ptr() as *const AnyObject);
-                let pw: *mut AnyObject = msg_send![pv, window];
-                let cw: *mut AnyObject = msg_send![cv, window];
-                if !pw.is_null() && !cw.is_null() && pw != cw {
-                    let _: () = msg_send![&*pw, addChildWindow: &*cw, ordered: 1isize];
-                }
-            }
-        });
-    }
+    attach_try(d.clone_strong(), 0);
     #[cfg(not(target_os = "macos"))]
     let _ = d;
+}
+
+#[cfg(target_os = "macos")]
+fn attach_try<C: slint::ComponentHandle + 'static>(d: C, attempt: u32) {
+    slint::Timer::single_shot(std::time::Duration::from_millis(40), move || {
+        use objc2::msg_send;
+        use objc2::runtime::AnyObject;
+        use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        use slint::winit_030::WinitWindowAccessor;
+        let raw = |w: &slint::Window| w.with_winit_window(|w| w.window_handle().ok().map(|h| h.as_raw())).flatten();
+        let parent = MAIN_UI.with(|m| m.borrow().as_ref().and_then(|w| w.upgrade())).and_then(|ui| raw(ui.window()));
+        let child = raw(d.window());
+        let debug = std::env::var_os("IMPRIMO_TIMING").is_some();
+        let (Some(RawWindowHandle::AppKit(p)), Some(RawWindowHandle::AppKit(c))) = (parent, child) else {
+            if debug {
+                eprintln!("attach: attempt {attempt}: parent {} child {}", parent.is_some(), child.is_some());
+            }
+            if attempt < 25 {
+                attach_try(d, attempt + 1);
+            }
+            return;
+        };
+        // SAFETY: both views belong to live windows of this app, on the main thread
+        unsafe {
+            let pv = &*(p.ns_view.as_ptr() as *const AnyObject);
+            let cv = &*(c.ns_view.as_ptr() as *const AnyObject);
+            let pw: *mut AnyObject = msg_send![pv, window];
+            let cw: *mut AnyObject = msg_send![cv, window];
+            if debug {
+                eprintln!("attach: attempt {attempt}: parent {pw:?} child {cw:?}");
+            }
+            if !pw.is_null() && !cw.is_null() && pw != cw {
+                let _: () = msg_send![&*pw, addChildWindow: &*cw, ordered: 1isize];
+            } else if attempt < 25 {
+                attach_try(d, attempt + 1);
+            }
+        }
+    });
 }
 
 fn main() -> Result<(), slint::PlatformError> {
@@ -183,6 +204,7 @@ fn main() -> Result<(), slint::PlatformError> {
     crash::install();
     install_window_hook();
     let ui = AppWindow::new()?;
+    MAIN_UI.with(|m| *m.borrow_mut() = Some(ui.as_weak()));
 
     install_tr!(ui);
 

@@ -308,6 +308,12 @@ fn main() -> Result<(), slint::PlatformError> {
         let _ = (&ui, &a);
         open_path(app::SUPPORT_URL)
     });
+    on!(on_show_fold, |ui, a| {
+        let Some(p) = &a.plan else { return };
+        let g = ui.global::<FoldDlg>();
+        g.set_sheets(p.n_sheets.max(1) as i32);
+        g.set_open(true);
+    });
     on!(on_level_chosen, |ui, a, novice: bool| {
         let _ = &ui;
         a.store.set("level", if novice { "novice" } else { "advanced" });
@@ -498,6 +504,10 @@ fn main() -> Result<(), slint::PlatformError> {
                 "about" => windows::about(),
                 "settings" => ui.global::<SettingsDlg>().set_open(true),
                 "welcome" => ui.global::<WelcomeDlg>().set_open(true),
+                "fold" => {
+                    ui.global::<FoldDlg>().set_sheets(3);
+                    ui.global::<FoldDlg>().set_open(true);
+                }
                 w if w.starts_with("wizard") => {
                     let g = ui.global::<WizardDlg>();
                     g.set_step(w.trim_start_matches("wizard").parse::<i32>().unwrap_or(1) - 1);

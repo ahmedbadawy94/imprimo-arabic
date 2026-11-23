@@ -1007,3 +1007,168 @@ export component WizardPanel inherits Modal {
         }
     }
 }
+
+// Booklet: how the printed sheets become the booklet – an animation in four steps
+// (sheets, nesting, folding, the finished booklet). Saddle stitch: sheet k carries
+// N-2k+2 | 2k-1 on the front and 2k | N-2k+1 on the back (N = 4 × sheets).
+export global FoldDlg {
+    in-out property <bool> open;
+    in-out property <int> sheets: 3;
+}
+
+export component FoldPanel inherits Modal {
+    property <int> shown: min(FoldDlg.sheets, 6);
+    property <int> pages: FoldDlg.sheets * 4;
+    property <int> phase: 0;
+    property <length> stage-w: 540px;
+    property <length> stage-h: 230px;
+    property <length> sh: 120px;           // sheet height
+    property <length> sw: root.sh * 1.4;   // a spread of two pages
+    property <length> fan: root.shown > 1 ? min(70px, (root.stage-w - root.sw) / (root.shown - 1)) : 0px;
+    title: T.t("fold_title");
+    card-width: 600px;
+    close => { FoldDlg.open = false; }
+    Timer {
+        interval: 2200ms;
+        running: FoldDlg.open && root.phase < 3;
+        triggered => { root.phase += 1; }
+    }
+    VerticalLayout {
+        padding: 16px;
+        padding-top: 4px;
+        spacing: 10px;
+        Rectangle {
+            height: root.stage-h;
+            background: Theme.workspace;
+            border-radius: 8px;
+            clip: true;
+            // the sheets, the outer one (sheet 1) drawn last = on top; step 1 shows them
+            // side by side (smaller), then they go into one stack
+            for k in root.shown: sht := Rectangle {
+                property <int> sheet: root.shown - k;      // shown sheet number, last first
+                property <int> left: root.pages - 2 * self.sheet + 2;
+                property <int> right: 2 * self.sheet - 1;
+                property <length> h0: min(root.sh, (root.stage-w - 24px - (root.shown - 1) * 14px) / root.shown / 1.4);
+                property <length> row-w: root.shown * self.h0-w + (root.shown - 1) * 14px;
+                property <length> h0-w: self.h0 * 1.4;
+                property <length> xs: (parent.width - root.sw) / 2 + (self.sheet - 1) * 3px;
+                height: root.phase == 0 ? self.h0 : root.sh;
+                width: self.height * 1.4;
+                x: root.phase == 0 ? (parent.width - self.row-w) / 2 + (self.sheet - 1) * (self.h0-w + 14px)
+                    : root.phase == 3 ? self.xs - root.sw / 4 - 40px : self.xs;
+                y: root.phase == 0 ? (parent.height - self.h0) / 2 - 14px : (parent.height - root.sh) / 2 + (self.sheet - 1) * 3px - 8px;
+                animate x, y, height { duration: 900ms; easing: ease-in-out; }
+                // left page: folds away behind the right one
+                Rectangle {
+                    property <length> full: sht.width / 2;
+                    width: root.phase >= 2 ? 0px : self.full;
+                    x: self.full - self.width;
+                    height: parent.height;
+                    background: white;
+                    border-width: 1px;
+                    border-color: #b8bcc6;
+                    clip: true;
+                    animate width { duration: 900ms; easing: ease-in-out; }
+                    Text {
+                        text: sht.left;
+                        font-size: sht.height * 0.25;
+                        font-weight: 600;
+                        color: #3a3f4b;
+                    }
+                }
+                // right page
+                Rectangle {
+                    x: sht.width / 2;
+                    width: sht.width / 2;
+                    height: parent.height;
+                    background: white;
+                    border-width: 1px;
+                    border-color: #b8bcc6;
+                    Text {
+                        text: sht.right;
+                        font-size: sht.height * 0.25;
+                        font-weight: 600;
+                        color: sht.sheet == 1 ? #6b7cf0 : #3a3f4b;
+                    }
+                }
+                // the fold and the stitches
+                Rectangle {
+                    x: sht.width / 2 - 0.5px;
+                    width: 1px;
+                    height: parent.height;
+                    background: root.phase >= 1 ? #8b9cf5 : #b8bcc6;
+                }
+                for st in [0.28, 0.72]: Rectangle {
+                    x: sht.width / 2 - 2px;
+                    y: parent.height * st - 8px;
+                    width: 4px;
+                    height: 16px;
+                    border-radius: 2px;
+                    background: #5d6371;
+                    opacity: root.phase >= 2 ? 1 : 0;
+                    animate opacity { duration: 500ms; delay: 600ms; }
+                }
+                // sheet number and its back, under every sheet in step 1
+                Text {
+                    y: parent.height + 6px;
+                    width: parent.width;
+                    horizontal-alignment: center;
+                    text: T.f("fold_sheet", "n=" + sht.sheet) + "\n" + T.f("fold_back", "a=" + (2 * sht.sheet) + "|b=" + (root.pages - 2 * sht.sheet + 1));
+                    font-size: 11px;
+                    color: Theme.text-dim;
+                    opacity: root.phase == 0 ? 1 : 0;
+                    animate opacity { duration: 300ms; }
+                }
+            }
+            // step 4: the page order of the finished booklet
+            Text {
+                x: parent.width / 2 + 30px;
+                y: (parent.height - self.preferred-height) / 2;
+                width: parent.width / 2 - 50px;
+                text: "1 → 2 → 3 → … → " + root.pages;
+                font-size: 18px;
+                font-weight: 600;
+                color: Theme.accent;
+                wrap: word-wrap;
+                opacity: root.phase == 3 ? 1 : 0;
+                animate opacity { duration: 500ms; delay: 500ms; }
+            }
+            if FoldDlg.sheets > root.shown: Text {
+                x: 10px;
+                y: parent.height - 20px;
+                text: T.t("fold_more");
+                font-size: 11px;
+                color: Theme.text-faint;
+            }
+        }
+        Text {
+            text: [T.t("fold_s1"), T.t("fold_s2"), T.t("fold_s3"), T.t("fold_s4")][root.phase];
+            wrap: word-wrap;
+            color: Theme.text;
+            min-height: 34px;
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            for i in 4: Rectangle {
+                width: 22px;
+                height: 6px;
+                border-radius: 3px;
+                background: i <= root.phase ? Theme.accent : Theme.control-hover;
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.phase = i; }
+                }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Button {
+                text: T.t("fold_replay");
+                clicked => { root.phase = 0; }
+            }
+            Button {
+                text: T.t("close");
+                primary: true;
+                clicked => { FoldDlg.open = false; }
+            }
+        }
+    }
+}

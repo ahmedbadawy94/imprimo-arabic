@@ -626,34 +626,55 @@ export component ComboBox inherits Rectangle {
 
 export struct SegItem {
     icon: image,
-    tip: string,
+    label: string,  // short name under the icon
+    tip: string,    // the full name (tooltip)
 }
 
-// A row of icon buttons, one selected (the imposition modes); the name shows under it.
+// The imposition modes: tiles of one size with an icon and a short name (up to two lines),
+// `columns` per row, a shorter last row centered; one selected.
 export component Segmented inherits Rectangle {
     in property <[SegItem]> items;
     in-out property <int> current;
+    in property <int> columns: 4;
     callback selected(int);
-    height: 34px;
-    border-radius: Theme.radius;
-    background: Theme.control;
-    border-width: 1px;
-    border-color: Theme.border;
-    property <length> cell: (self.width - 4px) / max(1, root.items.length);
+    property <length> gap: 4px;
+    property <length> tile-h: 52px;
+    property <int> rows: (root.items.length + root.columns - 1) / root.columns;
+    property <length> cell: (self.width - (root.columns - 1) * root.gap) / root.columns;
+    height: root.rows * root.tile-h + (root.rows - 1) * root.gap;
     for it[i] in root.items: Rectangle {
-        x: 2px + i * root.cell;
-        y: 2px;
+        property <int> r: floor(i / root.columns);
+        property <int> c: mod(i, root.columns);
+        property <int> in-row: min(root.columns, root.items.length - self.r * root.columns);
+        property <length> row-x: (root.width - (self.in-row * root.cell + (self.in-row - 1) * root.gap)) / 2;
+        x: self.row-x + self.c * (root.cell + root.gap);
+        y: self.r * (root.tile-h + root.gap);
         width: root.cell;
-        height: parent.height - 4px;
-        border-radius: 4px;
-        background: i == root.current ? Theme.accent.with-alpha(0.25) : sta.has-hover ? Theme.control-hover : transparent;
-        border-width: i == root.current ? 1px : 0px;
-        border-color: Theme.accent.with-alpha(0.6);
+        height: root.tile-h;
+        border-radius: Theme.radius;
+        background: i == root.current ? Theme.accent.with-alpha(0.22) : sta.has-hover ? Theme.control-hover : Theme.control;
+        border-width: 1px;
+        border-color: i == root.current ? Theme.accent.with-alpha(0.7) : Theme.border;
         Icon {
+            y: 8px;
             source: it.icon;
             width: 18px;
             height: 18px;
             tint: i == root.current ? Theme.accent : Theme.text-dim;
+        }
+        Text {
+            x: 3px;
+            y: 29px;
+            width: parent.width - 6px;
+            height: parent.height - 31px;
+            text: it.label;
+            font-size: 11px;
+            color: i == root.current ? Theme.accent : Theme.text-dim;
+            font-weight: i == root.current ? 600 : 400;
+            horizontal-alignment: center;
+            vertical-alignment: top;
+            wrap: word-wrap;
+            overflow: elide;
         }
         sta := TouchArea {
             mouse-cursor: pointer;
@@ -662,7 +683,7 @@ export component Segmented inherits Rectangle {
                 root.selected(i);
             }
             changed has-hover => {
-                Tip.hover(self.has-hover, it.tip, root.absolute-position.x + 2px + (i + 0.5) * root.cell, root.absolute-position.y + root.height + 6px);
+                Tip.hover(self.has-hover, it.tip, root.absolute-position.x + parent.x + parent.width / 2, root.absolute-position.y + parent.y + parent.height + 6px);
             }
         }
     }

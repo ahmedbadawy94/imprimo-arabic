@@ -1118,13 +1118,13 @@ export component AppWindow inherits Window {
                         toggled(o) => { root.sec1 = o; root.section-toggled(1, o); }
                         Segmented {
                             items: [
-                                { icon: @image-url("icons/grid-3x3.svg"), tip: T.t("mode_repeat") },
-                                { icon: @image-url("icons/rows-3.svg"), tip: T.t("mode_sequential") },
-                                { icon: @image-url("icons/scissors.svg"), tip: T.t("mode_cutstack") },
-                                { icon: @image-url("icons/book-open.svg"), tip: T.t("mode_booklet") },
-                                { icon: @image-url("icons/book-copy.svg"), tip: T.t("mode_signatures") },
-                                { icon: @image-url("icons/grid-2x2.svg"), tip: T.t("mode_tile") },
-                                { icon: @image-url("icons/users.svg"), tip: T.t("mode_gang") },
+                                { icon: @image-url("icons/grid-3x3.svg"), label: T.t("mode_short_repeat"), tip: T.t("mode_repeat") },
+                                { icon: @image-url("icons/rows-3.svg"), label: T.t("mode_short_sequential"), tip: T.t("mode_sequential") },
+                                { icon: @image-url("icons/scissors.svg"), label: T.t("mode_short_cutstack"), tip: T.t("mode_cutstack") },
+                                { icon: @image-url("icons/book-open.svg"), label: T.t("mode_short_booklet"), tip: T.t("mode_booklet") },
+                                { icon: @image-url("icons/book-copy.svg"), label: T.t("mode_short_signatures"), tip: T.t("mode_signatures") },
+                                { icon: @image-url("icons/grid-2x2.svg"), label: T.t("mode_short_tile"), tip: T.t("mode_tile") },
+                                { icon: @image-url("icons/users.svg"), label: T.t("mode_short_gang"), tip: T.t("mode_gang") },
                             ];
                             current <=> root.form.mode;
                             selected => { root.changed(); }

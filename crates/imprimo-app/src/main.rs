@@ -351,6 +351,7 @@ fn main() -> Result<(), slint::PlatformError> {
         // trackpad gestures (macOS) and the middle button for panning
         let cursor = std::rc::Rc::new(std::cell::Cell::new((0.0f64, 0.0f64)));
         let middle = std::rc::Rc::new(std::cell::Cell::new(false));
+        let zoom_mods = std::rc::Rc::new(std::cell::Cell::new(false)); // Ctrl / Cmd / Alt held
         ui.window().on_winit_window_event(move |win, ev| {
             use winit::event::{ElementState, MouseButton, WindowEvent};
             let Some(ui) = w.upgrade() else { return slint::winit_030::EventResult::Propagate };
@@ -359,6 +360,13 @@ fn main() -> Result<(), slint::PlatformError> {
                 let (vw, vh) = (ui.get_view_w() as f64, ui.get_view_h() as f64);
                 let (lx, ly) = (x - vx, y - vy);
                 (lx >= 0.0 && ly >= 0.0 && lx <= vw && ly <= vh && !ui.get_overview_mode()).then_some((lx, ly))
+            };
+            // like in_view, but also over All sheets (pinch there changes the thumbnail size)
+            let in_area = |(x, y): (f64, f64)| -> Option<(f64, f64)> {
+                let (vx, vy) = (ui.get_view_x() as f64, ui.get_view_y() as f64);
+                let (vw, vh) = (ui.get_view_w() as f64, ui.get_view_h() as f64);
+                let (lx, ly) = (x - vx, y - vy);
+                (lx >= 0.0 && ly >= 0.0 && lx <= vw && ly <= vh).then_some((lx, ly))
             };
             match ev {
                 WindowEvent::CursorMoved { position, .. } => {
@@ -371,8 +379,25 @@ fn main() -> Result<(), slint::PlatformError> {
                     }
                 }
                 WindowEvent::PinchGesture { delta, .. } if delta.is_finite() => {
-                    if let Some(p) = in_view(cursor.get()) {
+                    if let Some(p) = in_area(cursor.get()) {
                         with_app(|a| a.zoom_by(&ui, 1.0 + *delta, Some(p)));
+                        return slint::winit_030::EventResult::PreventDefault;
+                    }
+                }
+                WindowEvent::ModifiersChanged(m) => {
+                    let st = m.state();
+                    zoom_mods.set(st.control_key() || st.super_key() || st.alt_key());
+                }
+                // All sheets: Ctrl/Cmd + wheel changes the thumbnail size (the list scrolls otherwise)
+                WindowEvent::MouseWheel { delta, .. } if zoom_mods.get() && ui.get_overview_mode() => {
+                    if let Some(p) = in_area(cursor.get()) {
+                        let dy = match delta {
+                            winit::event::MouseScrollDelta::LineDelta(_, y) => *y as f64 * 40.0,
+                            winit::event::MouseScrollDelta::PixelDelta(d) => d.y / win.scale_factor() as f64,
+                        };
+                        if dy != 0.0 {
+                            with_app(|a| a.zoom_by(&ui, (dy / 400.0).exp(), Some(p)));
+                        }
                         return slint::winit_030::EventResult::PreventDefault;
                     }
                 }

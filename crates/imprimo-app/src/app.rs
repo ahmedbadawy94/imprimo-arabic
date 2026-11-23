@@ -1986,6 +1986,43 @@ impl App {
         }
     }
 
+    // ------------------------------------------------------------ best sheet
+
+    /// Every common sheet format with the current settings (orientation and layout
+    /// automatic), compared by usage. Opens the panel.
+    pub fn best_sheet(&mut self, ui: &AppWindow) {
+        use imprimo_core::settings::SHEET_PRESETS;
+        let Some(infos) = self.infos.clone() else { return };
+        if self.gang_active {
+            return;
+        }
+        let cur = self.read_settings(ui);
+        let cur_idx = ui.get_form().sheet;
+        let mut rows: Vec<crate::SheetRow> = vec![];
+        for (i, (name, w, h)) in SHEET_PRESETS.iter().enumerate() {
+            let mut s = cur.clone();
+            s.sheet_w = *w;
+            s.sheet_h = *h;
+            s.fit_sheet = false;
+            s.orientation = "auto".into();
+            s.cols = 0;
+            s.rows = 0;
+            let (per, sheets, usage) = match build_plan(&infos, &s, None) {
+                Ok(p) if p.per_sheet > 0 => (p.per_sheet.to_string(), p.n_sheets.to_string(), p.utilization() as f32),
+                _ => ("–".into(), "–".into(), -1.0),
+            };
+            rows.push(crate::SheetRow { index: i as i32, name: ss(*name), per: ss(per), sheets: ss(sheets), r#use: usage, best: false, current: i as i32 == cur_idx });
+        }
+        let best = rows.iter().enumerate().filter(|(_, r)| r.r#use >= 0.0).max_by(|a, b| a.1.r#use.total_cmp(&b.1.r#use)).map(|(i, _)| i);
+        if let Some(b) = best {
+            rows[b].best = true;
+        }
+        rows.sort_by(|a, b| b.r#use.total_cmp(&a.r#use));
+        let g = ui.global::<crate::SheetDlg>();
+        g.set_rows(model(rows));
+        g.set_open(true);
+    }
+
     // ------------------------------------------------------------ batch
 
     fn batch_rows(&self, ui: &AppWindow) {

@@ -411,6 +411,7 @@ fn main() -> Result<(), slint::PlatformError> {
             }
         });
     }
+    on!(on_show_best_sheet, |ui, a| a.best_sheet(&ui));
     on!(on_show_fold, |ui, a| {
         let Some(p) = &a.plan else { return };
         if !p.signatures.is_empty() {
@@ -637,6 +638,9 @@ fn main() -> Result<(), slint::PlatformError> {
                 "settings" => ui.global::<SettingsDlg>().set_open(true),
                 "welcome" => ui.global::<WelcomeDlg>().set_open(true),
                 "hot" => ui.global::<HotDlg>().set_open(true),
+                "best" => {
+                    with_app(|a| a.best_sheet(&ui));
+                }
                 "batch" => {
                     ui.global::<BatchDlg>().set_open(true);
                     // IMPRIMO_DEBUG_BATCH=out_dir|file1|file2…: fill and start

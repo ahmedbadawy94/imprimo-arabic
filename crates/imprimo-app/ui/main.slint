@@ -3,9 +3,9 @@
 import { Palette } from "std-widgets.slint";
 import { T, Tip, Theme, Icon, Hint, Label, StepHeader, Section, Row, Button, IconButton, CheckBox, Switch, ComboBox, LineEdit, NumField, IntField, ToolBtn, Segmented, SegItem, Tabs, ScrollView, CheckItem, CheckList, IssueItem } from "widgets.slint";
 
-import { InputDlg, InputPanel, PresetsDlg, PresetsPanel, CoverDlg, CoverPanel, SpotsDlg, SpotsPanel, SpotRow, ExamplesDlg, ExamplesPanel, Lesson, AboutDlg, AboutPanel, TextDlg, TextPanel, SettingsDlg, SettingsPanel, WelcomeDlg, WelcomePanel, WizardDlg, WizardPanel, FoldDlg, FoldPanel, SigFoldDlg, SigFoldPanel, SigInfo, HotDlg, HotPanel, BatchDlg, BatchPanel, BatchRow } from "dialogs.slint";
+import { InputDlg, InputPanel, PresetsDlg, PresetsPanel, CoverDlg, CoverPanel, SpotsDlg, SpotsPanel, SpotRow, ExamplesDlg, ExamplesPanel, Lesson, AboutDlg, AboutPanel, TextDlg, TextPanel, SettingsDlg, SettingsPanel, WelcomeDlg, WelcomePanel, WizardDlg, WizardPanel, FoldDlg, FoldPanel, SigFoldDlg, SigFoldPanel, SigInfo, HotDlg, HotPanel, BatchDlg, BatchPanel, BatchRow, SheetDlg, SheetPanel, SheetRow } from "dialogs.slint";
 
-export { T, Theme, CheckItem, IssueItem, SegItem, InputDlg, PresetsDlg, CoverDlg, SpotsDlg, SpotRow, ExamplesDlg, Lesson, AboutDlg, TextDlg, SettingsDlg, WelcomeDlg, WizardDlg, FoldDlg, SigFoldDlg, SigInfo, HotDlg, BatchDlg, BatchRow, Palette }
+export { T, Theme, CheckItem, IssueItem, SegItem, InputDlg, PresetsDlg, CoverDlg, SpotsDlg, SpotRow, ExamplesDlg, Lesson, AboutDlg, TextDlg, SettingsDlg, WelcomeDlg, WizardDlg, FoldDlg, SigFoldDlg, SigInfo, HotDlg, BatchDlg, BatchRow, SheetDlg, SheetRow, Palette }
 
 // Every value of the panel; Rust turns it into imprimo_core::Settings.
 export struct Form {
@@ -376,6 +376,7 @@ export component AppWindow inherits Window {
     callback wizard-at-start-changed(bool);
     callback ask-level-changed(bool);
     callback show-fold();
+    callback show-best-sheet();
     callback wizard-finish(int, bool, int);
     public function open-wizard() {
         WizardDlg.step = 0;
@@ -1446,6 +1447,12 @@ export component AppWindow inherits Window {
                                 edited => { root.changed(); }
                             }
                         }
+                        if root.form.mode != 5 && root.form.mode != 6: Button {
+                            text: T.t("best_action");
+                            icon: @image-url("icons/layout-grid.svg");
+                            enabled: root.can-save;
+                            clicked => { root.show-best-sheet(); }
+                        }
                     }
                     if root.form.mode != 3 && root.form.mode != 4 && root.form.mode != 5: Section {
                         title: T.t("layout_group");
@@ -2276,6 +2283,16 @@ export component AppWindow inherits Window {
         }
         back-to-choice => { WelcomeDlg.open = true; }
         finish(job, both, sheet) => { root.wizard-finish(job, both, sheet); }
+    }
+    if SheetDlg.open: SheetPanel {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        apply(i) => {
+            root.form.sheet = i;
+            root.sheet-changed();
+        }
     }
     if BatchDlg.open: BatchPanel { x: 0; y: 0; width: root.width; height: root.height; presets: root.job-presets; }
     if HotDlg.open: HotPanel { x: 0; y: 0; width: root.width; height: root.height; presets: root.job-presets; }

@@ -1677,3 +1677,122 @@ export component BatchPanel inherits Modal {
         }
     }
 }
+
+// The best press sheet: the PDF imposed on every common format, compared by waste.
+export struct SheetRow {
+    index: int,     // in the sheet format list
+    name: string,
+    per: string,    // pieces / pages per sheet
+    sheets: string,
+    use: float,     // 0..1, -1 = doesn't fit
+    best: bool,
+    current: bool,
+}
+
+export global SheetDlg {
+    in-out property <bool> open;
+    in-out property <[SheetRow]> rows;
+}
+
+export component SheetPanel inherits Modal {
+    callback apply(int);
+    title: T.t("best_title");
+    card-width: 620px;
+    close => { SheetDlg.open = false; }
+    VerticalLayout {
+        padding: 16px;
+        padding-top: 4px;
+        spacing: 8px;
+        Text {
+            text: T.t("best_intro");
+            color: Theme.text-dim;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 10px;
+            spacing: 10px;
+            Text { text: T.t("best_col_sheet"); color: Theme.text-faint; width: 150px; font-size: 11px; }
+            Text { text: T.t("best_col_per"); color: Theme.text-faint; width: 70px; font-size: 11px; horizontal-alignment: right; }
+            Text { text: T.t("best_col_sheets"); color: Theme.text-faint; width: 60px; font-size: 11px; horizontal-alignment: right; }
+            Text { text: T.t("best_col_use"); color: Theme.text-faint; horizontal-stretch: 1; font-size: 11px; }
+            Rectangle { width: 70px; }
+        }
+        for r in SheetDlg.rows: Rectangle {
+            height: 34px;
+            border-radius: 6px;
+            background: r.best ? Theme.ok.with-alpha(0.12) : r.current ? Theme.accent.with-alpha(0.12) : transparent;
+            border-width: r.best ? 1px : 0px;
+            border-color: Theme.ok.with-alpha(0.5);
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 6px;
+                spacing: 10px;
+                VerticalLayout {
+                    width: 150px;
+                    alignment: center;
+                    Text { text: r.name; color: Theme.text; font-weight: r.best || r.current ? 600 : 400; }
+                    if r.best || r.current: Text {
+                        text: r.best ? T.t("best_badge") : T.t("best_current");
+                        font-size: 10px;
+                        color: r.best ? Theme.ok : Theme.accent;
+                    }
+                }
+                Text { text: r.per; width: 70px; color: Theme.text; vertical-alignment: center; horizontal-alignment: right; }
+                Text { text: r.sheets; width: 60px; color: Theme.text; vertical-alignment: center; horizontal-alignment: right; }
+                HorizontalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 8px;
+                    if r.use >= 0: VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 1;
+                        Rectangle {
+                            height: 8px;
+                            border-radius: 4px;
+                            background: Theme.control-hover;
+                            Rectangle {
+                                x: 0;
+                                width: parent.width * clamp(r.use, 0, 1);
+                                height: parent.height;
+                                border-radius: 4px;
+                                background: r.best ? Theme.ok : Theme.accent;
+                            }
+                        }
+                    }
+                    Text {
+                        text: r.use >= 0 ? round(r.use * 100) + " %" : T.t("best_none");
+                        width: r.use >= 0 ? 40px : 120px;
+                        color: r.use >= 0 ? Theme.text : Theme.text-faint;
+                        vertical-alignment: center;
+                        horizontal-alignment: right;
+                    }
+                }
+                VerticalLayout {
+                    width: 70px;
+                    alignment: center;
+                    if r.use >= 0 && !r.current: Button {
+                        text: T.t("best_use");
+                        clicked => {
+                            SheetDlg.open = false;
+                            root.apply(r.index);
+                        }
+                    }
+                }
+            }
+        }
+        Text {
+            text: T.t("best_hint");
+            color: Theme.text-faint;
+            font-size: 11px;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            alignment: end;
+            Button {
+                text: T.t("close");
+                primary: true;
+                clicked => { SheetDlg.open = false; }
+            }
+        }
+    }
+}

@@ -97,21 +97,6 @@
                 shortcut: @keys(Control + Digit1);
                 activated => { root.zoom-actual(); }
             }
-            MenuSeparator { }
-            Menu {
-                title: T.t("language");
-                for l[i] in root.languages: MenuItem {
-                    title: (i == root.language-index ? "✓ " : "    ") + l;
-                    activated => { root.language(i); }
-                }
-            }
-            Menu {
-                title: T.t("appearance");
-                for th[i] in [T.t("theme_system"), T.t("theme_light"), T.t("theme_dark")]: MenuItem {
-                    title: (i == root.theme-index ? "✓ " : "    ") + th;
-                    activated => { root.theme(i); }
-                }
-            }
         }
         Menu {
             title: T.t("help_menu");
@@ -124,6 +109,11 @@
                 title: T.t("about_action");
                 role: about;
                 activated => { root.show-about(); }
+            }
+            MenuItem {
+                title: T.t("settings_action");
+                role: preferences;
+                activated => { SettingsDlg.open = true; }
             }
             MenuItem {
                 title: T.t("about_show_license") + "…";

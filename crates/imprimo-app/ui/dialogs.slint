@@ -3,7 +3,7 @@
 // Each one has a global with its state (Rust sets it) and `open`.
 
 import { Palette } from "std-widgets.slint";
-import { T, Hint, NumField, IntField, Row, Theme, Button, IconButton, LineEdit, ComboBox, CheckBox, ScrollView, ListBox, TextArea, Icon } from "widgets.slint";
+import { T, Hint, NumField, IntField, Row, Theme, Button, IconButton, LineEdit, ComboBox, CheckBox, Switch, ScrollView, ListBox, TextArea, Icon } from "widgets.slint";
 
 // The host of every panel: dims the window, swallows clicks and the wheel behind the card,
 // Escape or × closes. Only one level deep per panel; later panels are drawn on top.
@@ -646,6 +646,60 @@ export component TextPanel inherits Modal {
             Button {
                 text: T.t("close");
                 clicked => { TextDlg.open = false; }
+            }
+        }
+    }
+}
+
+// Settings: language, appearance, update check (the gear in the top bar, app menu → Settings…).
+export global SettingsDlg {
+    in-out property <bool> open;
+}
+
+export component SettingsPanel inherits Modal {
+    in property <[string]> languages;
+    in property <int> language-index;
+    in property <int> theme-index;
+    in property <bool> updates-auto;
+    callback language(int);
+    callback theme(int);
+    callback updates-auto-changed(bool);
+    title: T.t("settings_title");
+    card-width: 460px;
+    close => { SettingsDlg.open = false; }
+    VerticalLayout {
+        padding: 16px;
+        padding-top: 8px;
+        spacing: 10px;
+        Row {
+            label: T.t("language");
+            label-width: 130px;
+            ComboBox {
+                model: root.languages;
+                current-index: root.language-index;
+                selected => { root.language(self.current-index); }
+            }
+        }
+        Row {
+            label: T.t("appearance");
+            label-width: 130px;
+            ComboBox {
+                model: [T.t("theme_system"), T.t("theme_light"), T.t("theme_dark")];
+                current-index: root.theme-index;
+                selected => { root.theme(self.current-index); }
+            }
+        }
+        CheckBox {
+            text: T.t("upd_auto");
+            checked: root.updates-auto;
+            toggled => { root.updates-auto-changed(self.checked); }
+        }
+        HorizontalLayout {
+            alignment: end;
+            Button {
+                text: T.t("close");
+                primary: true;
+                clicked => { SettingsDlg.open = false; }
             }
         }
     }

@@ -381,6 +381,9 @@ pub fn report(ui: &AppWindow) {
                 lines.push(format!("Warnings: {}", p.warnings.join(" | ")));
             }
         }
+        if let Some(e) = crate::crash::last() {
+            lines.push(format!("Error: {e}"));
+        }
         lines.join("\n")
     })
     .unwrap_or_default();

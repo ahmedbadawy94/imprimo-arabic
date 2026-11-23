@@ -2382,7 +2382,8 @@ pub fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
     APP.with(|a| {
         let shared = a.borrow().as_ref()?.clone();
         let mut app = shared.try_borrow_mut().ok()?;
-        Some(f(&mut app))
+        // a panic becomes an error message, never an abort in the native event loop
+        crate::crash::guard(|| f(&mut app))
     })
 }
 

@@ -43,6 +43,7 @@ macro_rules! install_tr {
 }
 
 mod app;
+mod crash;
 mod dialogs;
 mod preview;
 mod store;
@@ -104,6 +105,7 @@ fn main() -> Result<(), slint::PlatformError> {
         preview::proxy_selftest(&spec);
         return Ok(());
     }
+    crash::install();
     let ui = AppWindow::new()?;
 
     install_tr!(ui);

@@ -100,6 +100,12 @@ pub struct App {
     pub store: Store,
     pub path: Option<String>,
     pub src: Option<Arc<Document>>,
+    /// page edits: the PDF as opened, appended PDFs, the page list and its file for pdfium
+    base: Option<Arc<Document>>,
+    extra_docs: Vec<Arc<Document>>,
+    edits: Option<Vec<imprimo_core::pages::PageSrc>>,
+    edit_path: Option<PathBuf>,
+    page_sel: BTreeSet<usize>, // selected pages (of the imposed PDF, 0-based)
     pub profile: Option<SourceProfile>,
     main_findings: Option<Findings>,
     findings: Option<Findings>,
@@ -168,6 +174,11 @@ impl App {
             findings: None,
             infos: None,
             infos_key: None,
+            base: None,
+            extra_docs: vec![],
+            edits: None,
+            edit_path: None,
+            page_sel: BTreeSet::new(),
             layers: vec![],
             jobs: vec![],
             gang: None,
@@ -795,6 +806,12 @@ impl App {
         };
         let doc = Arc::new(doc);
         self.src = Some(doc.clone());
+        self.base = Some(doc.clone());
+        self.extra_docs.clear();
+        self.edits = None;
+        self.page_sel.clear();
+        ui.set_pages_edited(false);
+        ui.set_page_sel_count(0);
         self.path = Some(path.to_string());
         if let Some(d) = Path::new(path).parent() {
             self.last_dir = d.to_string_lossy().into_owned();
@@ -1647,7 +1664,7 @@ impl App {
         let plan = self.plan.clone()?;
         let s = self.read_settings(ui);
         let fill = (s.bleed_fill.clone(), mm(s.bleed.max(0.0)));
-        let main_path = if self.gang_active { self.gang.as_ref()?.path.clone() } else { PathBuf::from(self.path.as_ref()?) };
+        let main_path = if self.gang_active { self.gang.as_ref()?.path.clone() } else { self.view_path()? };
         let infos = self.infos.clone()?;
         let infos_len = infos.len();
         let mut sources = vec![];
@@ -1924,13 +1941,13 @@ impl App {
             } else {
                 format!("{} {}", info.pdf_page + 1, if info.half == "left" { "L" } else { "R" })
             };
-            out.push(Thumb { x: x as f32, y: y as f32, w: w as f32, h: h as f32, img: Default::default(), label: ss(label), current: false });
+            out.push(Thumb { x: x as f32, y: y as f32, w: w as f32, h: h as f32, img: Default::default(), label: ss(label), current: false, selected: false });
         }
         ui.set_pages_height((y + row_h + 18.0 + gap) as f32);
         self.pages = out;
         self.pages_model.set_vec(self.pages.clone());
         ui.set_pages(ModelRc::from(self.pages_model.clone()));
-        let main_path = if self.gang_active { self.gang.as_ref().map(|g| g.path.clone()) } else { self.path.as_ref().map(PathBuf::from) };
+        let main_path = if self.gang_active { self.gang.as_ref().map(|g| g.path.clone()) } else { self.view_path() };
         let main_doc = if self.gang_active { self.gang.as_ref().map(|g| g.doc.clone()) } else { self.src.clone() };
         let (Some(path), Some(p)) = (main_path, &self.preview) else { return };
         self.page_token += 1;
@@ -2171,6 +2188,7 @@ impl App {
                 img: old.get(i).map(|t| t.img.clone()).unwrap_or_default(),
                 label: ss(labels.get(i).cloned().unwrap_or_default()),
                 current: i == self.side_idx,
+                selected: false,
             });
         }
         ui.set_sides_height((gap + plan.sides.len() as f64 * (h + 18.0 + gap)) as f32);
@@ -2195,6 +2213,232 @@ impl App {
             self.update_nav(ui);
             self.render_current(ui);
         }
+    }
+
+    // ------------------------------------------------------------ page edits
+
+    /// The file pdfium shows for the open PDF: the edited one while there are edits.
+    fn view_path(&self) -> Option<PathBuf> {
+        if self.edits.is_some() {
+            return self.edit_path.clone();
+        }
+        self.path.as_ref().map(PathBuf::from)
+    }
+
+    fn mark_selected(&mut self) {
+        let Some(infos) = &self.infos else { return };
+        for (i, th) in self.pages.iter_mut().enumerate() {
+            let sel = infos.get(i).is_some_and(|inf| self.page_sel.contains(&inf.pdf_page));
+            if th.selected != sel {
+                th.selected = sel;
+                self.pages_model.set_row_data(i, th.clone());
+            }
+        }
+    }
+
+    /// Click on a page in the left panel: select it (Shift: a range, Cmd/Ctrl: add or
+    /// remove) and show its sheet.
+    pub fn page_select(&mut self, ui: &AppWindow, i: usize, range: bool, toggle: bool) {
+        let Some(infos) = &self.infos else { return };
+        let Some(pdf) = infos.get(i).map(|x| x.pdf_page) else { return };
+        if range {
+            let from = self.page_sel.iter().next().cloned().unwrap_or(pdf);
+            let (a, b) = (from.min(pdf), from.max(pdf));
+            self.page_sel = (a..=b).collect();
+        } else if toggle {
+            if !self.page_sel.remove(&pdf) {
+                self.page_sel.insert(pdf);
+            }
+        } else {
+            self.page_sel = [pdf].into();
+        }
+        ui.set_page_sel_count(self.page_sel.len() as i32);
+        self.mark_selected();
+        self.page_clicked(ui, i);
+    }
+
+    /// Insert blank, duplicate, turn, move, delete the selected pages.
+    pub fn page_edit(&mut self, ui: &AppWindow, op: &str) {
+        use imprimo_core::pages::{identity, PageSrc};
+        let Some(base) = self.base.clone() else { return };
+        let mut list = self.edits.clone().unwrap_or_else(|| identity(&base));
+        let n = list.len();
+        let mut sel: Vec<usize> = self.page_sel.iter().cloned().filter(|i| *i < n).collect();
+        if sel.is_empty() && op != "blank" {
+            return;
+        }
+        let like = |p: &PageSrc| match p {
+            PageSrc::Page { doc, page, .. } => PageSrc::Blank { doc: *doc, like: *page },
+            b => b.clone(),
+        };
+        match op {
+            "blank" => {
+                let at = sel.first().cloned().unwrap_or(n);
+                let model = list.get(at.min(n.saturating_sub(1))).map(like).unwrap_or(PageSrc::Blank { doc: 0, like: 0 });
+                list.insert(at, model);
+                sel = vec![at];
+            }
+            "dup" => {
+                for (k, i) in sel.clone().into_iter().enumerate() {
+                    let at = i + k + 1;
+                    let item = list[i + k].clone();
+                    list.insert(at, item);
+                }
+                sel = sel.iter().enumerate().map(|(k, i)| i + k + 1).collect();
+            }
+            "rot" => {
+                for i in &sel {
+                    list[*i] = list[*i].rotated(90);
+                }
+            }
+            "left" => {
+                if sel[0] == 0 {
+                    return;
+                }
+                for i in sel.iter_mut() {
+                    list.swap(*i - 1, *i);
+                    *i -= 1;
+                }
+            }
+            "right" => {
+                if *sel.last().unwrap() + 1 >= n {
+                    return;
+                }
+                for i in sel.iter_mut().rev() {
+                    list.swap(*i, *i + 1);
+                    *i += 1;
+                }
+            }
+            "del" => {
+                if sel.len() >= n {
+                    return; // at least one page stays
+                }
+                for i in sel.iter().rev() {
+                    list.remove(*i);
+                }
+                sel = vec![sel[0].min(list.len() - 1)];
+            }
+            _ => return,
+        }
+        self.page_sel = sel.into_iter().collect();
+        self.edits = Some(list);
+        self.apply_edits(ui);
+    }
+
+    /// Drag and drop in the left panel: the selection (or page `from`) goes before `to`.
+    pub fn page_move(&mut self, ui: &AppWindow, from: usize, to: usize) {
+        use imprimo_core::pages::identity;
+        let Some(base) = self.base.clone() else { return };
+        let Some(infos) = &self.infos else { return };
+        let (Some(f), Some(t_)) = (infos.get(from).map(|x| x.pdf_page), infos.get(to).map(|x| x.pdf_page)) else { return };
+        let mut list = self.edits.clone().unwrap_or_else(|| identity(&base));
+        let moving: Vec<usize> = if self.page_sel.contains(&f) { self.page_sel.iter().cloned().collect() } else { vec![f] };
+        if moving.contains(&t_) {
+            return;
+        }
+        let items: Vec<_> = moving.iter().map(|i| list[*i].clone()).collect();
+        let before = moving.iter().filter(|i| **i < t_).count();
+        for i in moving.iter().rev() {
+            list.remove(*i);
+        }
+        let at = if f < t_ { t_ + 1 - before } else { t_ - before };
+        let at = at.min(list.len());
+        for (k, it) in items.into_iter().enumerate() {
+            list.insert(at + k, it);
+        }
+        self.page_sel = (at..at + moving.len()).collect();
+        self.edits = Some(list);
+        self.apply_edits(ui);
+    }
+
+    /// A drop at (x, y) in the left panel: before the page under the pointer (nearest).
+    pub fn page_drop(&mut self, ui: &AppWindow, from: usize, x: f64, y: f64) {
+        let mut best: Option<(usize, f64)> = None;
+        for (i, th) in self.pages.iter().enumerate() {
+            let (cx, cy) = (th.x as f64 + th.w as f64 / 2.0, th.y as f64 + th.h as f64 / 2.0);
+            let d = (cx - x).hypot(cy - y);
+            if best.is_none_or(|b| d < b.1) {
+                best = Some((i, d));
+            }
+        }
+        if let Some((to, _)) = best {
+            if to != from {
+                self.page_move(ui, from, to);
+            }
+        }
+    }
+
+    pub fn append_pdfs(&mut self, ui: &AppWindow, paths: Vec<String>) {
+        use imprimo_core::pages::{identity, PageSrc};
+        let Some(base) = self.base.clone() else { return };
+        let mut list = self.edits.clone().unwrap_or_else(|| identity(&base));
+        for p in paths {
+            match open_pdf(&p) {
+                Ok(d) => {
+                    let d = Arc::new(d);
+                    self.extra_docs.push(d.clone());
+                    let k = self.extra_docs.len();
+                    list.extend((0..page_ids(&d).len()).map(|i| PageSrc::Page { doc: k, page: i, rot: 0 }));
+                }
+                Err(e) => crate::dialogs::warn(&e.0),
+            }
+        }
+        self.edits = Some(list);
+        self.apply_edits(ui);
+    }
+
+    pub fn reset_edits(&mut self, ui: &AppWindow) {
+        self.edits = None;
+        self.extra_docs.clear();
+        self.page_sel.clear();
+        self.src = self.base.clone();
+        self.after_source_change(ui);
+    }
+
+    /// Builds the edited PDF (written to a temporary file for the preview) and uses it.
+    fn apply_edits(&mut self, ui: &AppWindow) {
+        let (Some(base), Some(list)) = (self.base.clone(), self.edits.clone()) else { return };
+        let mut docs: Vec<&Document> = vec![&base];
+        docs.extend(self.extra_docs.iter().map(|d| d.as_ref()));
+        let mut out = match imprimo_core::pages::assemble(&docs, &list) {
+            Ok(d) => d,
+            Err(e) => {
+                crate::dialogs::warn(&e);
+                return;
+            }
+        };
+        let path = std::env::temp_dir().join(format!("imprimo-edit-{}.pdf", std::process::id()));
+        if let Err(e) = out.save(&path) {
+            crate::dialogs::warn(&e.to_string());
+            return;
+        }
+        self.edit_path = Some(path);
+        self.src = Some(Arc::new(out));
+        self.after_source_change(ui);
+    }
+
+    fn after_source_change(&mut self, ui: &AppWindow) {
+        let Some(doc) = self.src.clone() else { return };
+        if let Some(p) = &self.preview {
+            p.send(Request::Clear);
+        }
+        self.infos = None;
+        self.infos_key = None;
+        self.crease_key = None;
+        self.pages_for = 0;
+        self.sides_for = 0;
+        self.reset_jobs();
+        let f = scan(&doc, None);
+        self.findings = Some(f.clone());
+        self.main_findings = Some(f);
+        let n = page_ids(&doc).len();
+        self.page_sel.retain(|i| *i < n);
+        ui.set_pages_edited(self.edits.is_some());
+        ui.set_page_sel_count(self.page_sel.len() as i32);
+        self.describe_source(ui);
+        self.refresh(ui);
+        self.request_pages(ui);
+        self.mark_selected();
     }
 
     /// The first sheet side with page `i`.
@@ -2461,6 +2705,7 @@ impl App {
                 img: old.get(i).map(|t| t.img.clone()).unwrap_or_default(),
                 label: ss(labels.get(i).cloned().unwrap_or_default()),
                 current: i == self.side_idx,
+                selected: false,
             });
         }
         let rows = n.div_ceil(cols);
@@ -2557,6 +2802,7 @@ impl App {
                         self.pages_model.set_row_data(i, th.clone());
                     }
                 }
+                self.mark_selected();
                 for (i, th) in self.sides.iter_mut().enumerate() {
                     let cur = i == self.side_idx;
                     if th.current != cur {

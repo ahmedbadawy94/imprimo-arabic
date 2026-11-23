@@ -143,6 +143,7 @@ export struct Thumb {
     img: image,
     label: string,
     current: bool,
+    selected: bool,
 }
 
 export struct FileLine {
@@ -446,6 +447,16 @@ export component AppWindow inherits Window {
     callback undo();
     callback redo();
     callback page-clicked(int);
+    callback page-select(int, bool, bool);
+    callback page-edit(string);
+    callback page-drop(int, length, length);
+    callback append-pdf();
+    callback reset-edits();
+    in property <bool> pages-edited;
+    in property <int> page-sel-count;
+    in-out property <int> page-drag-i: -1;
+    in-out property <length> page-drag-x;
+    in-out property <length> page-drag-y;
     background: Theme.workspace;
     default-font-size: 12px;
 
@@ -704,6 +715,43 @@ export component AppWindow inherits Window {
                         overflow: elide;
                         min-width: 0px;
                     }
+                    // page edits: append, state, restore
+                    if root.file-lines.length > 0: HorizontalLayout {
+                        spacing: 6px;
+                        padding-top: 4px;
+                        Button {
+                            text: T.t("pe_append");
+                            icon: @image-url("icons/file-plus.svg");
+                            horizontal-stretch: 1;
+                            clicked => { root.append-pdf(); }
+                        }
+                    }
+                    if root.pages-edited: HorizontalLayout {
+                        spacing: 6px;
+                        Rectangle {
+                            width: et.preferred-width + 12px;
+                            height: 18px;
+                            border-radius: 9px;
+                            background: Theme.accent.with-alpha(0.2);
+                            et := Text {
+                                text: T.t("pe_edited");
+                                font-size: 10px;
+                                color: Theme.accent;
+                            }
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                        Text {
+                            text: T.t("pe_reset");
+                            color: Theme.accent;
+                            font-size: 11px;
+                            vertical-alignment: center;
+                            TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.reset-edits(); }
+                            }
+                        }
+                    }
+                    if root.page-sel-count > 0: Hint { text: T.t("pe_hint"); }
                     }
                     if root.side-tab == 0: Rectangle {
                         height: 1px;
@@ -802,9 +850,83 @@ export component AppWindow inherits Window {
                                 font-size: 11px;
                                 horizontal-alignment: center;
                             }
-                            TouchArea {
-                                mouse-cursor: pointer;
-                                clicked => { root.page-clicked(i); }
+                            Rectangle {
+                                x: -3px;
+                                y: -3px;
+                                width: p.w + 6px;
+                                height: p.h + 6px;
+                                border-radius: 4px;
+                                border-width: p.selected ? 3px : 0px;
+                                border-color: Theme.accent;
+                            }
+                            // click selects, a drag moves the page (or the selection)
+                            pta := TouchArea {
+                                mouse-cursor: self.pressed && root.page-drag-i == i ? move : pointer;
+                                pointer-event(e) => {
+                                    if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                                        root.page-drag-i = -1;
+                                        root.page-select(i, e.modifiers.shift, e.modifiers.control || e.modifiers.meta);
+                                    }
+                                    if e.kind == PointerEventKind.up && root.page-drag-i == i {
+                                        root.page-drop(i, p.x + self.mouse-x, p.y + self.mouse-y);
+                                        root.page-drag-i = -1;
+                                    }
+                                }
+                                moved => {
+                                    if self.pressed && (abs(self.mouse-x - self.pressed-x) > 8px || abs(self.mouse-y - self.pressed-y) > 8px) {
+                                        root.page-drag-i = i;
+                                        root.page-drag-x = p.x + self.mouse-x;
+                                        root.page-drag-y = p.y + self.mouse-y;
+                                    }
+                                }
+                            }
+                        }
+                        // the dragged page follows the pointer
+                        if root.page-drag-i >= 0 && root.page-drag-i < root.pages.length: Rectangle {
+                            x: root.page-drag-x - root.pages[root.page-drag-i].w / 2;
+                            y: root.page-drag-y - root.pages[root.page-drag-i].h / 2;
+                            width: root.pages[root.page-drag-i].w;
+                            height: root.pages[root.page-drag-i].h;
+                            opacity: 0.75;
+                            border-width: 2px;
+                            border-color: Theme.accent;
+                            background: white;
+                            Image {
+                                width: parent.width;
+                                height: parent.height;
+                                source: root.pages[root.page-drag-i].img;
+                                image-fit: contain;
+                            }
+                        }
+                    }
+                    // tools for the selected pages
+                    if root.side-tab == 0 && root.page-sel-count > 0: Rectangle {
+                        height: 40px;
+                        background: Theme.panel;
+                        Rectangle {
+                            height: 1px;
+                            y: 0;
+                            background: Theme.divider;
+                        }
+                        HorizontalLayout {
+                            padding-left: 8px;
+                            padding-right: 8px;
+                            spacing: 2px;
+                            alignment: center;
+                            for b in [
+                                { icon: @image-url("icons/square-plus.svg"), op: "blank", tip: T.t("pe_blank") },
+                                { icon: @image-url("icons/copy.svg"), op: "dup", tip: T.t("pe_dup") },
+                                { icon: @image-url("icons/rotate-cw.svg"), op: "rot", tip: T.t("pe_rot") },
+                                { icon: @image-url("icons/arrow-left.svg"), op: "left", tip: T.t("pe_left") },
+                                { icon: @image-url("icons/arrow-right.svg"), op: "right", tip: T.t("pe_right") },
+                                { icon: @image-url("icons/trash-2.svg"), op: "del", tip: T.t("pe_del") },
+                            ]: VerticalLayout {
+                                alignment: center;
+                                IconButton {
+                                    icon: b.icon;
+                                    tip: b.tip;
+                                    clicked => { root.page-edit(b.op); }
+                                }
                             }
                         }
                     }

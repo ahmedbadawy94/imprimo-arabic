@@ -277,6 +277,16 @@ fn main() -> Result<(), slint::PlatformError> {
     on!(on_view_double, |ui, a, x: f32, y: f32| a.toggle_zoom(&ui, x as f64, y as f64));
     on!(on_thumb_clicked, |ui, a, i: i32| a.open_side(&ui, i as usize));
     on!(on_page_clicked, |ui, a, i: i32| a.page_clicked(&ui, i as usize));
+    on!(on_page_select, |ui, a, i: i32, range: bool, toggle: bool| a.page_select(&ui, i.max(0) as usize, range, toggle));
+    on!(on_page_edit, |ui, a, op: slint::SharedString| a.page_edit(&ui, &op));
+    on!(on_page_drop, |ui, a, from: i32, x: f32, y: f32| a.page_drop(&ui, from.max(0) as usize, x as f64, y as f64));
+    on!(on_reset_edits, |ui, a| a.reset_edits(&ui));
+    on!(on_append_pdf, |ui, a| {
+        let files = dialogs::open_pdfs(&t("pe_append"), &a.last_dir.clone());
+        if !files.is_empty() {
+            a.append_pdfs(&ui, files);
+        }
+    });
     on!(on_side_clicked, |ui, a, i: i32| a.side_clicked(&ui, i as usize));
     on!(on_side_tab_changed, |ui, a| {
         a.store.set("side_tab", ui.get_side_tab() as f64);
@@ -669,6 +679,19 @@ fn main() -> Result<(), slint::PlatformError> {
                 "settings" => ui.global::<SettingsDlg>().set_open(true),
                 "welcome" => ui.global::<WelcomeDlg>().set_open(true),
                 "hot" => ui.global::<HotDlg>().set_open(true),
+                // IMPRIMO_DEBUG_EDITS="1,rot,dup": select page 1 (0-based logical), then the ops
+                "edits" => {
+                    let spec = std::env::var("IMPRIMO_DEBUG_EDITS").unwrap_or_default();
+                    with_app(|a| {
+                        for part in spec.split(',') {
+                            match part.parse::<usize>() {
+                                Ok(i) => a.page_select(&ui, i, false, false),
+                                Err(_) if part == "append" => a.append_pdfs(&ui, vec![a.path.clone().unwrap_or_default()]),
+                                Err(_) => a.page_edit(&ui, part),
+                            }
+                        }
+                    });
+                }
                 "best" => {
                     with_app(|a| a.best_sheet(&ui));
                 }

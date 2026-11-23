@@ -33,6 +33,36 @@ pub struct Findings {
     pub min_ppi: BTreeMap<usize, f64>,
     pub overprint: Pages,
     pub scanned: Pages,
+    /// Where on the page: images in RGB or with a low resolution (shown in the preview).
+    pub marks: Vec<ProblemMark>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MarkKind {
+    RgbDevice,
+    RgbIcc,
+    LowPpi,
+}
+
+/// A problem image: PDF page (1-based), kind and its bounding box in raw page coordinates.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProblemMark {
+    pub page: usize,
+    pub kind: MarkKind,
+    pub rect: [f64; 4],
+}
+
+/// Bounding box of the unit square (an image) under `m`.
+fn unit_bbox(m: &Matrix) -> [f64; 4] {
+    let pts = [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)].map(|(x, y)| (m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]));
+    let xs = pts.map(|p| p.0);
+    let ys = pts.map(|p| p.1);
+    [
+        xs.iter().cloned().fold(f64::INFINITY, f64::min),
+        ys.iter().cloned().fold(f64::INFINITY, f64::min),
+        xs.iter().cloned().fold(f64::NEG_INFINITY, f64::max),
+        ys.iter().cloned().fold(f64::NEG_INFINITY, f64::max),
+    ]
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -254,16 +284,35 @@ impl<'a> Scanner<'a> {
         }
     }
 
-    fn ppi(&mut self, w: f64, h: f64, ctm: &Matrix) {
+    fn ppi(&mut self, w: f64, h: f64, ctm: &Matrix) -> Option<f64> {
         let [a, b, c, d, _, _] = *ctm;
         let (wpt, hpt) = (a.hypot(b), c.hypot(d));
         if wpt < 2.0 || hpt < 2.0 || w < 8.0 || h < 8.0 {
-            return;
+            return None;
         }
         let v = (w / (wpt / 72.0)).min(h / (hpt / 72.0));
         let e = self.f.min_ppi.entry(self.page).or_insert(v);
         if v < *e {
             *e = v;
+        }
+        Some(v)
+    }
+
+    /// Remembers where a problem image is (RGB first, then low resolution).
+    fn mark_image(&mut self, cs: Option<&Object>, ppi: Option<f64>, ctm: Option<&Matrix>) {
+        let Some(ctm) = ctm else { return };
+        let mut tags = BTreeSet::new();
+        if let Some(cs) = cs {
+            self.classify(cs, 0, &mut tags);
+        }
+        let rect = unit_bbox(ctm);
+        if tags.contains("rgb_device") {
+            self.f.marks.push(ProblemMark { page: self.page, kind: MarkKind::RgbDevice, rect });
+        } else if tags.contains("rgb_icc") {
+            self.f.marks.push(ProblemMark { page: self.page, kind: MarkKind::RgbIcc, rect });
+        }
+        if ppi.is_some_and(|v| v < LOW_PPI) {
+            self.f.marks.push(ProblemMark { page: self.page, kind: MarkKind::LowPpi, rect });
         }
     }
 
@@ -288,11 +337,13 @@ impl<'a> Scanner<'a> {
         if f64of(doc, img.get(b"BitsPerComponent").ok(), 8.0) == 1.0 {
             return;
         }
+        let mut v = None;
         if let Some(ctm) = ctm {
             let w = f64of(doc, img.get(b"Width").ok(), 0.0);
             let h = f64of(doc, img.get(b"Height").ok(), 0.0);
-            self.ppi(w, h, ctm);
+            v = self.ppi(w, h, ctm);
         }
+        self.mark_image(img.get(b"ColorSpace").ok(), v, ctm);
     }
 
     fn inline(&mut self, d: &Dictionary, ctm: Option<&Matrix>) {
@@ -308,11 +359,22 @@ impl<'a> Scanner<'a> {
             }
         }
         let bpc = f64of(doc, g(b"BPC", b"BitsPerComponent"), 8.0);
+        let mut v = None;
         if let Some(ctm) = ctm {
             if bpc > 1.0 {
                 let w = f64of(doc, g(b"W", b"Width"), 0.0);
                 let h = f64of(doc, g(b"H", b"Height"), 0.0);
-                self.ppi(w, h, ctm);
+                v = self.ppi(w, h, ctm);
+            }
+        }
+        let rgb = g(b"CS", b"ColorSpace").map(|cs| nm(doc, cs)).is_some_and(|n| n == "RGB" || n == "DeviceRGB");
+        if let Some(ctm) = ctm {
+            let rect = unit_bbox(ctm);
+            if rgb {
+                self.f.marks.push(ProblemMark { page: self.page, kind: MarkKind::RgbDevice, rect });
+            }
+            if v.is_some_and(|v| v < LOW_PPI) {
+                self.f.marks.push(ProblemMark { page: self.page, kind: MarkKind::LowPpi, rect });
             }
         }
     }

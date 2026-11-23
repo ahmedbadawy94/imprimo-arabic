@@ -1672,7 +1672,55 @@ impl App {
             let issues = self.page_issues(ui, infos_len);
             Tags { blank, labels, jobs, halves, issues, dpr: ui.window().scale_factor() as f64 }
         });
-        Some(Frame { plan, settings: s, sources, guides: ui.get_guides(), filename: self.path.as_deref().map(basename).unwrap_or_default(), tags })
+        let problems = self.problem_rects(&plan, &s);
+        Some(Frame { plan, settings: s, sources, guides: ui.get_guides(), filename: self.path.as_deref().map(basename).unwrap_or_default(), tags, problems })
+    }
+
+    /// Problem images on every sheet side (sheet coordinates), as far as the warnings concern
+    /// them: RGB without a profile always, RGB with a profile unless PDF/X-3/X-4 allows it,
+    /// low resolution always.
+    fn problem_rects(&self, plan: &Plan, s: &Settings) -> Vec<(usize, u8, [f64; 4])> {
+        use imprimo_core::geom::compose;
+        use imprimo_core::preflight::MarkKind;
+        let mut out = vec![];
+        if self.gang_active {
+            return out;
+        }
+        let (Some(f), Some(infos), Some(prof)) = (&self.findings, &self.infos, &self.profile) else { return out };
+        if f.marks.is_empty() {
+            return out;
+        }
+        let fam = resolve_export(s, prof).family;
+        let icc_ok = matches!(fam.as_deref(), Some("x3") | Some("x4"));
+        let tr = |m: &Matrix, x: f64, y: f64| (m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]);
+        let bbox = |m: &Matrix, r: [f64; 4]| {
+            let pts = [tr(m, r[0], r[1]), tr(m, r[2], r[1]), tr(m, r[0], r[3]), tr(m, r[2], r[3])];
+            let f = |g: fn(f64, f64) -> f64, init: f64, sel: fn(&(f64, f64)) -> f64| pts.iter().map(sel).fold(init, g);
+            [f(f64::min, f64::INFINITY, |p| p.0), f(f64::min, f64::INFINITY, |p| p.1), f(f64::max, f64::NEG_INFINITY, |p| p.0), f(f64::max, f64::NEG_INFINITY, |p| p.1)]
+        };
+        for (k, sd) in plan.sides.iter().enumerate() {
+            for it in &sd.items {
+                let Some(p) = it.page else { continue };
+                let Some(info) = infos.get(p) else { continue };
+                let card = bbox(&it.matrix, [0.0, 0.0, info.vis_w, info.vis_h]);
+                let m = compose(&info.r, &it.matrix);
+                for mk in f.marks.iter().filter(|mk| mk.page == info.pdf_page + 1) {
+                    let kind = match mk.kind {
+                        MarkKind::RgbDevice => 0,
+                        MarkKind::RgbIcc if !icc_ok => 0,
+                        MarkKind::RgbIcc => continue,
+                        MarkKind::LowPpi => 1,
+                    };
+                    let r = bbox(&m, mk.rect);
+                    // only what shows of the finished piece
+                    let c = [r[0].max(card[0]), r[1].max(card[1]), r[2].min(card[2]), r[3].min(card[3])];
+                    if c[2] - c[0] > 0.5 && c[3] - c[1] > 0.5 {
+                        out.push((k, kind, c));
+                    }
+                }
+            }
+        }
+        out
     }
 
     /// Per logical page: 0 = fine, 1 = a warning, 2 = an error (the "!" on the page tag).

@@ -186,6 +186,8 @@ pub struct Frame {
     pub guides: bool,
     pub filename: String,
     pub tags: Option<Tags>,
+    /// Problem images to outline: (side, kind 0 RGB / 1 low resolution, sheet rectangle).
+    pub problems: Vec<(usize, u8, [f64; 4])>,
 }
 
 /// Page tags: a small dark tag in the top-left corner of every page – ▲ points to the head
@@ -649,6 +651,7 @@ impl Worker {
         self.compose_side(frame, sd, &mut pix, s2w)?;
         let t1 = std::time::Instant::now();
         self.overlay(frame, side, &mut pix, s2w)?;
+        draw_problems(&mut pix, frame, side, s2w);
         let t2 = std::time::Instant::now();
         if timing() {
             let st = &self.stats;
@@ -800,6 +803,39 @@ fn rrect(x: f64, y: f64, w: f64, h: f64, r: f64) -> String {
         n(x), n(y + r),
         n(x), n(y + r - k), n(x + r - k), n(y), n(x + r), n(y)
     )
+}
+
+/// Problem images (preflight): a light fill and a dashed outline, red for RGB, orange for
+/// a low resolution – so a beginner sees which picture the warning means.
+fn draw_problems(pix: &mut Pixmap, frame: &Frame, side: usize, s2w: &Matrix) {
+    use tiny_skia::{PathBuilder, Rect, Stroke, StrokeDash};
+    for (s, kind, r) in &frame.problems {
+        if *s != side {
+            continue;
+        }
+        let p = |x: f64, y: f64| (s2w[0] * x + s2w[2] * y + s2w[4], s2w[1] * x + s2w[3] * y + s2w[5]);
+        let (a, b) = (p(r[0], r[1]), p(r[2], r[3]));
+        let (x0, y0, x1, y1) = (a.0.min(b.0), a.1.min(b.1), a.0.max(b.0), a.1.max(b.1));
+        let Some(rect) = Rect::from_ltrb(x0 as f32, y0 as f32, x1 as f32, y1 as f32) else { continue };
+        let (cr, cg, cb) = if *kind == 0 { (226, 48, 48) } else { (240, 140, 20) };
+        let mut fill = Paint::default();
+        fill.set_color_rgba8(cr, cg, cb, 40);
+        pix.fill_rect(rect, &fill, Transform::identity(), None);
+        let mut line = Paint::default();
+        line.set_color_rgba8(cr, cg, cb, 255);
+        line.anti_alias = true;
+        let w = 2.0f32;
+        let stroke = Stroke { width: w, dash: StrokeDash::new(vec![6.0, 4.0], 0.0), ..Default::default() };
+        let inset = w / 2.0;
+        if let Some(path) = Rect::from_ltrb(rect.left() + inset, rect.top() + inset, rect.right() - inset, rect.bottom() - inset).map(PathBuilder::from_rect) {
+            // a white line under the dashes: visible on any picture, red ones too
+            let mut under = Paint::default();
+            under.set_color_rgba8(255, 255, 255, 230);
+            under.anti_alias = true;
+            pix.stroke_path(&path, &under, &Stroke { width: w + 2.0, ..Default::default() }, Transform::identity(), None);
+            pix.stroke_path(&path, &line, &stroke, Transform::identity(), None);
+        }
+    }
 }
 
 /// Appends the page tags to the overlay page (vector, with the slug font).

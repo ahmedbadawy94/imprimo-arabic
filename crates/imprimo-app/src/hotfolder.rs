@@ -22,13 +22,13 @@ pub enum Event {
 
 pub struct HotFolder {
     stop: Arc<AtomicBool>,
-    settings: Arc<Mutex<Settings>>,
+    settings: Arc<Mutex<(Settings, String)>>, // settings and the preset's name
     pub dir: PathBuf,
 }
 
 impl HotFolder {
     /// Starts watching `dir`; `report` runs on the worker thread for every processed file.
-    pub fn start(dir: PathBuf, settings: Settings, report: impl Fn(Event) + Send + 'static) -> Result<HotFolder, String> {
+    pub fn start(dir: PathBuf, settings: (Settings, String), report: impl Fn(Event) + Send + 'static) -> Result<HotFolder, String> {
         if !dir.is_dir() {
             return Err(dir.to_string_lossy().into_owned());
         }
@@ -45,7 +45,7 @@ impl HotFolder {
         Ok(HotFolder { stop, settings, dir })
     }
 
-    pub fn set_settings(&self, s: Settings) {
+    pub fn set_settings(&self, s: (Settings, String)) {
         if let Ok(mut g) = self.settings.lock() {
             *g = s;
         }
@@ -69,7 +69,7 @@ pub fn free_name(dir: &Path, stem: &str, ext: &str) -> PathBuf {
     p
 }
 
-fn watch(dir: PathBuf, stop: Arc<AtomicBool>, settings: Arc<Mutex<Settings>>, report: impl Fn(Event)) {
+fn watch(dir: PathBuf, stop: Arc<AtomicBool>, settings: Arc<Mutex<(Settings, String)>>, report: impl Fn(Event)) {
     // a file is taken once its size stayed the same for one round (copying has finished)
     let mut sizes: HashMap<PathBuf, u64> = HashMap::new();
     while !stop.load(Ordering::Relaxed) {
@@ -78,7 +78,9 @@ fn watch(dir: PathBuf, stop: Arc<AtomicBool>, settings: Arc<Mutex<Settings>>, re
             for e in rd.flatten() {
                 let p = e.path();
                 let name = e.file_name().to_string_lossy().into_owned();
-                if name.starts_with('.') || !p.is_file() || !name.to_lowercase().ends_with(".pdf") {
+                // Imprimo's own results (saved here by hand) are not imposed again
+                let low = name.to_lowercase();
+                if name.starts_with('.') || !p.is_file() || !low.ends_with(".pdf") || low.contains("_imposed") {
                     continue;
                 }
                 let size = e.metadata().map(|m| m.len()).unwrap_or(0);
@@ -88,7 +90,7 @@ fn watch(dir: PathBuf, stop: Arc<AtomicBool>, settings: Arc<Mutex<Settings>>, re
                     continue;
                 }
                 sizes.remove(&p);
-                let s = settings.lock().map(|g| g.clone()).unwrap_or_default();
+                let (s, preset) = settings.lock().map(|g| g.clone()).unwrap_or_default();
                 let stem = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
                 let out = free_name(&dir.join(DONE), &format!("{stem}_imposed"), ".pdf");
                 let res = std::panic::catch_unwind(|| impose_file(&p.to_string_lossy(), &out.to_string_lossy(), &s));
@@ -105,7 +107,13 @@ fn watch(dir: PathBuf, stop: Arc<AtomicBool>, settings: Arc<Mutex<Settings>>, re
                         let _ = std::fs::remove_file(&out);
                         let target = free_name(&dir.join(ERRORS), &stem, ".pdf");
                         let _ = std::fs::rename(&p, &target);
-                        let _ = std::fs::write(target.with_extension("txt"), format!("{name}\n{why}\n"));
+                        let used = format!(
+                            "{preset} · {} × {} mm, margin {} mm",
+                            imprimo_core::analyze::fmt_g(s.sheet_w),
+                            imprimo_core::analyze::fmt_g(s.sheet_h),
+                            imprimo_core::analyze::fmt_g(s.margin)
+                        );
+                        let _ = std::fs::write(target.with_extension("txt"), format!("{name}\n{why}\n\n{used}\n"));
                         report(Event::Failed(name, why));
                     }
                 }

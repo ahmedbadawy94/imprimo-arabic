@@ -1448,6 +1448,7 @@ export component HotPanel inherits Modal {
                 selected => { HotDlg.preset-changed(HotDlg.preset); }
             }
         }
+        Hint { text: T.t("hot_preset_tip"); }
         CheckBox {
             text: T.t("hot_on");
             checked: HotDlg.on;

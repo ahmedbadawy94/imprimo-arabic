@@ -1935,9 +1935,13 @@ impl App {
 
     // ------------------------------------------------------------ hot folder
 
-    fn hot_settings(&self, ui: &AppWindow) -> Settings {
+    /// The hot folder's settings and their name (a preset, or what the panel shows now).
+    fn hot_settings(&self, ui: &AppWindow) -> (Settings, String) {
         let idx = ui.global::<crate::HotDlg>().get_preset();
-        self.job_at(idx).map(|p| p.to_settings()).unwrap_or_else(|| self.read_settings(ui))
+        match self.job_at(idx) {
+            Some(p) => (p.to_settings(), if p.builtin.is_empty() { p.name.clone() } else { t(&p.builtin) }),
+            None => (self.read_settings(ui), t("job_custom")),
+        }
     }
 
     /// Starts or stops watching the chosen folder.

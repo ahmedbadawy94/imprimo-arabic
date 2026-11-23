@@ -369,7 +369,11 @@ export component AppWindow inherits Window {
     callback show-about();
     in-out property <bool> updates-auto: true;
     in-out property <bool> novice: false;
+    in-out property <bool> level-known: false;
     callback level-chosen(bool);
+    in-out property <bool> wizard-at-start: true;
+    callback wizard-at-start-changed(bool);
+    callback ask-level-changed(bool);
     callback show-fold();
     callback wizard-finish(int, bool, int);
     public function open-wizard() {
@@ -2155,9 +2159,12 @@ export component AppWindow inherits Window {
         y: 0;
         width: root.width;
         height: root.height;
-        chosen(n) => {
+        novice: root.novice || !root.level-known;
+        chosen(n, ask) => {
             root.novice = n;
+            root.level-known = true;
             root.level-chosen(n);
+            root.ask-level-changed(ask);
             if n { root.open-wizard(); }
         }
     }
@@ -2167,6 +2174,16 @@ export component AppWindow inherits Window {
         width: root.width;
         height: root.height;
         has-file: root.can-save;
+        at-start: root.wizard-at-start;
+        at-start-changed(on) => {
+            root.wizard-at-start = on;
+            root.wizard-at-start-changed(on);
+        }
+        advanced => {
+            root.novice = false;
+            root.level-chosen(false);
+        }
+        back-to-choice => { WelcomeDlg.open = true; }
         finish(job, both, sheet) => { root.wizard-finish(job, both, sheet); }
     }
     if FoldDlg.open: FoldPanel { x: 0; y: 0; width: root.width; height: root.height; }

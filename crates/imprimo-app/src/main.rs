@@ -314,6 +314,14 @@ fn main() -> Result<(), slint::PlatformError> {
         g.set_sheets(p.n_sheets.max(1) as i32);
         g.set_open(true);
     });
+    on!(on_wizard_at_start_changed, |ui, a, on: bool| {
+        let _ = &ui;
+        a.store.set("wizard_at_start", on);
+    });
+    on!(on_ask_level_changed, |ui, a, ask: bool| {
+        let _ = &ui;
+        a.store.set("ask_level", ask);
+    });
     on!(on_level_chosen, |ui, a, novice: bool| {
         let _ = &ui;
         a.store.set("level", if novice { "novice" } else { "advanced" });
@@ -365,6 +373,8 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.set_theme_index(i as i32);
         ui.set_updates_auto(a.store.bool("updates/auto", true));
         ui.set_novice(a.store.str("level", "") == "novice");
+        ui.set_level_known(!a.store.str("level", "").is_empty());
+        ui.set_wizard_at_start(a.store.bool("wizard_at_start", true));
     });
     // the title bar color can be set only once the system window exists
     {
@@ -388,10 +398,12 @@ fn main() -> Result<(), slint::PlatformError> {
     } else {
         with_app(|a| a.refresh(&ui));
         // first start: beginner or advanced; beginners start with the guide
-        match with_app(|a| a.store.str("level", "")).unwrap_or_default().as_str() {
-            "" => ui.global::<WelcomeDlg>().set_open(true),
-            "novice" => ui.invoke_open_wizard(),
-            _ => {}
+        let (level, ask, wizard) =
+            with_app(|a| (a.store.str("level", ""), a.store.bool("ask_level", false), a.store.bool("wizard_at_start", true))).unwrap_or_default();
+        if level.is_empty() || ask {
+            ui.global::<WelcomeDlg>().set_open(true);
+        } else if level == "novice" && wizard {
+            ui.invoke_open_wizard();
         }
     }
 

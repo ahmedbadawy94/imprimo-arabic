@@ -757,11 +757,12 @@ export global WelcomeDlg {
 }
 
 export component WelcomePanel inherits Modal {
-    callback chosen(bool); // true = beginner
+    callback chosen(bool, bool); // beginner?, ask again at the next start?
     in-out property <bool> novice: true;
+    in-out property <bool> dont-ask: true;
     title: T.t("welcome_title");
     card-width: 520px;
-    close => { WelcomeDlg.open = false; root.chosen(root.novice); }
+    close => { WelcomeDlg.open = false; root.chosen(root.novice, !root.dont-ask); }
     VerticalLayout {
         padding: 16px;
         padding-top: 4px;
@@ -815,11 +816,16 @@ export component WelcomePanel inherits Modal {
             }
         }
         HorizontalLayout {
-            alignment: end;
+            spacing: 10px;
+            CheckBox {
+                text: T.t("welcome_dont_ask");
+                checked <=> root.dont-ask;
+                horizontal-stretch: 1;
+            }
             Button {
                 text: T.t("wiz_continue");
                 primary: true;
-                clicked => { WelcomeDlg.open = false; root.chosen(root.novice); }
+                clicked => { WelcomeDlg.open = false; root.chosen(root.novice, !root.dont-ask); }
             }
         }
     }
@@ -836,6 +842,10 @@ export global WizardDlg {
 
 export component WizardPanel inherits Modal {
     in property <bool> has-file;
+    in property <bool> at-start;
+    callback at-start-changed(bool);
+    callback advanced();      // the level switch: go on without the guide
+    callback back-to-choice();
     callback finish(int, bool, int); // job, both sides, sheet
     property <[{icon: image, name: string}]> jobs: [
         { icon: @image-url("icons/users.svg"), name: T.t("wiz_job_cards") },
@@ -861,10 +871,39 @@ export component WizardPanel inherits Modal {
         padding: 16px;
         padding-top: 0px;
         spacing: 10px;
-        Text {
-            text: T.f("wiz_step", "n=" + (WizardDlg.step + 1));
-            color: Theme.text-faint;
-            font-size: 11px;
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: T.f("wiz_step", "n=" + (WizardDlg.step + 1));
+                color: Theme.text-faint;
+                font-size: 11px;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            // Beginner | Advanced – switching to advanced closes the guide
+            for lv[i] in [T.t("level_novice"), T.t("level_advanced")]: Rectangle {
+                width: lt.preferred-width + 20px;
+                height: 24px;
+                border-radius: 12px;
+                background: i == 0 ? Theme.accent.with-alpha(0.22) : lta.has-hover ? Theme.control-hover : Theme.control;
+                border-width: 1px;
+                border-color: i == 0 ? Theme.accent.with-alpha(0.7) : Theme.border;
+                lt := Text {
+                    text: lv;
+                    font-size: 11px;
+                    color: i == 0 ? Theme.accent : Theme.text;
+                    font-weight: i == 0 ? 600 : 400;
+                }
+                lta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        if i == 1 {
+                            WizardDlg.open = false;
+                            root.advanced();
+                        }
+                    }
+                }
+            }
         }
         if WizardDlg.step == 0: VerticalLayout {
             spacing: 10px;
@@ -980,11 +1019,19 @@ export component WizardPanel inherits Modal {
                 wrap: word-wrap;
             }
         }
+        if WizardDlg.step == 0: CheckBox {
+            text: T.t("wiz_at_start");
+            checked: root.at-start;
+            toggled => { root.at-start-changed(self.checked); }
+        }
         HorizontalLayout {
             spacing: 8px;
             if WizardDlg.step == 0: Button {
-                text: T.t("wiz_skip");
-                clicked => { WizardDlg.open = false; }
+                text: "← " + T.t("wiz_back_level");
+                clicked => {
+                    WizardDlg.open = false;
+                    root.back-to-choice();
+                }
             }
             if WizardDlg.step > 0: Button {
                 text: T.t("wiz_back");

@@ -38,6 +38,9 @@ export struct Form {
     assume: float,
     duplex: bool,
     flip: int,           // long | short
+    back-dx: float,
+    back-dy: float,
+    back-rot: float,
     back-or: int,        // book | calendar
     crop: bool,
     mark-off: float,
@@ -377,6 +380,7 @@ export component AppWindow inherits Window {
     callback wizard-at-start-changed(bool);
     callback ask-level-changed(bool);
     callback show-fold();
+    callback save-calibration();
     callback show-best-sheet();
     callback wizard-finish(int, bool, int);
     public function open-wizard() {
@@ -1621,6 +1625,54 @@ export component AppWindow inherits Window {
                             }
                         }
                         Hint { text: T.t("flip_tip"); }
+                        if root.st.two-sided: VerticalLayout {
+                            spacing: 6px;
+                            Text {
+                                text: T.t("backfix");
+                                font-weight: 600;
+                                color: Theme.text;
+                            }
+                            Row {
+                                label: T.t("backfix_dx");
+                                NumField {
+                                    value <=> root.form.back-dx;
+                                    minimum: -10;
+                                    maximum: 10;
+                                    step: 0.1;
+                                    decimals: 2;
+                                    edited => { root.changed(); }
+                                }
+                            }
+                            Row {
+                                label: T.t("backfix_dy");
+                                NumField {
+                                    value <=> root.form.back-dy;
+                                    minimum: -10;
+                                    maximum: 10;
+                                    step: 0.1;
+                                    decimals: 2;
+                                    edited => { root.changed(); }
+                                }
+                            }
+                            Row {
+                                label: T.t("backfix_rot");
+                                NumField {
+                                    value <=> root.form.back-rot;
+                                    minimum: -2;
+                                    maximum: 2;
+                                    step: 0.01;
+                                    decimals: 2;
+                                    suffix: " °";
+                                    edited => { root.changed(); }
+                                }
+                            }
+                            Hint { text: T.t("backfix_tip"); }
+                            Button {
+                                text: T.t("backfix_cal");
+                                icon: @image-url("icons/file-output.svg");
+                                clicked => { root.save-calibration(); }
+                            }
+                        }
                     }
                         }
                         if root.tab == 1: VerticalLayout {

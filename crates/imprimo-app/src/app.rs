@@ -395,6 +395,9 @@ impl App {
             assume_bleed: f.assume as f64,
             duplex: f.duplex,
             duplex_flip: pick(&["long", "short"], f.flip),
+            back_dx: f.back_dx as f64,
+            back_dy: f.back_dy as f64,
+            back_rot: f.back_rot as f64,
             back_orientation: pick(&["book", "calendar"], f.back_or),
             crop_marks: f.crop,
             mark_offset: f.mark_off as f64,
@@ -478,6 +481,9 @@ impl App {
         f.assume = s.assume_bleed as f32;
         f.duplex = s.duplex;
         f.flip = idx(&["long", "short"], &s.duplex_flip).unwrap_or(0);
+        f.back_dx = s.back_dx as f32;
+        f.back_dy = s.back_dy as f32;
+        f.back_rot = s.back_rot as f32;
         f.back_or = idx(&["book", "calendar"], &s.back_orientation).unwrap_or(0);
         f.crop = s.crop_marks;
         f.mark_off = s.mark_offset as f32;

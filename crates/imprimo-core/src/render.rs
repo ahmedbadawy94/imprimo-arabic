@@ -183,6 +183,21 @@ fn marks(side: &Side, s: &Settings, sw: f64, sh: f64, bleed: f64) -> Vec<String>
     ops
 }
 
+/// The back correction (printer misregistration): the whole back side turned about the
+/// sheet center, then moved. None when there is nothing to correct.
+pub fn back_correction(s: &Settings, sw: f64, sh: f64) -> Option<Matrix> {
+    if s.back_dx == 0.0 && s.back_dy == 0.0 && s.back_rot == 0.0 {
+        return None;
+    }
+    let a = s.back_rot.to_radians();
+    let (c, sn) = (a.cos(), a.sin());
+    let (cx, cy) = (sw / 2.0, sh / 2.0);
+    // rotate about (cx, cy), then translate
+    let tx = cx - c * cx + sn * cy + mm(s.back_dx);
+    let ty = cy - sn * cx - c * cy + mm(s.back_dy);
+    Some([c, sn, -sn, c, tx, ty])
+}
+
 /// The patches of the CMYK control strip (C, M, Y, K): solids, 50 %, 25 %, the
 /// overprints blue, green, red, the three-color gray and the black gray next to it.
 const BAR: [[f64; 4]; 18] = [
@@ -623,6 +638,12 @@ pub fn render_sources(sources: &[Source], plan: &Plan, s: &Settings, o: &RenderO
         if !props.is_empty() {
             res.set("Properties", Object::Dictionary(props.clone()));
         }
+        if side.is_back {
+            if let Some(m) = back_correction(s, sw, sh) {
+                ops.insert(0, format!("q {} cm", mat(&m)));
+                ops.push("Q".into());
+            }
+        }
         let content = out.add_object(Stream::new(Dictionary::new(), latin1(&ops.join("\n"))));
         let mut page = Dictionary::new();
         page.set("Type", name("Page"));
@@ -656,4 +677,75 @@ pub fn render_sources(sources: &[Source], plan: &Plan, s: &Settings, o: &RenderO
     out.trailer.set("Root", Object::Reference(cat));
     let maps = sources.iter().zip(copiers).map(|(src, cp)| (src.doc as *const Document, cp.into_map())).collect();
     Ok(Rendered { doc: out, maps })
+}
+
+/// Calibration sheet for the back correction: two pages of the press sheet with targets
+/// in the middle and in the middle of every edge, millimeter scales next to them and a
+/// label. Every mark is symmetric, so it falls on itself on the back whichever edge the
+/// sheet is turned over; printed on both sides and held against the light, the back's
+/// marks show how far it is off. The back already carries the current correction.
+pub fn calibration_doc(s: &Settings, sw: f64, sh: f64) -> Document {
+    let mut out = Document::with_version("1.6");
+    let font = make_font(&mut out);
+    let pages_id = out.new_object_id();
+    let mut kids = vec![];
+    let edge = mm(12.0);
+    let targets = [(sw / 2.0, sh / 2.0), (sw / 2.0, edge), (sw / 2.0, sh - edge), (edge, sh / 2.0), (sw - edge, sh / 2.0)];
+    for back in [false, true] {
+        let mut ops: Vec<String> = vec!["0 0 0 1 K 0 0 0 1 k 0.25 w".into()];
+        for (x, y) in targets {
+            ops.push(circle(x, y, mm(3.0)));
+            ops.push(format!("{} {} m {} {} l S", n(x - mm(6.0)), n(y), n(x + mm(6.0)), n(y)));
+            ops.push(format!("{} {} m {} {} l S", n(x), n(y - mm(6.0)), n(x), n(y + mm(6.0))));
+            // scales: a tick every mm for ±10 mm, longer every 5 mm, right of and above the target
+            for k in -10i32..=10 {
+                let len = if k % 5 == 0 { mm(2.5) } else { mm(1.2) };
+                let d = mm(k as f64);
+                ops.push(format!("{} {} m {} {} l S", n(x + d), n(y - mm(9.0)), n(x + d), n(y - mm(9.0) + len)));
+                ops.push(format!("{} {} m {} {} l S", n(x - mm(9.0)), n(y + d), n(x - mm(9.0) + len), n(y + d)));
+            }
+        }
+        let side = if back { t("side_back") } else { t("side_front") };
+        let label = format!(
+            "{} – {} · {} × {} mm · {} {} / {} mm · {}°",
+            APP_NAME,
+            side.to_uppercase(),
+            fmt_g(to_mm(sw)),
+            fmt_g(to_mm(sh)),
+            t("backfix"),
+            fmt_g(s.back_dx),
+            fmt_g(s.back_dy),
+            fmt_g(s.back_rot)
+        );
+        ops.push(format!("BT /F1 8 Tf {} {} Td ({}) Tj ET", n(sw / 2.0 + mm(14.0)), n(sh / 2.0 + mm(14.0)), encode_str(&label)));
+        if back {
+            if let Some(m) = back_correction(s, sw, sh) {
+                ops.insert(0, format!("q {} cm", mat(&m)));
+                ops.push("Q".into());
+            }
+        }
+        let content = out.add_object(Stream::new(Dictionary::new(), latin1(&ops.join("\n"))));
+        let mut fd = Dictionary::new();
+        fd.set("F1", Object::Reference(font));
+        let mut res = Dictionary::new();
+        res.set("Font", Object::Dictionary(fd));
+        let mut page = Dictionary::new();
+        page.set("Type", name("Page"));
+        page.set("Parent", Object::Reference(pages_id));
+        page.set("MediaBox", rect_obj(&[0.0, 0.0, sw, sh]));
+        page.set("Resources", Object::Dictionary(res));
+        page.set("Contents", Object::Reference(content));
+        kids.push(Object::Reference(out.add_object(page)));
+    }
+    let mut pages = Dictionary::new();
+    pages.set("Type", name("Pages"));
+    pages.set("Count", Object::Integer(kids.len() as i64));
+    pages.set("Kids", Object::Array(kids));
+    out.objects.insert(pages_id, Object::Dictionary(pages));
+    let mut cat = Dictionary::new();
+    cat.set("Type", name("Catalog"));
+    cat.set("Pages", Object::Reference(pages_id));
+    let cat_id = out.add_object(cat);
+    out.trailer.set("Root", Object::Reference(cat_id));
+    out
 }

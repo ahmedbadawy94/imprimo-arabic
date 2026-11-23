@@ -425,6 +425,24 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
     on!(on_show_best_sheet, |ui, a| a.best_sheet(&ui));
+    on!(on_save_calibration, |ui, a| {
+        let s = a.read_settings(&ui);
+        let (sw, sh) = a.plan.as_ref().map(|p| (p.sheet_w, p.sheet_h)).unwrap_or((imprimo_core::geom::mm(s.sheet_w), imprimo_core::geom::mm(s.sheet_h)));
+        let Some(p) = rfd::FileDialog::new()
+            .set_title(t("backfix_cal_title"))
+            .set_directory(&a.last_dir)
+            .set_file_name("imprimo-calibration.pdf")
+            .add_filter("PDF", &["pdf"])
+            .save_file()
+        else {
+            return;
+        };
+        let mut doc = imprimo_core::render::calibration_doc(&s, sw, sh);
+        match doc.save(&p) {
+            Ok(_) => dialogs::info(&i18n::tf("backfix_saved", &[("path", &p.to_string_lossy())])),
+            Err(e) => dialogs::error(&i18n::tf("save_fail", &[("err", &e.to_string())])),
+        }
+    });
     on!(on_show_fold, |ui, a| {
         let Some(p) = &a.plan else { return };
         if !p.signatures.is_empty() {

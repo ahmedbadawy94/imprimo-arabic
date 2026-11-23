@@ -37,6 +37,9 @@ pub struct Settings {
     pub duplex: bool,
     pub duplex_flip: String,      // long | short
     pub back_orientation: String, // book | calendar
+    pub back_dx: f64,  // back correction: move the back side right (mm)
+    pub back_dy: f64,  // … up (mm)
+    pub back_rot: f64, // … turn it counter-clockwise (degrees)
     pub crop_marks: bool,
     pub mark_offset: f64,
     pub mark_length: f64,
@@ -86,6 +89,9 @@ impl Default for Settings {
             duplex: false,
             duplex_flip: "long".into(),
             back_orientation: "book".into(),
+            back_dx: 0.0,
+            back_dy: 0.0,
+            back_rot: 0.0,
             crop_marks: true,
             mark_offset: 3.0,
             mark_length: 5.0,

@@ -648,10 +648,12 @@ impl Worker {
         paper(&mut pix, s2w, plan.sheet_w, plan.sheet_h);
         self.stats = Stats::default();
         let t0 = std::time::Instant::now();
-        self.compose_side(frame, sd, &mut pix, s2w)?;
+        // the back correction moves the pages; the marks (overlay) carry it themselves
+        let corr = back_s2w(frame, sd, s2w);
+        self.compose_side(frame, sd, &mut pix, &corr)?;
         let t1 = std::time::Instant::now();
         self.overlay(frame, side, &mut pix, s2w)?;
-        draw_problems(&mut pix, frame, side, s2w);
+        draw_problems(&mut pix, frame, side, &corr);
         let t2 = std::time::Instant::now();
         if timing() {
             let st = &self.stats;
@@ -690,9 +692,18 @@ impl Worker {
         let mut pix = Pixmap::new(w, h).ok_or("pixmap")?;
         pix.fill(tiny_skia::Color::WHITE);
         let sd = plan.sides.get(side).ok_or("side")?;
-        self.compose_side(frame, sd, &mut pix, &s2w)?;
+        let corr = back_s2w(frame, sd, &s2w);
+        self.compose_side(frame, sd, &mut pix, &corr)?;
         self.overlay(frame, side, &mut pix, &s2w)?;
         Ok(pix)
+    }
+}
+
+/// Sheet → device for the pages of a side: with the back correction on backs.
+fn back_s2w(frame: &Frame, sd: &Side, s2w: &Matrix) -> Matrix {
+    match (sd.is_back, imprimo_core::render::back_correction(&frame.settings, frame.plan.sheet_w, frame.plan.sheet_h)) {
+        (true, Some(m)) => compose(&m, s2w),
+        _ => *s2w,
     }
 }
 

@@ -3,9 +3,9 @@
 import { Palette } from "std-widgets.slint";
 import { T, Tip, Theme, Icon, Hint, Label, StepHeader, Section, Row, Button, IconButton, CheckBox, Switch, ComboBox, LineEdit, NumField, IntField, ToolBtn, Segmented, SegItem, Tabs, ScrollView, CheckItem, CheckList, IssueItem } from "widgets.slint";
 
-import { InputDlg, InputPanel, PresetsDlg, PresetsPanel, CoverDlg, CoverPanel, SpotsDlg, SpotsPanel, SpotRow, ExamplesDlg, ExamplesPanel, Lesson, AboutDlg, AboutPanel, TextDlg, TextPanel, SettingsDlg, SettingsPanel, WelcomeDlg, WelcomePanel, WizardDlg, WizardPanel, FoldDlg, FoldPanel, SigFoldDlg, SigFoldPanel, SigInfo } from "dialogs.slint";
+import { InputDlg, InputPanel, PresetsDlg, PresetsPanel, CoverDlg, CoverPanel, SpotsDlg, SpotsPanel, SpotRow, ExamplesDlg, ExamplesPanel, Lesson, AboutDlg, AboutPanel, TextDlg, TextPanel, SettingsDlg, SettingsPanel, WelcomeDlg, WelcomePanel, WizardDlg, WizardPanel, FoldDlg, FoldPanel, SigFoldDlg, SigFoldPanel, SigInfo, HotDlg, HotPanel } from "dialogs.slint";
 
-export { T, Theme, CheckItem, IssueItem, SegItem, InputDlg, PresetsDlg, CoverDlg, SpotsDlg, SpotRow, ExamplesDlg, Lesson, AboutDlg, TextDlg, SettingsDlg, WelcomeDlg, WizardDlg, FoldDlg, SigFoldDlg, SigInfo, Palette }
+export { T, Theme, CheckItem, IssueItem, SegItem, InputDlg, PresetsDlg, CoverDlg, SpotsDlg, SpotRow, ExamplesDlg, Lesson, AboutDlg, TextDlg, SettingsDlg, WelcomeDlg, WizardDlg, FoldDlg, SigFoldDlg, SigInfo, HotDlg, Palette }
 
 // Every value of the panel; Rust turns it into imprimo_core::Settings.
 export struct Form {
@@ -518,11 +518,13 @@ export component AppWindow inherits Window {
                     title: T.t("tools_menu");
                     entries: [
                     { title: T.t("spots_action"), enabled: true, checked: false, separator: false },
-                    { title: T.t("cover_action"), enabled: true, checked: false, separator: false }
+                    { title: T.t("cover_action"), enabled: true, checked: false, separator: false },
+                    { title: T.t("hot_action"), enabled: true, checked: false, separator: false }
                     ];
                     activated(i) => {
                         if i == 0 { root.spots(); }
                         else if i == 1 { root.cover(); }
+                        else if i == 2 { HotDlg.open = true; }
                     }
                 }
                 DropMenu {
@@ -2109,6 +2111,39 @@ export component AppWindow inherits Window {
                     horizontal-stretch: 1;
                     vertical-alignment: center;
                 }
+                if HotDlg.on: Rectangle {
+                    width: hl.preferred-width + 18px;
+                    height: 24px;
+                    y: (parent.height - 24px) / 2;
+                    border-radius: 12px;
+                    background: Theme.ok.with-alpha(0.15);
+                    hl := HorizontalLayout {
+                        x: 9px;
+                        spacing: 6px;
+                        VerticalLayout {
+                            alignment: center;
+                            Icon {
+                                source: @image-url("icons/folder-open.svg");
+                                width: 14px;
+                                height: 14px;
+                                tint: Theme.ok;
+                            }
+                        }
+                        Text {
+                            text: T.f("hot_pill", "n=" + HotDlg.count);
+                            color: Theme.ok;
+                            font-size: 11px;
+                            vertical-alignment: center;
+                        }
+                    }
+                    TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { HotDlg.open = true; }
+                        changed has-hover => {
+                            Tip.hover(self.has-hover, T.t("hot_pill_tip"), parent.absolute-position.x + parent.width / 2, parent.absolute-position.y - 30px);
+                        }
+                    }
+                }
                 if root.warn-count > 0: Rectangle {
                     width: wl.preferred-width + 18px;
                     height: 24px;
@@ -2240,6 +2275,7 @@ export component AppWindow inherits Window {
         back-to-choice => { WelcomeDlg.open = true; }
         finish(job, both, sheet) => { root.wizard-finish(job, both, sheet); }
     }
+    if HotDlg.open: HotPanel { x: 0; y: 0; width: root.width; height: root.height; presets: root.job-presets; }
     if FoldDlg.open: FoldPanel { x: 0; y: 0; width: root.width; height: root.height; }
     if SigFoldDlg.open: SigFoldPanel { x: 0; y: 0; width: root.width; height: root.height; }
     if InputDlg.open: InputPanel { x: 0; y: 0; width: root.width; height: root.height; }

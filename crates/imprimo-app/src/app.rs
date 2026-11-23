@@ -124,6 +124,7 @@ pub struct App {
     pages: Vec<Thumb>,
     pages_model: Rc<VecModel<Thumb>>,
     pages_for: usize, // the infos the page thumbnails show (pointer)
+    pub hot: Option<crate::hotfolder::HotFolder>,
     sides: Vec<Thumb>, // left panel, Sheets tab
     sides_model: Rc<VecModel<Thumb>>,
     sides_for: usize, // the plan the sheet thumbnails show (pointer)
@@ -183,6 +184,7 @@ impl App {
             pages: vec![],
             pages_model: Rc::new(VecModel::default()),
             pages_for: 0,
+            hot: None,
             sides: vec![],
             sides_model: Rc::new(VecModel::default()),
             sides_for: 0,
@@ -1533,6 +1535,10 @@ impl App {
         self.update_summaries(ui);
         self.render_current(ui);
         self.request_sides(ui);
+        // the hot folder with “current settings” follows them
+        if self.hot.is_some() && ui.global::<crate::HotDlg>().get_preset() == 0 {
+            self.hot_update(ui);
+        }
     }
 
     fn selected_pages(&self, ui: &AppWindow, logical: bool) -> BTreeSet<usize> {
@@ -1921,6 +1927,66 @@ impl App {
         let dpr = ui.window().scale_factor() as f64;
         let source = PreviewSource { path, doc: main_doc, infos, map: PageMap::Same, opacity: 1.0, fill: ("off".into(), 0.0) };
         p.send(Request::Pages { source, size: (col_w * 1.3 * dpr) as u32, token: self.page_token });
+    }
+
+    // ------------------------------------------------------------ hot folder
+
+    fn hot_settings(&self, ui: &AppWindow) -> Settings {
+        let idx = ui.global::<crate::HotDlg>().get_preset();
+        self.job_at(idx).map(|p| p.to_settings()).unwrap_or_else(|| self.read_settings(ui))
+    }
+
+    /// Starts or stops watching the chosen folder.
+    pub fn hot_set(&mut self, ui: &AppWindow, on: bool) {
+        let g = ui.global::<crate::HotDlg>();
+        self.hot = None;
+        g.set_on(false);
+        self.store.set("hotfolder/on", on);
+        if !on {
+            return;
+        }
+        let dir = g.get_dir().to_string();
+        if dir.is_empty() {
+            crate::dialogs::info(&t("hot_no_dir"));
+            self.store.set("hotfolder/on", false);
+            return;
+        }
+        let weak = ui.as_weak();
+        let started = crate::hotfolder::HotFolder::start(PathBuf::from(&dir), self.hot_settings(ui), move |ev| {
+            let weak = weak.clone();
+            let _ = slint::invoke_from_event_loop(move || {
+                let Some(ui) = weak.upgrade() else { return };
+                let g = ui.global::<crate::HotDlg>();
+                let line = match ev {
+                    crate::hotfolder::Event::Done(f, out) => {
+                        g.set_count(g.get_count() + 1);
+                        format!("✓ {f} → {out}")
+                    }
+                    crate::hotfolder::Event::Failed(f, why) => format!("✗ {f}: {}", why.split_whitespace().collect::<Vec<_>>().join(" ")),
+                };
+                let mut log: Vec<SharedString> = g.get_log().iter().collect();
+                log.insert(0, ss(line));
+                log.truncate(50);
+                g.set_log(model(log));
+            });
+        });
+        match started {
+            Ok(h) => {
+                self.hot = Some(h);
+                g.set_on(true);
+            }
+            Err(e) => {
+                crate::dialogs::warn(&tf("hot_failed_start", &[("err", &e)]));
+                self.store.set("hotfolder/on", false);
+            }
+        }
+    }
+
+    /// The preset (or the current settings) changed: the watcher uses the new ones.
+    pub fn hot_update(&mut self, ui: &AppWindow) {
+        if let Some(h) = &self.hot {
+            h.set_settings(self.hot_settings(ui));
+        }
     }
 
     /// Left panel, Sheets tab: one thumbnail per sheet side (one column), rendered by the worker.

@@ -1394,3 +1394,104 @@ export component SigFoldPanel inherits Modal {
         }
     }
 }
+
+// Hot folder: folder, preset, on/off and what happened.
+export global HotDlg {
+    in-out property <bool> open;
+    in-out property <string> dir;
+    in-out property <int> preset: 0;
+    in-out property <bool> on;
+    in-out property <int> count;
+    in-out property <[string]> log;
+    callback choose-dir();
+    callback toggled(bool);
+    callback preset-changed(int);
+    callback open-dir();
+}
+
+export component HotPanel inherits Modal {
+    in property <[string]> presets;
+    title: T.t("hot_title");
+    card-width: 560px;
+    close => { HotDlg.open = false; }
+    VerticalLayout {
+        padding: 16px;
+        padding-top: 4px;
+        spacing: 10px;
+        Text {
+            text: T.t("hot_intro");
+            color: Theme.text-dim;
+            wrap: word-wrap;
+        }
+        Row {
+            label: T.t("hot_folder");
+            label-width: 110px;
+            Text {
+                text: HotDlg.dir != "" ? HotDlg.dir : T.t("hot_none");
+                color: HotDlg.dir != "" ? Theme.text : Theme.text-faint;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+                min-width: 0px;
+            }
+            Button {
+                text: T.t("hot_choose");
+                clicked => { HotDlg.choose-dir(); }
+            }
+        }
+        Row {
+            label: T.t("hot_preset");
+            label-width: 110px;
+            ComboBox {
+                model: root.presets;
+                current-index <=> HotDlg.preset;
+                selected => { HotDlg.preset-changed(HotDlg.preset); }
+            }
+        }
+        CheckBox {
+            text: T.t("hot_on");
+            checked: HotDlg.on;
+            toggled => { HotDlg.toggled(self.checked); }
+        }
+        Text {
+            text: HotDlg.on ? T.f("hot_status_on", "n=" + HotDlg.count) : T.t("hot_status_off");
+            color: HotDlg.on ? Theme.ok : Theme.text-faint;
+            font-weight: 600;
+        }
+        if HotDlg.log.length > 0: Rectangle {
+            height: min(140px, HotDlg.log.length * 18px + 12px);
+            background: Theme.workspace;
+            border-radius: 6px;
+            Flickable {
+                x: 8px;
+                y: 6px;
+                width: parent.width - 16px;
+                height: parent.height - 12px;
+                content-height: HotDlg.log.length * 18px;
+                for l[i] in HotDlg.log: Text {
+                    y: i * 18px;
+                    width: parent.width;
+                    height: 18px;
+                    text: l;
+                    font-size: 11px;
+                    color: Theme.text-dim;
+                    overflow: elide;
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Button {
+                text: T.t("hot_open");
+                enabled: HotDlg.dir != "";
+                clicked => { HotDlg.open-dir(); }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Button {
+                text: T.t("close");
+                primary: true;
+                clicked => { HotDlg.open = false; }
+            }
+        }
+    }
+}

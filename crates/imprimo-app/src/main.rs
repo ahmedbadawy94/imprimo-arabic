@@ -44,6 +44,7 @@ macro_rules! install_tr {
 
 mod app;
 mod crash;
+mod hotfolder;
 #[cfg(target_os = "macos")]
 mod macos_open;
 mod dialogs;
@@ -308,6 +309,53 @@ fn main() -> Result<(), slint::PlatformError> {
         let _ = (&ui, &a);
         open_path(app::SUPPORT_URL)
     });
+    // hot folder
+    {
+        let g = ui.global::<HotDlg>();
+        let w = ui.as_weak();
+        g.on_choose_dir(move || {
+            let Some(ui) = w.upgrade() else { return };
+            let start = ui.global::<HotDlg>().get_dir().to_string();
+            if let Some(p) = rfd::FileDialog::new().set_title(t("hot_title")).set_directory(&start).pick_folder() {
+                let dir = p.to_string_lossy().into_owned();
+                ui.global::<HotDlg>().set_dir(dir.as_str().into());
+                with_app(|a| {
+                    a.store.set("hotfolder/dir", dir.as_str());
+                    if a.hot.is_some() {
+                        a.hot_set(&ui, true);
+                    }
+                });
+            }
+        });
+        let w = ui.as_weak();
+        g.on_toggled(move |on| {
+            if let Some(ui) = w.upgrade() {
+                with_app(|a| a.hot_set(&ui, on));
+            }
+        });
+        let w = ui.as_weak();
+        g.on_preset_changed(move |i| {
+            if let Some(ui) = w.upgrade() {
+                with_app(|a| {
+                    a.store.set("hotfolder/preset", i as f64);
+                    a.hot_update(&ui);
+                });
+            }
+        });
+        let w = ui.as_weak();
+        g.on_open_dir(move || {
+            if let Some(ui) = w.upgrade() {
+                open_path(&ui.global::<HotDlg>().get_dir());
+            }
+        });
+        with_app(|a| {
+            g.set_dir(a.store.str("hotfolder/dir", "").as_str().into());
+            g.set_preset(a.store.get("hotfolder/preset").and_then(|v| v.as_i64()).unwrap_or(0) as i32);
+            if a.store.bool("hotfolder/on", false) {
+                a.hot_set(&ui, true);
+            }
+        });
+    }
     on!(on_show_fold, |ui, a| {
         let Some(p) = &a.plan else { return };
         if !p.signatures.is_empty() {
@@ -533,6 +581,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 "about" => windows::about(),
                 "settings" => ui.global::<SettingsDlg>().set_open(true),
                 "welcome" => ui.global::<WelcomeDlg>().set_open(true),
+                "hot" => ui.global::<HotDlg>().set_open(true),
                 "sigfold" => {
                     let sigs: Vec<SigInfo> = [16, 16, 16, 8].iter().scan(1, |st, n| {
                         let s = SigInfo { start: *st, pages: *n };

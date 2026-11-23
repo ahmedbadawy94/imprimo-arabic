@@ -69,6 +69,10 @@
                 title: T.t("cover_action");
                 activated => { root.cover(); }
             }
+            MenuItem {
+                title: T.t("hot_action");
+                activated => { HotDlg.open = true; }
+            }
         }
         Menu {
             title: T.t("view_menu");

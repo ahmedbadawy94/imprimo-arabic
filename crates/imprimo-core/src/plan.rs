@@ -327,6 +327,13 @@ pub fn build_plan(infos: &[PageInfo], s: &Settings, gang: Option<&[GangJob]>) ->
     if pages.is_empty() {
         return Err(ImposeError(t("err_none_selected")));
     }
+    // numbered tickets: one design (front, and back when two-sided) for every piece
+    let pages: Vec<usize> = if numbered(s) {
+        let design: Vec<usize> = pages.iter().take(if s.duplex { 2 } else { 1 }).cloned().collect();
+        (0..s.num_count.max(1)).flat_map(|_| design.clone()).collect()
+    } else {
+        pages
+    };
     let rf = &infos[pages[0]];
     let (w, h) = (rf.vis_w, rf.vis_h);
     let mut warnings = vec![];
@@ -477,9 +484,18 @@ fn grid_geometry(w: f64, h: f64, s: &Settings) -> Result<Grid, ImposeError> {
     Ok(Grid { n, sw, sh, rot, cols, rows, cells, cap, gx, gy, m })
 }
 
+/// Numbering is on and the mode can number its pieces.
+pub fn numbered(s: &Settings) -> bool {
+    s.numbering && (s.mode == "cutstack" || s.mode == "repeat")
+}
+
 fn plan_grid(pages: &[usize], w: f64, h: f64, s: &Settings, bleed: f64) -> Result<Plan, ImposeError> {
     let g = grid_geometry(w, h, s)?;
     let n = g.n;
+    let num = numbered(s);
+    // the piece's place in the order (numbered tickets): stack order for cut & stack,
+    // one after another for repeat
+    let mut ords: Vec<Vec<Option<usize>>> = vec![];
     let items: Vec<(Option<usize>, Option<usize>)> = if s.duplex {
         pages.chunks(2).map(|c| (Some(c[0]), c.get(1).cloned())).collect()
     } else {
@@ -487,6 +503,14 @@ fn plan_grid(pages: &[usize], w: f64, h: f64, s: &Settings, bleed: f64) -> Resul
     };
     let mut sheets: Vec<Vec<(Option<usize>, Option<usize>)>> = vec![];
     match s.mode.as_str() {
+        "repeat" if num => {
+            for (k, chunk) in items.chunks(n).enumerate() {
+                let mut v = chunk.to_vec();
+                v.resize(n, (None, None));
+                sheets.push(v);
+                ords.push((0..n).map(|c| (k * n + c < items.len()).then_some(k * n + c)).collect());
+            }
+        }
         "repeat" => {
             for it in &items {
                 sheets.push(vec![*it; n]);
@@ -503,13 +527,22 @@ fn plan_grid(pages: &[usize], w: f64, h: f64, s: &Settings, bleed: f64) -> Resul
             let ss = items.len().div_ceil(n);
             for sh in 0..ss {
                 sheets.push((0..n).map(|c| items.get(c * ss + sh).cloned().unwrap_or((None, None))).collect());
+                ords.push((0..n).map(|c| (c * ss + sh < items.len()).then_some(c * ss + sh)).collect());
             }
         }
     }
     let mut sides = vec![];
     for (k, sheet) in sheets.iter().enumerate() {
         let entries: Vec<Entry> = g.cells.iter().zip(sheet.iter()).map(|(c, (f, b))| (*c, *f, *b)).collect();
-        sides.extend(sheet_sides(k + 1, &entries, g.sw, g.sh, s, bleed, s.duplex, &s.back_orientation, &[], &[]));
+        let mut new = sheet_sides(k + 1, &entries, g.sw, g.sh, s, bleed, s.duplex, &s.back_orientation, &[], &[]);
+        if num {
+            for sd in new.iter_mut() {
+                for (c, it) in sd.items.iter_mut().enumerate() {
+                    it.no = if it.page.is_some() { ords.get(k).and_then(|o| o.get(c).cloned().flatten()) } else { None };
+                }
+            }
+        }
+        sides.extend(new);
     }
     let mut plan = Plan::new(g.sw, g.sh, sides, sheets.len(), n, w, h, g.cols, g.rows, g.rot);
     plan.cap = g.cap;

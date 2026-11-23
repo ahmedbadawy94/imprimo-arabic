@@ -93,6 +93,7 @@ pub struct View {
     pub cy: f64,
     pub fit: bool,
     drag: Option<(f64, f64, f64, f64)>, // start x, y, cx, cy
+    num_drag: Option<(usize, bool, f64, f64)>, // item, second number, pointer − anchor (card pt)
 }
 
 pub struct App {
@@ -188,7 +189,7 @@ impl App {
             crease_key: None,
             plan: None,
             side_idx: 0,
-            view: View { zoom: 1.0, cx: 0.0, cy: 0.0, fit: true, drag: None },
+            view: View { zoom: 1.0, cx: 0.0, cy: 0.0, fit: true, drag: None, num_drag: None },
             overview: false,
             thumbs: vec![],
             sent: vec![],
@@ -374,6 +375,7 @@ impl App {
         ui.set_sec11(get(11));
         ui.set_sec12(get(12));
         ui.set_sec13(get(13));
+        ui.set_sec14(get(14));
     }
 
     pub fn section_toggled(&mut self, i: usize, open: bool) {
@@ -416,6 +418,18 @@ impl App {
             mark_weight: f.mark_w as f64,
             reg_marks: f.reg,
             color_bar: f.color_bar,
+            numbering: f.numbering,
+            num_count: (f.num_count.round() as i64).max(1),
+            num_start: (f.num_start.round() as i64).max(0),
+            num_format: f.num_format.to_string(),
+            num_x: f.num_x as f64,
+            num_y: f.num_y as f64,
+            num_size: f.num_size as f64,
+            num_rot: if f.num_rot == 1 { 90 } else { 0 },
+            num_color: (if f.num_color == 1 { "spot" } else { "black" }).into(),
+            num2: f.num2,
+            num2_x: f.num2_x as f64,
+            num2_y: f.num2_y as f64,
             slug: f.slug,
             creep: f.creep as f64,
             blanks: pick(&["end", "before_back"], if mode == "signatures" { f.sig_blanks } else { f.blanks }),
@@ -502,6 +516,18 @@ impl App {
         f.mark_w = s.mark_weight as f32;
         f.reg = s.reg_marks;
         f.color_bar = s.color_bar;
+        f.numbering = s.numbering;
+        f.num_count = s.num_count as f32;
+        f.num_start = s.num_start as f32;
+        f.num_format = ss(s.num_format.as_str());
+        f.num_x = s.num_x as f32;
+        f.num_y = s.num_y as f32;
+        f.num_size = s.num_size as f32;
+        f.num_rot = if s.num_rot == 90 { 1 } else { 0 };
+        f.num_color = if s.num_color == "spot" { 1 } else { 0 };
+        f.num2 = s.num2;
+        f.num2_x = s.num2_x as f32;
+        f.num2_y = s.num2_y as f32;
         f.slug = s.slug;
         f.creep = s.creep as f32;
         f.blanks = idx(&["end", "before_back"], &s.blanks).unwrap_or(0);
@@ -612,6 +638,14 @@ impl App {
     }
 
     fn update_summaries(&self, ui: &AppWindow) {
+        {
+            let s = self.read_settings(ui);
+            let a = imprimo_core::render::format_number(&s.num_format, s.num_start);
+            let b = imprimo_core::render::format_number(&s.num_format, s.num_start + s.num_count - 1);
+            let mut st = ui.get_st();
+            st.num_example = ss(tf("num_example", &[("a", &a), ("b", &b)]));
+            ui.set_st(st);
+        }
         let f = ui.get_form();
         let mut st = ui.get_st();
         let sep = " · ";
@@ -2647,7 +2681,87 @@ impl App {
         }
     }
 
+    /// View point (logical px) → card coordinates of item `i` on the current side.
+    fn view_to_card(&mut self, ui: &AppWindow, i: usize, x: f64, y: f64) -> Option<(f64, f64)> {
+        let dpr = ui.window().scale_factor() as f64;
+        let s2w = self.s2w(ui, dpr);
+        let p = self.plan.clone()?;
+        let it = p.sides.get(self.side_idx)?.items.get(i)?.clone();
+        let inv = |m: &Matrix| -> Option<Matrix> {
+            let det = m[0] * m[3] - m[1] * m[2];
+            if det.abs() < 1e-12 {
+                return None;
+            }
+            let (a, b, c, d) = (m[3] / det, -m[1] / det, -m[2] / det, m[0] / det);
+            Some([a, b, c, d, -(m[4] * a + m[5] * c), -(m[4] * b + m[5] * d)])
+        };
+        let full = imprimo_core::geom::compose(&it.matrix, &s2w);
+        let m = inv(&full)?;
+        let (dx, dy) = (x * dpr, y * dpr);
+        Some((m[0] * dx + m[2] * dy + m[4], m[1] * dx + m[3] * dy + m[5]))
+    }
+
+    /// Numbered tickets: a press on a number starts moving it (true), else false.
+    fn num_grab(&mut self, ui: &AppWindow, x: f64, y: f64) -> bool {
+        let s = self.read_settings(ui);
+        let Some(p) = self.plan.clone() else { return false };
+        if !imprimo_core::plan::numbered(&s) {
+            return false;
+        }
+        let Some(sd) = p.sides.get(self.side_idx) else { return false };
+        if sd.is_back {
+            return false;
+        }
+        let size = s.num_size.max(4.0);
+        let w = imprimo_core::fonts::text_width(&imprimo_core::render::format_number(&s.num_format, s.num_start), size);
+        for (i, it) in sd.items.iter().enumerate() {
+            if it.no.is_none() {
+                continue;
+            }
+            let Some((cx, cy)) = self.view_to_card(ui, i, x, y) else { continue };
+            for (second, (nx, ny)) in [(false, (s.num_x, s.num_y)), (true, (s.num2_x, s.num2_y))] {
+                if second && !s.num2 {
+                    continue;
+                }
+                let (ax, ay) = (mm(nx), it.h - mm(ny));
+                let (bw, bh) = if s.num_rot == 90 { (size, w) } else { (w, size) };
+                let pad = 3.0;
+                if cx >= ax - pad && cx <= ax + bw + pad && cy <= ay + pad && cy >= ay - bh - pad {
+                    self.view.num_drag = Some((i, second, cx - ax, cy - ay));
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
     pub fn pointer(&mut self, ui: &AppWindow, kind: i32, x: f64, y: f64) {
+        if let Some((i, second, ox, oy)) = self.view.num_drag {
+            match kind {
+                1 => {
+                    if let (Some((cx, cy)), Some(h)) = (self.view_to_card(ui, i, x, y), self.plan.as_ref().and_then(|p| p.sides.get(self.side_idx)?.items.get(i).map(|it| it.h))) {
+                        let (nx, ny) = (to_mm(cx - ox).max(0.0), to_mm(h - (cy - oy)).max(0.0));
+                        let mut f = ui.get_form();
+                        let r = |v: f64| ((v * 2.0).round() / 2.0) as f32; // 0.5 mm steps
+                        if second {
+                            f.num2_x = r(nx);
+                            f.num2_y = r(ny);
+                        } else {
+                            f.num_x = r(nx);
+                            f.num_y = r(ny);
+                        }
+                        ui.set_form(f);
+                        self.changed(ui);
+                    }
+                }
+                0 => {}
+                _ => self.view.num_drag = None,
+            }
+            return;
+        }
+        if kind == 0 && self.num_grab(ui, x, y) {
+            return;
+        }
         match kind {
             0 => self.view.drag = Some((x, y, self.view.cx, self.view.cy)),
             1 => {
@@ -2998,8 +3112,8 @@ impl App {
     }
 }
 
-pub const SECTION_KEYS: [&str; 14] =
-    ["file", "mode", "gang", "booklet", "signatures", "tile", "sheet", "layout", "duplex", "bleed", "marks", "crease", "layers", "export"];
+pub const SECTION_KEYS: [&str; 15] =
+    ["file", "mode", "gang", "booklet", "signatures", "tile", "sheet", "layout", "duplex", "bleed", "marks", "crease", "layers", "export", "numbering"];
 
 thread_local! {
     pub static APP: RefCell<Option<Shared>> = const { RefCell::new(None) };

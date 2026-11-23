@@ -48,6 +48,18 @@ export struct Form {
     mark-w: float,
     reg: bool,
     color-bar: bool,
+    numbering: bool,
+    num-count: float,
+    num-start: float,
+    num-format: string,
+    num-x: float,
+    num-y: float,
+    num-size: float,
+    num-rot: int,
+    num-color: int,
+    num2: bool,
+    num2-x: float,
+    num2-y: float,
     slug: bool,
     crease: int,         // off | half | z3 | c3 | custom | pdf
     crease-dir: int,     // v | h
@@ -78,6 +90,7 @@ export struct Status {
     s-layers: string,
     s-export: string,
     mode-hint: string,
+    num-example: string,
     show-split: bool,
     sheet-editable: bool,
     orientation-enabled: bool,
@@ -310,6 +323,7 @@ export component AppWindow inherits Window {
     in-out property <bool> sec11: true;
     in-out property <bool> sec12: true;
     in-out property <bool> sec13: true;
+    in-out property <bool> sec14: true;
 
     // preview
     in property <image> preview;
@@ -1885,6 +1899,110 @@ export component AppWindow inherits Window {
                             text: T.t("slug");
                             checked <=> root.form.slug;
                             toggled => { root.changed(); }
+                        }
+                    }
+                    if root.form.mode == 0 || root.form.mode == 2: Section {
+                        title: T.t("num_group");
+                        summary: root.form.numbering ? root.st.num-example : "";
+                        open: root.sec14;
+                        toggled(o) => { root.sec14 = o; root.section-toggled(14, o); }
+                        CheckBox {
+                            text: T.t("num_on");
+                            checked <=> root.form.numbering;
+                            toggled => { root.changed(); }
+                        }
+                        if root.form.numbering: VerticalLayout {
+                            spacing: 6px;
+                            Row {
+                                label: T.t("num_count");
+                                IntField {
+                                    value <=> root.form.num-count;
+                                    minimum: 1;
+                                    maximum: 999999;
+                                    edited => { root.changed(); }
+                                }
+                            }
+                            Row {
+                                label: T.t("num_start");
+                                IntField {
+                                    value <=> root.form.num-start;
+                                    minimum: 0;
+                                    maximum: 99999999;
+                                    edited => { root.changed(); }
+                                }
+                            }
+                            Row {
+                                label: T.t("num_format");
+                                LineEdit {
+                                    text <=> root.form.num-format;
+                                    edited => { root.changed(); }
+                                }
+                            }
+                            Hint { text: root.st.num-example; }
+                            Label { text: T.t("num_pos"); }
+                            HorizontalLayout {
+                                spacing: 6px;
+                                NumField {
+                                    value <=> root.form.num-x;
+                                    maximum: 1000;
+                                    step: 0.5;
+                                    edited => { root.changed(); }
+                                }
+                                NumField {
+                                    value <=> root.form.num-y;
+                                    maximum: 1000;
+                                    step: 0.5;
+                                    edited => { root.changed(); }
+                                }
+                            }
+                            Row {
+                                label: T.t("num_size");
+                                NumField {
+                                    value <=> root.form.num-size;
+                                    minimum: 4;
+                                    maximum: 72;
+                                    step: 0.5;
+                                    suffix: " pt";
+                                    edited => { root.changed(); }
+                                }
+                            }
+                            Row {
+                                label: T.t("num_rot");
+                                ComboBox {
+                                    model: ["0°", "90°"];
+                                    current-index <=> root.form.num-rot;
+                                    selected => { root.changed(); }
+                                }
+                            }
+                            Row {
+                                label: T.t("num_color");
+                                ComboBox {
+                                    model: [T.t("num_black"), T.t("num_spot")];
+                                    current-index <=> root.form.num-color;
+                                    selected => { root.changed(); }
+                                }
+                            }
+                            CheckBox {
+                                text: T.t("num_pos2");
+                                checked <=> root.form.num2;
+                                toggled => { root.changed(); }
+                            }
+                            if root.form.num2: HorizontalLayout {
+                                spacing: 6px;
+                                NumField {
+                                    value <=> root.form.num2-x;
+                                    maximum: 1000;
+                                    step: 0.5;
+                                    edited => { root.changed(); }
+                                }
+                                NumField {
+                                    value <=> root.form.num2-y;
+                                    maximum: 1000;
+                                    step: 0.5;
+                                    edited => { root.changed(); }
+                                }
+                            }
+                            Hint { text: T.t("num_tip"); }
                         }
                     }
                     if root.form.mode != 5: Section {

@@ -11,7 +11,7 @@ use crate::fonts::{encode_str, make_font};
 use crate::geom::*;
 use crate::i18n::{get_language, t, tf};
 use crate::pdf::{name, page_ids, page_to_form, real, rect_obj, text_obj, Copier};
-use crate::plan::{bleed_patches, gang_letter, reg_targets, tile_name, Plan, Side};
+use crate::plan::{bleed_patches, gang_letter, numbered, reg_targets, tile_name, Plan, Side};
 use crate::settings::Settings;
 use crate::APP_NAME;
 
@@ -196,6 +196,49 @@ pub fn back_correction(s: &Settings, sw: f64, sh: f64) -> Option<Matrix> {
     let tx = cx - c * cx + sn * cy + mm(s.back_dx);
     let ty = cy - sn * cx - c * cy + mm(s.back_dy);
     Some([c, sn, -sn, c, tx, ty])
+}
+
+/// The number of the piece at `ordinal` (0-based) in the format: "{000}" is replaced by
+/// the number with as many digits (leading zeros), "{0}" by the plain number; without
+/// braces the number follows the text.
+pub fn format_number(fmt: &str, value: i64) -> String {
+    if let (Some(a), Some(b)) = (fmt.find('{'), fmt.find('}')) {
+        if a < b {
+            let inner = &fmt[a + 1..b];
+            let width = inner.chars().filter(|c| *c == '0').count().max(1);
+            return format!("{}{:0width$}{}", &fmt[..a], value, &fmt[b + 1..], width = width);
+        }
+    }
+    format!("{fmt}{value}")
+}
+
+/// Numbers on the pieces of one side (front only): at (num_x, num_y) mm from the top-left
+/// corner of the piece, turned with it; the second number for the stub.
+fn number_ops(side: &Side, s: &Settings) -> Vec<String> {
+    let size = s.num_size.max(4.0);
+    let mut out = vec![];
+    for it in &side.items {
+        let (Some(k), Some(_)) = (it.no, it.page) else { continue };
+        let plain = format_number(&s.num_format, s.num_start + k as i64);
+        let txt = encode_str(&plain);
+        let mut places = vec![(s.num_x, s.num_y)];
+        if s.num2 {
+            places.push((s.num2_x, s.num2_y));
+        }
+        for (x, y) in places {
+            // anchor: the top-left of the text box; baseline one cap height below it
+            let (ax, ay) = (mm(x), it.h - mm(y));
+            let local: Matrix = if s.num_rot == 90 {
+                // reads bottom to top, its top-left at the anchor
+                [0.0, 1.0, -1.0, 0.0, ax + size * 0.72, ay - crate::fonts::text_width(&plain, size)]
+            } else {
+                [1.0, 0.0, 0.0, 1.0, ax, ay - size * 0.72]
+            };
+            let m = compose(&local, &it.matrix);
+            out.push(format!("q {} cm BT /F1 {} Tf 0 0 Td ({txt}) Tj ET Q", mat(&m), n(size)));
+        }
+    }
+    out
 }
 
 /// The patches of the CMYK control strip (C, M, Y, K): solids, 50 %, 25 %, the
@@ -459,7 +502,14 @@ pub fn render_sources(sources: &[Source], plan: &Plan, s: &Settings, o: &RenderO
     let cs_reg = out.add_object(Object::Array(vec![name("Separation"), name("All"), name("DeviceCMYK"), Object::Reference(fnid)]));
     let has_creases = s.crease_marks && plan.sides.iter().any(|sd| !sd.crease_segs.is_empty());
     let has_folds = s.crop_marks && plan.sides.iter().any(|sd| !sd.fold_nums.is_empty());
-    let font = if s.slug || has_creases || has_folds || o.dummy { Some(make_font(&mut out)) } else { None };
+    let numbers = numbered(s) && o.label.is_none() && !o.dummy;
+    let font = if s.slug || has_creases || has_folds || o.dummy || numbers { Some(make_font(&mut out)) } else { None };
+    // numbers in their own separation for a numbering unit, or plain black
+    let cs_num = if numbers && s.num_color == "spot" {
+        Some(out.add_object(Object::Array(vec![name("Separation"), name("Numbering"), name("DeviceCMYK"), Object::Reference(fnid)])))
+    } else {
+        None
+    };
 
     let mut gstates = Dictionary::new();
     if sources.iter().any(|x| x.overprint) {
@@ -610,6 +660,15 @@ pub fn render_sources(sources: &[Source], plan: &Plan, s: &Settings, o: &RenderO
         if s.slug {
             ops.push(format!("q /CSReg cs 1 scn {} Q", slug(side, plan, s, sh, bleed, &o.filename, &stamp, o.label.as_deref())));
         }
+        if numbers && !side.is_back {
+            let fill = if cs_num.is_some() { "/CSNum cs 1 scn" } else { "0 0 0 1 k" };
+            let body = number_ops(side, s);
+            if !body.is_empty() {
+                ops.push(format!("q {fill}"));
+                ops.extend(body);
+                ops.push("Q".into());
+            }
+        }
         if o.guides {
             ops.push("q 0.5 w 0 0.62 1 RG".into());
             ops.extend(side.items.iter().map(|it| format!("{} S", re(&it.trim))));
@@ -626,6 +685,9 @@ pub fn render_sources(sources: &[Source], plan: &Plan, s: &Settings, o: &RenderO
         res.set("XObject", Object::Dictionary(xobjs));
         let mut csd = Dictionary::new();
         csd.set("CSReg", Object::Reference(cs_reg));
+        if let Some(c) = cs_num {
+            csd.set("CSNum", Object::Reference(c));
+        }
         res.set("ColorSpace", Object::Dictionary(csd));
         let mut fd = Dictionary::new();
         if let Some(f) = font {

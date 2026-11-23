@@ -46,6 +46,18 @@ pub struct Settings {
     pub mark_weight: f64, // pt
     pub reg_marks: bool,
     pub color_bar: bool, // CMYK control strip above the imposition
+    pub numbering: bool,    // numbered tickets (cut & stack, repeat)
+    pub num_count: i64,     // how many pieces
+    pub num_start: i64,     // first number
+    pub num_format: String, // "Nº {00000}": zeros = digits with leading zeros
+    pub num_x: f64,         // mm from the left edge of the piece
+    pub num_y: f64,         // mm from the top edge of the piece
+    pub num_size: f64,      // pt
+    pub num_rot: i64,       // 0 | 90
+    pub num_color: String,  // black | spot (separation "Numbering")
+    pub num2: bool,         // a second number (stub)
+    pub num2_x: f64,
+    pub num2_y: f64,
     pub slug: bool,
     pub creep: f64,
     pub blanks: String, // end | before_back
@@ -98,6 +110,18 @@ impl Default for Settings {
             mark_weight: 0.25,
             reg_marks: false,
             color_bar: false,
+            numbering: false,
+            num_count: 100,
+            num_start: 1,
+            num_format: "Nº {00000}".into(),
+            num_x: 5.0,
+            num_y: 5.0,
+            num_size: 10.0,
+            num_rot: 0,
+            num_color: "black".into(),
+            num2: false,
+            num2_x: 5.0,
+            num2_y: 20.0,
             slug: true,
             creep: 0.0,
             blanks: "end".into(),

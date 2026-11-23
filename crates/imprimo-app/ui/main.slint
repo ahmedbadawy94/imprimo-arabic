@@ -44,6 +44,7 @@ export struct Form {
     mark-len: float,
     mark-w: float,
     reg: bool,
+    color-bar: bool,
     slug: bool,
     crease: int,         // off | half | z3 | c3 | custom | pdf
     crease-dir: int,     // v | h
@@ -1684,6 +1685,12 @@ export component AppWindow inherits Window {
                             checked <=> root.form.reg;
                             toggled => { root.changed(); }
                         }
+                        CheckBox {
+                            text: T.t("color_bar");
+                            checked <=> root.form.color-bar;
+                            toggled => { root.changed(); }
+                        }
+                        if root.form.color-bar: Hint { text: T.t("color_bar_tip"); }
                         CheckBox {
                             text: T.t("slug");
                             checked <=> root.form.slug;

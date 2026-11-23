@@ -183,6 +183,69 @@ fn marks(side: &Side, s: &Settings, sw: f64, sh: f64, bleed: f64) -> Vec<String>
     ops
 }
 
+/// The patches of the CMYK control strip (C, M, Y, K): solids, 50 %, 25 %, the
+/// overprints blue, green, red, the three-color gray and the black gray next to it.
+const BAR: [[f64; 4]; 18] = [
+    [1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0],
+    [0.5, 0.0, 0.0, 0.0], [0.0, 0.5, 0.0, 0.0], [0.0, 0.0, 0.5, 0.0], [0.0, 0.0, 0.0, 0.5],
+    [0.25, 0.0, 0.0, 0.0], [0.0, 0.25, 0.0, 0.0], [0.0, 0.0, 0.25, 0.0], [0.0, 0.0, 0.0, 0.25],
+    [1.0, 1.0, 0.0, 0.0], [1.0, 0.0, 1.0, 0.0], [0.0, 1.0, 1.0, 0.0],
+    [0.5, 0.4, 0.4, 0.0], [0.0, 0.0, 0.0, 0.5], [0.0, 0.0, 0.0, 0.0],
+];
+
+/// Where the control strip goes: above the imposition, beyond the crop marks (the info line
+/// is below); below the info line when there's no room on top. (x0, x1, y, patch size).
+pub fn color_bar_place(side: &Side, s: &Settings, sw: f64, sh: f64, bleed: f64) -> Option<(f64, f64, f64, f64)> {
+    let [bx0, by0, bx1, by1] = side.block;
+    let off = mm(s.mark_offset).max(bleed);
+    let reach = off + if s.crop_marks { mm(s.mark_length) } else { 0.0 } + mm(1.0);
+    let edge = mm(2.0);
+    let x0 = mm(4.0).max(bx0 - off);
+    let x1 = (sw - mm(4.0)).min(bx1 + off);
+    let top_room = sh - edge - (by1 + reach);
+    if top_room >= mm(3.0) {
+        let ps = mm(5.0).min(top_room);
+        return Some((x0, x1, by1 + reach, ps));
+    }
+    let slug = if s.slug { 6.0 + mm(1.0) } else { 0.0 };
+    let bottom_top = by0 - reach - slug;
+    if bottom_top - edge >= mm(3.0) {
+        let ps = mm(5.0).min(bottom_top - edge);
+        return Some((x0, x1, bottom_top - ps, ps));
+    }
+    None
+}
+
+fn color_bar_ops(side: &Side, s: &Settings, sw: f64, sh: f64, bleed: f64) -> Vec<String> {
+    let Some((x0, x1, y, ps)) = color_bar_place(side, s, sw, sh, bleed) else { return vec![] };
+    // keep clear of the registration target in the middle of that edge
+    let gap = if s.reg_marks {
+        reg_targets(side, s, sw, sh, bleed).0.iter().find(|t| (t.1 - (y + ps / 2.0)).abs() < ps + mm(6.0)).map(|t| (t.0 - t.3 - mm(2.0), t.0 + t.3 + mm(2.0)))
+    } else {
+        None
+    };
+    let mut out = vec![];
+    let mut x = x0;
+    let mut i = 0;
+    while x + ps <= x1 + 0.01 {
+        if let Some((g0, g1)) = gap {
+            if x + ps > g0 && x < g1 {
+                x = g1;
+                continue;
+            }
+        }
+        let [c, m, yy, k] = BAR[i % BAR.len()];
+        out.push(format!("{} {} {} {} k {} {} {} {} re f", n(c), n(m), n(yy), n(k), n(x), n(y), n(ps), n(ps)));
+        if i % BAR.len() == BAR.len() - 1 {
+            // the white patch gets a thin outline, so the strip's end is visible
+            out.push(format!("0 0 0 0.3 K 0.2 w {} {} {} {} re S", n(x), n(y), n(ps), n(ps)));
+        }
+        x += ps;
+        i += 1;
+    }
+    out
+}
+
 fn text_op(size: f64, x: f64, y: f64, txt: &str) -> String {
     format!("BT /F1 {} Tf {} {} Td ({txt}) Tj ET", n(size), n(x), n(y))
 }
@@ -492,6 +555,14 @@ pub fn render_sources(sources: &[Source], plan: &Plan, s: &Settings, o: &RenderO
         if let Some(c) = side.collation {
             if o.label.is_none() || o.dummy {
                 ops.push(format!("q 0 0 0 1 k {} f Q", re(&c)));
+            }
+        }
+        if s.color_bar && o.label.is_none() && !o.dummy {
+            let bar = color_bar_ops(side, s, sw, sh, bleed);
+            if !bar.is_empty() {
+                ops.push("q".into());
+                ops.extend(bar);
+                ops.push("Q".into());
             }
         }
         let mark_ops = marks(side, s, sw, sh, bleed);

@@ -395,6 +395,7 @@ impl App {
             mark_length: f.mark_len as f64,
             mark_weight: f.mark_w as f64,
             reg_marks: f.reg,
+            color_bar: f.color_bar,
             slug: f.slug,
             creep: f.creep as f64,
             blanks: pick(&["end", "before_back"], if mode == "signatures" { f.sig_blanks } else { f.blanks }),
@@ -477,6 +478,7 @@ impl App {
         f.mark_len = s.mark_length as f32;
         f.mark_w = s.mark_weight as f32;
         f.reg = s.reg_marks;
+        f.color_bar = s.color_bar;
         f.slug = s.slug;
         f.creep = s.creep as f32;
         f.blanks = idx(&["end", "before_back"], &s.blanks).unwrap_or(0);
@@ -1553,6 +1555,14 @@ impl App {
         let f = self.findings.as_ref()?;
         let out_id = if ex.intent.as_deref() == Some("icc") { ex.intent_id.clone() } else { None };
         items.extend(imprimo_core::preflight::evaluate_pages(f, ex.family.as_deref(), &self.selected_pages(ui, false), src_id.as_deref(), out_id.as_deref(), prof.encrypted));
+        if s.color_bar {
+            if let Some(p) = &self.plan {
+                let bleed = mm(s.bleed.max(0.0));
+                if p.sides.iter().any(|sd| imprimo_core::render::color_bar_place(sd, s, p.sheet_w, p.sheet_h, bleed).is_none()) {
+                    items.push((Level::Warn, t("color_bar_none"), BTreeSet::new()));
+                }
+            }
+        }
         Some((ex, items))
     }
 

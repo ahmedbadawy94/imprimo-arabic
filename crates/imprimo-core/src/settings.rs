@@ -42,6 +42,7 @@ pub struct Settings {
     pub mark_length: f64,
     pub mark_weight: f64, // pt
     pub reg_marks: bool,
+    pub color_bar: bool, // CMYK control strip above the imposition
     pub slug: bool,
     pub creep: f64,
     pub blanks: String, // end | before_back
@@ -90,6 +91,7 @@ impl Default for Settings {
             mark_length: 5.0,
             mark_weight: 0.25,
             reg_marks: false,
+            color_bar: false,
             slug: true,
             creep: 0.0,
             blanks: "end".into(),

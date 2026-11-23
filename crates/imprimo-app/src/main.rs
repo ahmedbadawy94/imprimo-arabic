@@ -101,99 +101,13 @@ pub fn open_path(path: &str) {
 }
 
 thread_local! {
-    /// The main window's native handle, once it exists: every later window (Spot colors,
-    /// Cover with spine, About…) belongs to it – it stays above it, minimizes with it and
-    /// cannot get lost behind it.
-    static MAIN_HANDLE: std::cell::Cell<Option<slint::winit_030::winit::raw_window_handle::RawWindowHandle>> =
-        const { std::cell::Cell::new(None) };
-}
-
-fn install_window_hook() {
-    let r = slint::BackendSelector::new()
-        .with_winit_window_attributes_hook(|attrs| {
-            let Some(h) = MAIN_HANDLE.with(|m| m.get()) else { return attrs };
-            #[cfg(target_os = "windows")]
-            {
-                use slint::winit_030::winit::platform::windows::WindowAttributesExtWindows;
-                match h {
-                    slint::winit_030::winit::raw_window_handle::RawWindowHandle::Win32(w) => attrs.with_owner_window(w.hwnd.get()),
-                    _ => attrs,
-                }
-            }
-            #[cfg(not(target_os = "windows"))]
-            {
-                // macOS: attached after showing (see attach_to_main) – a parent set here
-                // shows the window too early for Slint's accessibility adapter
-                let _ = h;
-                attrs
-            }
-        })
-        .select();
-    if let Err(e) = r {
-        eprintln!("window hook: {e}");
-    }
-}
-
-/// Remembers the main window (after it was created) as the owner of all later windows.
-fn remember_main_window(ui: &AppWindow) {
-    use slint::winit_030::winit::raw_window_handle::HasWindowHandle;
-    use slint::winit_030::WinitWindowAccessor;
-    let h = ui.window().with_winit_window(|w| w.window_handle().ok().map(|h| h.as_raw())).flatten();
-    if h.is_some() {
-        MAIN_HANDLE.with(|m| m.set(h));
-    }
-}
-
-thread_local! {
+    /// The main window: panels (dialogs.slint) live in it.
     static MAIN_UI: std::cell::RefCell<Option<slint::Weak<AppWindow>>> = const { std::cell::RefCell::new(None) };
 }
 
-/// macOS: makes a just shown window a child of the main window (stays above it, minimizes
-/// and moves with it). Windows gets the same through the owner window in the hook.
-/// The native windows appear a moment after show(), so this retries for a while.
-pub fn attach_to_main<C: slint::ComponentHandle + 'static>(d: &C) {
-    #[cfg(target_os = "macos")]
-    attach_try(d.clone_strong(), 0);
-    #[cfg(not(target_os = "macos"))]
-    let _ = d;
-}
-
-#[cfg(target_os = "macos")]
-fn attach_try<C: slint::ComponentHandle + 'static>(d: C, attempt: u32) {
-    slint::Timer::single_shot(std::time::Duration::from_millis(40), move || {
-        use objc2::msg_send;
-        use objc2::runtime::AnyObject;
-        use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
-        use slint::winit_030::WinitWindowAccessor;
-        let raw = |w: &slint::Window| w.with_winit_window(|w| w.window_handle().ok().map(|h| h.as_raw())).flatten();
-        let parent = MAIN_UI.with(|m| m.borrow().as_ref().and_then(|w| w.upgrade())).and_then(|ui| raw(ui.window()));
-        let child = raw(d.window());
-        let debug = std::env::var_os("IMPRIMO_TIMING").is_some();
-        let (Some(RawWindowHandle::AppKit(p)), Some(RawWindowHandle::AppKit(c))) = (parent, child) else {
-            if debug {
-                eprintln!("attach: attempt {attempt}: parent {} child {}", parent.is_some(), child.is_some());
-            }
-            if attempt < 25 {
-                attach_try(d, attempt + 1);
-            }
-            return;
-        };
-        // SAFETY: both views belong to live windows of this app, on the main thread
-        unsafe {
-            let pv = &*(p.ns_view.as_ptr() as *const AnyObject);
-            let cv = &*(c.ns_view.as_ptr() as *const AnyObject);
-            let pw: *mut AnyObject = msg_send![pv, window];
-            let cw: *mut AnyObject = msg_send![cv, window];
-            if debug {
-                eprintln!("attach: attempt {attempt}: parent {pw:?} child {cw:?}");
-            }
-            if !pw.is_null() && !cw.is_null() && pw != cw {
-                let _: () = msg_send![&*pw, addChildWindow: &*cw, ordered: 1isize];
-            } else if attempt < 25 {
-                attach_try(d, attempt + 1);
-            }
-        }
-    });
+/// The main window (for panels opened from places without a handle to it).
+pub fn main_ui() -> Option<AppWindow> {
+    MAIN_UI.with(|m| m.borrow().as_ref().and_then(|w| w.upgrade()))
 }
 
 fn main() -> Result<(), slint::PlatformError> {
@@ -202,7 +116,6 @@ fn main() -> Result<(), slint::PlatformError> {
         return Ok(());
     }
     crash::install();
-    install_window_hook();
     let ui = AppWindow::new()?;
     MAIN_UI.with(|m| *m.borrow_mut() = Some(ui.as_weak()));
 
@@ -432,7 +345,6 @@ fn main() -> Result<(), slint::PlatformError> {
             if let Some(ui) = w.upgrade() {
                 let mode = with_app(|a| a.store.str("theme", "system")).unwrap_or_default();
                 set_theme(&ui, &mode);
-                remember_main_window(&ui);
             }
         });
     }
@@ -547,6 +459,8 @@ fn main() -> Result<(), slint::PlatformError> {
 
     // development: open a window at start for screenshots (tools/shot.sh)
     #[cfg(debug_assertions)]
+    // development: open a window at start for screenshots (tools/shot.sh)
+    #[cfg(debug_assertions)]
     // debug: minimize the main window after N s (side windows must go with it)
     if let Some(secs) = std::env::var("IMPRIMO_DEBUG_MINIMIZE").ok().and_then(|v| v.parse::<u64>().ok()) {
         let w = ui.as_weak();
@@ -649,93 +563,84 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.run()
 }
 
-/// A small window asking for one line of text.
+/// A panel asking for one line of text.
 fn ask_text(title: &str, prompt: &str, value: &str, done: impl Fn(String) + 'static) {
-    let Ok(d) = InputDialog::new() else { return };
-    install_tr!(d);
+    let Some(ui) = main_ui() else { return };
+    let d = ui.global::<InputDlg>();
     d.set_dlg_title(title.into());
     d.set_prompt(prompt.into());
     d.set_value(value.into());
-    let w = d.as_weak();
+    let uw = ui.as_weak();
     d.on_accept(move |v| {
+        if let Some(ui) = uw.upgrade() {
+            ui.global::<InputDlg>().set_open(false);
+        }
         done(v.to_string());
-        if let Some(d) = w.upgrade() {
-            let _ = d.hide();
-        }
     });
-    let w = d.as_weak();
+    let uw = ui.as_weak();
     d.on_cancel(move || {
-        if let Some(d) = w.upgrade() {
-            let _ = d.hide();
+        if let Some(ui) = uw.upgrade() {
+            ui.global::<InputDlg>().set_open(false);
         }
     });
-    let _ = d.show();
-    attach_to_main(&d);
+    d.set_open(true);
 }
 
 /// Rename, delete and reorder the user's job presets.
 fn manage_presets(ui: &AppWindow, a: &mut app::App) {
-    let Ok(d) = PresetsDialog::new() else { return };
-    install_tr!(d);
-        let refill = |d: &PresetsDialog, a: &app::App, sel: i32| {
+    let d = ui.global::<PresetsDlg>();
+    let refill = |d: &PresetsDlg, a: &app::App, sel: i32| {
         let names = preset_items(a);
         let n = names.len() as i32;
         d.set_items(slint::ModelRc::new(slint::VecModel::from(names)));
         d.set_current(if n == 0 { -1 } else { sel.clamp(0, n - 1) });
     };
     refill(&d, a, 0);
-    let (dw, uw) = (d.as_weak(), ui.as_weak());
+    let uw = ui.as_weak();
     d.on_rename(move |r| {
-        let (Some(d), Some(ui)) = (dw.upgrade(), uw.upgrade()) else { return };
+        let Some(ui) = uw.upgrade() else { return };
         let old = with_app(|a| a.job_presets.get(r as usize).map(|p| p.name.clone())).flatten();
         let Some(old) = old else { return };
-        let (dw2, uw2) = (d.as_weak(), ui.as_weak());
+        let uw2 = ui.as_weak();
         ask_text(&t("job_rename"), &t("job_save_prompt"), &old.clone(), move |name| {
             let name = name.trim().to_string();
-            let (Some(d), Some(ui)) = (dw2.upgrade(), uw2.upgrade()) else { return };
+            let Some(ui) = uw2.upgrade() else { return };
             with_app(|a| {
                 if !name.is_empty() && name != old {
                     let taken: Vec<String> = a.job_presets.iter().map(|p| p.name.clone()).collect();
                     a.job_presets[r as usize].name = imprimo_core::presets::unique_name(&name, &taken);
                     a.store_jobs(&ui);
                 }
-                d.set_items(slint::ModelRc::new(slint::VecModel::from(preset_items(a))));
+                ui.global::<PresetsDlg>().set_items(slint::ModelRc::new(slint::VecModel::from(preset_items(a))));
             });
         });
     });
-    let (dw, uw) = (d.as_weak(), ui.as_weak());
+    let uw = ui.as_weak();
     d.on_delete(move |r| {
-        let (Some(d), Some(ui)) = (dw.upgrade(), uw.upgrade()) else { return };
+        let Some(ui) = uw.upgrade() else { return };
         with_app(|a| {
             let Some(name) = a.job_presets.get(r as usize).map(|p| p.name.clone()) else { return };
             if dialogs::ask(&i18n::tf("job_delete_q", &[("name", &name)])) {
                 a.job_presets.remove(r as usize);
                 a.store_jobs(&ui);
-                refill(&d, a, r);
+                refill(&ui.global::<PresetsDlg>(), a, r);
             }
         });
     });
-    let (dw, uw) = (d.as_weak(), ui.as_weak());
+    let uw = ui.as_weak();
     d.on_move(move |r, delta| {
-        let (Some(d), Some(ui)) = (dw.upgrade(), uw.upgrade()) else { return };
+        let Some(ui) = uw.upgrade() else { return };
         with_app(|a| {
             let (r, n) = (r as usize, a.job_presets.len());
             let to = r as i32 + delta;
             if r < n && to >= 0 && (to as usize) < n {
                 a.job_presets.swap(r, to as usize);
                 a.store_jobs(&ui);
-                refill(&d, a, to);
+                refill(&ui.global::<PresetsDlg>(), a, to);
             }
         });
     });
-    let dw = d.as_weak();
-    d.on_close_dialog(move || {
-        if let Some(d) = dw.upgrade() {
-            let _ = d.hide();
-        }
-    });
-    let _ = d.show();
-    attach_to_main(&d);
+    d.set_open(true);
 }
 
 fn preset_items(a: &app::App) -> Vec<slint::SharedString> {

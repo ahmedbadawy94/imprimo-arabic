@@ -2444,7 +2444,6 @@ dependencies = [
  "imprimo-core",
  "jpeg-decoder",
  "lopdf",
- "objc2 0.6.5",
  "pdfium-render",
  "rfd",
  "serde",

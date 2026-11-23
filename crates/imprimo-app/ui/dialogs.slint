@@ -1,58 +1,132 @@
-// Small windows: a line of text, managing job presets.
+// Panels shown inside the main window over a dimmed background (they cannot get lost
+// behind it): a line of text, job presets, cover, spot colors, lessons, about, long texts.
+// Each one has a global with its state (Rust sets it) and `open`.
 
 import { Palette } from "std-widgets.slint";
-import { T, Hint, NumField, IntField, Row, Theme, Button, LineEdit, ComboBox, CheckBox, ScrollView, ListBox, TextArea, Icon } from "widgets.slint";
+import { T, Hint, NumField, IntField, Row, Theme, Button, IconButton, LineEdit, ComboBox, CheckBox, ScrollView, ListBox, TextArea, Icon } from "widgets.slint";
 
-export component InputDialog inherits Window {
-    background: Theme.panel;
-    default-font-size: 12px;
-    in property <string> dlg-title;
-    in property <string> prompt;
+// The host of every panel: dims the window, swallows clicks and the wheel behind the card,
+// Escape or × closes. Only one level deep per panel; later panels are drawn on top.
+export component Modal inherits Rectangle {
+    in property <string> title;
+    in property <length> card-width: 560px;
+    in property <length> card-height: 0px; // 0 = as tall as the content
+    in property <bool> auto-focus: true;
+    callback close();
+    background: Theme.dark ? #00000080 : #0000004d;
+    TouchArea {
+        // behind the card: nothing reaches the main window
+        scroll-event(e) => { accept }
+    }
+    fs := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Escape {
+                root.close();
+                return accept;
+            }
+            reject
+        }
+        card := Rectangle {
+            width: min(root.card-width, root.width - 40px);
+            height: root.card-height > 0 ? min(root.card-height, root.height - 40px) : min(col.preferred-height, root.height - 40px);
+            x: (root.width - self.width) / 2;
+            y: (root.height - self.height) / 2;
+            background: Theme.panel;
+            border-radius: 10px;
+            border-width: 1px;
+            border-color: Theme.border;
+            drop-shadow-blur: 24px;
+            drop-shadow-offset-y: 6px;
+            drop-shadow-color: Theme.shadow;
+            clip: true;
+            TouchArea {} // clicks on the card's empty parts stay on the card
+            col := VerticalLayout {
+                HorizontalLayout {
+                    padding-left: 16px;
+                    padding-right: 8px;
+                    padding-top: 8px;
+                    padding-bottom: 4px;
+                    spacing: 8px;
+                    Text {
+                        text: root.title;
+                        font-size: 14px;
+                        font-weight: 600;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        overflow: elide;
+                    }
+                    IconButton {
+                        icon: @image-url("icons/x.svg");
+                        clicked => { root.close(); }
+                    }
+                }
+                @children
+            }
+        }
+    }
+    init => {
+        if root.auto-focus { fs.focus(); }
+    }
+}
+
+export global InputDlg {
+    in-out property <bool> open;
+    in-out property <string> dlg-title;
+    in-out property <string> prompt;
     in-out property <string> value;
     callback accept(string);
     callback cancel();
-    title: root.dlg-title;
-    width: 420px;
+}
+
+export component InputPanel inherits Modal {
+    title: InputDlg.dlg-title;
+    card-width: 420px;
+    card-height: 0px;
+    auto-focus: false; // the text field takes the focus
+    close => { InputDlg.open = false; }
     VerticalLayout {
         padding: 16px;
         spacing: 10px;
         Text {
-            text: root.prompt;
+            text: InputDlg.prompt;
             wrap: word-wrap;
         }
         le := LineEdit {
-            text <=> root.value;
-            accepted(t) => { root.accept(t); }
+            text <=> InputDlg.value;
+            accepted(t) => { InputDlg.accept(t); }
         }
         HorizontalLayout {
             alignment: end;
             spacing: 8px;
             Button {
                 text: T.t("cancel");
-                clicked => { root.cancel(); }
+                clicked => { InputDlg.cancel(); }
             }
             Button {
                 text: "OK";
                 primary: true;
-                clicked => { root.accept(le.text); }
+                clicked => { InputDlg.accept(le.text); }
             }
         }
     }
     init => { le.focus-input(); }
 }
 
-export component PresetsDialog inherits Window {
-    background: Theme.panel;
-    default-font-size: 12px;
-    in property <[string]> items;
+export global PresetsDlg {
+    in-out property <bool> open;
+    in-out property <[string]> items;
     in-out property <int> current: 0;
     callback rename(int);
     callback delete(int);
     callback move(int, int);
-    callback close-dialog();
+}
+
+export component PresetsPanel inherits Modal {
     title: T.t("job_manage_title");
-    width: 440px;
-    height: 380px;
+    card-width: 440px;
+    card-height: 380px;
+    close => { PresetsDlg.open = false; }
     VerticalLayout {
         padding: 12px;
         spacing: 8px;
@@ -62,34 +136,34 @@ export component PresetsDialog inherits Window {
         }
         ListBox {
             vertical-stretch: 1;
-            items: root.items;
-            current <=> root.current;
-            activated(i) => { root.rename(i); }
+            items: PresetsDlg.items;
+            current <=> PresetsDlg.current;
+            activated(i) => { PresetsDlg.rename(i); }
         }
         HorizontalLayout {
             spacing: 6px;
             Button {
                 text: T.t("job_rename");
-                enabled: root.current >= 0;
-                clicked => { root.rename(root.current); }
+                enabled: PresetsDlg.current >= 0;
+                clicked => { PresetsDlg.rename(PresetsDlg.current); }
             }
             Button {
                 text: T.t("job_delete");
-                enabled: root.current >= 0;
-                clicked => { root.delete(root.current); }
+                enabled: PresetsDlg.current >= 0;
+                clicked => { PresetsDlg.delete(PresetsDlg.current); }
             }
             Button {
                 text: "↑";
-                clicked => { root.move(root.current, -1); }
+                clicked => { PresetsDlg.move(PresetsDlg.current, -1); }
             }
             Button {
                 text: "↓";
-                clicked => { root.move(root.current, 1); }
+                clicked => { PresetsDlg.move(PresetsDlg.current, 1); }
             }
             Rectangle { horizontal-stretch: 1; }
             Button {
                 text: T.t("close");
-                clicked => { root.close-dialog(); }
+                clicked => { PresetsDlg.open = false; }
             }
         }
     }
@@ -97,26 +171,29 @@ export component PresetsDialog inherits Window {
 
 
 // Cover with spine: spine calculator, template, assembling the cover.
-export component CoverDialog inherits Window {
-    background: Theme.panel;
-    default-font-size: 12px;
+export global CoverDlg {
+    in-out property <bool> open;
     in-out property <float> w: 148;
     in-out property <float> h: 210;
     in-out property <float> pages: 64;
     in-out property <int> paper: 0;
-    in property <[string]> papers;
+    in-out property <[string]> papers;
     in-out property <float> caliper: 0.1;
     in-out property <float> hinge: 0;
     in-out property <float> bleed: 3;
-    in property <string> result;
+    in-out property <string> result;
     callback paper-chosen(int);
     callback caliper-edited();
     callback update();
     callback save-template();
     callback make-cover();
-    callback close-dialog();
+}
+
+export component CoverPanel inherits Modal {
     title: T.t("cover_title");
-    width: 580px;
+    card-width: 580px;
+    card-height: 0px;
+    close => { CoverDlg.open = false; }
     VerticalLayout {
         padding: 16px;
         spacing: 8px;
@@ -128,76 +205,76 @@ export component CoverDialog inherits Window {
             label: T.t("cover_size");
             label-width: 170px;
             NumField {
-                value <=> root.w;
+                value <=> CoverDlg.w;
                 minimum: 20;
                 step: 1;
-                edited => { root.update(); }
+                edited => { CoverDlg.update(); }
             }
             Text {
                 text: "×";
                 vertical-alignment: center;
             }
             NumField {
-                value <=> root.h;
+                value <=> CoverDlg.h;
                 minimum: 20;
                 step: 1;
-                edited => { root.update(); }
+                edited => { CoverDlg.update(); }
             }
         }
         Row {
             label: T.t("cover_pages");
             label-width: 170px;
             NumField {
-                value <=> root.pages;
+                value <=> CoverDlg.pages;
                 minimum: 4;
                 maximum: 5000;
                 step: 2;
                 decimals: 0;
                 suffix: "";
-                edited => { root.update(); }
+                edited => { CoverDlg.update(); }
             }
         }
         Row {
             label: T.t("cover_paper");
             label-width: 170px;
             ComboBox {
-                model: root.papers;
-                current-index <=> root.paper;
-                selected => { root.paper-chosen(self.current-index); }
+                model: CoverDlg.papers;
+                current-index <=> CoverDlg.paper;
+                selected => { CoverDlg.paper-chosen(self.current-index); }
             }
         }
         Row {
             label: T.t("cover_caliper");
             label-width: 170px;
             NumField {
-                value <=> root.caliper;
+                value <=> CoverDlg.caliper;
                 minimum: 0.03;
                 maximum: 1;
                 step: 0.005;
                 decimals: 3;
-                edited => { root.caliper-edited(); }
+                edited => { CoverDlg.caliper-edited(); }
             }
         }
         Row {
             label: T.t("cover_hinge");
             label-width: 170px;
             NumField {
-                value <=> root.hinge;
+                value <=> CoverDlg.hinge;
                 maximum: 20;
-                edited => { root.update(); }
+                edited => { CoverDlg.update(); }
             }
         }
         Row {
             label: T.t("cover_bleed");
             label-width: 170px;
             NumField {
-                value <=> root.bleed;
+                value <=> CoverDlg.bleed;
                 maximum: 10;
-                edited => { root.update(); }
+                edited => { CoverDlg.update(); }
             }
         }
         Text {
-            text: root.result;
+            text: CoverDlg.result;
             wrap: word-wrap;
             font-weight: 600;
         }
@@ -209,7 +286,7 @@ export component CoverDialog inherits Window {
         Hint { text: T.t("cover_step1_hint"); }
         Button {
             text: T.t("cover_save_tpl");
-            clicked => { root.save-template(); }
+            clicked => { CoverDlg.save-template(); }
         }
         Text {
             text: T.t("cover_step2");
@@ -218,13 +295,13 @@ export component CoverDialog inherits Window {
         Hint { text: T.t("cover_make_hint"); }
         Button {
             text: T.t("cover_make");
-            clicked => { root.make-cover(); }
+            clicked => { CoverDlg.make-cover(); }
         }
         HorizontalLayout {
             alignment: end;
             Button {
                 text: T.t("close");
-                clicked => { root.close-dialog(); }
+                clicked => { CoverDlg.open = false; }
             }
         }
     }
@@ -240,16 +317,19 @@ export struct SpotRow {
 }
 
 // Spot color library and the .ase export.
-export component SpotsDialog inherits Window {
-    background: Theme.panel;
-    default-font-size: 12px;
-    in property <[SpotRow]> rows;
+export global SpotsDlg {
+    in-out property <bool> open;
+    in-out property <[SpotRow]> rows;
     in-out property <int> current: 0;
     callback copy-name(int);
     callback save-ase();
-    callback close-dialog();
+}
+
+export component SpotsPanel inherits Modal {
     title: T.t("spots_title");
-    width: 760px;
+    card-width: 780px;
+    card-height: 640px;
+    close => { SpotsDlg.open = false; }
     VerticalLayout {
         padding: 14px;
         spacing: 8px;
@@ -272,12 +352,12 @@ export component SpotsDialog inherits Window {
             vertical-stretch: 1;
             VerticalLayout {
                 spacing: 2px;
-                for r[i] in root.rows: Rectangle {
-                    background: i == root.current ? Theme.accent.with-alpha(0.25) : sta.has-hover ? Theme.control-hover : transparent;
+                for r[i] in SpotsDlg.rows: Rectangle {
+                    background: i == SpotsDlg.current ? Theme.accent.with-alpha(0.25) : sta.has-hover ? Theme.control-hover : transparent;
                     border-radius: 5px;
                     sta := TouchArea {
-                        clicked => { root.current = i; }
-                        double-clicked => { root.copy-name(i); }
+                        clicked => { SpotsDlg.current = i; }
+                        double-clicked => { SpotsDlg.copy-name(i); }
                     }
                     HorizontalLayout {
                         padding: 8px;
@@ -332,16 +412,16 @@ export component SpotsDialog inherits Window {
             spacing: 8px;
             Button {
                 text: T.t("spots_copy");
-                clicked => { root.copy-name(root.current); }
+                clicked => { SpotsDlg.copy-name(SpotsDlg.current); }
             }
             Button {
                 text: T.t("spots_save");
-                clicked => { root.save-ase(); }
+                clicked => { SpotsDlg.save-ase(); }
             }
             Rectangle { horizontal-stretch: 1; }
             Button {
                 text: T.t("close");
-                clicked => { root.close-dialog(); }
+                clicked => { SpotsDlg.open = false; }
             }
         }
     }
@@ -354,19 +434,21 @@ export struct Lesson {
 }
 
 // Help → Sample files: the lessons, opened with their preset.
-export component ExamplesDialog inherits Window {
-    background: Theme.panel;
-    default-font-size: 12px;
-    in property <[Lesson]> lessons;
-    in property <bool> has-dir;
+export global ExamplesDlg {
+    in-out property <bool> open;
+    in-out property <[Lesson]> lessons;
+    in-out property <bool> has-dir;
     in-out property <int> current: 0;
     callback open-lesson(int);
     callback guide();
     callback folder();
-    callback close-dialog();
+}
+
+export component ExamplesPanel inherits Modal {
     title: T.t("ex_title");
-    width: 640px;
-    height: 520px;
+    card-width: 640px;
+    card-height: 540px;
+    close => { ExamplesDlg.open = false; }
     VerticalLayout {
         padding: 14px;
         spacing: 8px;
@@ -378,13 +460,13 @@ export component ExamplesDialog inherits Window {
             vertical-stretch: 1;
             VerticalLayout {
                 spacing: 2px;
-                for l[i] in root.lessons: Rectangle {
-                    background: i == root.current ? Theme.accent.with-alpha(0.25) : transparent;
+                for l[i] in ExamplesDlg.lessons: Rectangle {
+                    background: i == ExamplesDlg.current ? Theme.accent.with-alpha(0.25) : transparent;
                     border-radius: 3px;
                     TouchArea {
                         enabled: l.ok;
-                        clicked => { root.current = i; }
-                        double-clicked => { root.open-lesson(i); }
+                        clicked => { ExamplesDlg.current = i; }
+                        double-clicked => { ExamplesDlg.open-lesson(i); }
                     }
                     VerticalLayout {
                         padding: 6px;
@@ -402,7 +484,7 @@ export component ExamplesDialog inherits Window {
                 }
             }
         }
-        if !root.has-dir: Text {
+        if !ExamplesDlg.has-dir: Text {
             text: T.t("ex_missing");
             wrap: word-wrap;
         }
@@ -411,39 +493,42 @@ export component ExamplesDialog inherits Window {
             Button {
                 text: T.t("ex_open");
                 primary: true;
-                enabled: root.has-dir;
-                clicked => { root.open-lesson(root.current); }
+                enabled: ExamplesDlg.has-dir;
+                clicked => { ExamplesDlg.open-lesson(ExamplesDlg.current); }
             }
             Button {
                 text: T.t("ex_guide");
-                clicked => { root.guide(); }
+                clicked => { ExamplesDlg.guide(); }
             }
             Button {
                 text: T.t("ex_folder");
-                enabled: root.has-dir;
-                clicked => { root.folder(); }
+                enabled: ExamplesDlg.has-dir;
+                clicked => { ExamplesDlg.folder(); }
             }
             Rectangle { horizontal-stretch: 1; }
             Button {
                 text: T.t("close");
-                clicked => { root.close-dialog(); }
+                clicked => { ExamplesDlg.open = false; }
             }
         }
     }
 }
 
 // About: version, license, links.
-export component AboutDialog inherits Window {
-    background: Theme.panel;
-    default-font-size: 12px;
-    in property <string> version;
-    in property <string> components;
+export global AboutDlg {
+    in-out property <bool> open;
+    in-out property <string> version;
+    in-out property <string> components;
     callback link(string);
     callback show-license();
     callback show-notices();
-    callback close-dialog();
+}
+
+export component AboutPanel inherits Modal {
     title: T.t("about_title");
-    width: 560px;
+    card-width: 560px;
+    card-height: 0px;
+    close => { AboutDlg.open = false; }
     VerticalLayout {
         padding: 18px;
         spacing: 12px;
@@ -461,7 +546,7 @@ export component AboutDialog inherits Window {
                     font-size: 26px;
                     font-weight: 600;
                 }
-                Text { text: T.f("about_version", "v=" + root.version); }
+                Text { text: T.f("about_version", "v=" + AboutDlg.version); }
                 Text {
                     text: T.t("about_desc");
                     wrap: word-wrap;
@@ -485,15 +570,15 @@ export component AboutDialog inherits Window {
             spacing: 8px;
             Button {
                 text: "github.com/imprimo-imposition/imprimo";
-                clicked => { root.link("repo"); }
+                clicked => { AboutDlg.link("repo"); }
             }
             Button {
                 text: "ko-fi.com/imprimo";
-                clicked => { root.link("support"); }
+                clicked => { AboutDlg.link("support"); }
             }
         }
         Text {
-            text: root.components;
+            text: AboutDlg.components;
             color: Theme.hint;
             font-size: 11px;
             wrap: word-wrap;
@@ -502,63 +587,65 @@ export component AboutDialog inherits Window {
             spacing: 8px;
             Button {
                 text: T.t("about_show_license");
-                clicked => { root.show-license(); }
+                clicked => { AboutDlg.show-license(); }
             }
             Button {
                 text: T.t("about_show_notices");
-                clicked => { root.show-notices(); }
+                clicked => { AboutDlg.show-notices(); }
             }
             Rectangle { horizontal-stretch: 1; }
             Button {
                 text: T.t("close");
                 primary: true;
-                clicked => { root.close-dialog(); }
+                clicked => { AboutDlg.open = false; }
             }
         }
     }
 }
 
 // A long read-only text (license, third-party notices) or the problem report.
-export component TextDialog inherits Window {
-    background: Theme.panel;
-    default-font-size: 12px;
-    in property <string> dlg-title;
-    in property <string> intro;
+export global TextDlg {
+    in-out property <bool> open;
+    in-out property <string> dlg-title;
+    in-out property <string> intro;
     in-out property <string> body;
-    in property <bool> editable;
-    in property <string> action1;
-    in property <string> action2;
+    in-out property <bool> editable;
+    in-out property <string> action1;
+    in-out property <string> action2;
     callback act(int);
-    callback close-dialog();
-    title: root.dlg-title;
-    width: 720px;
-    height: 620px;
+}
+
+export component TextPanel inherits Modal {
+    title: TextDlg.dlg-title;
+    card-width: 720px;
+    card-height: 620px;
+    close => { TextDlg.open = false; }
     VerticalLayout {
         padding: 12px;
         spacing: 8px;
-        if root.intro != "": Text {
-            text: root.intro;
+        if TextDlg.intro != "": Text {
+            text: TextDlg.intro;
             wrap: word-wrap;
         }
         TextArea {
             vertical-stretch: 1;
-            text <=> root.body;
-            read-only: !root.editable;
+            text <=> TextDlg.body;
+            read-only: !TextDlg.editable;
         }
         HorizontalLayout {
             spacing: 8px;
-            if root.action1 != "": Button {
-                text: root.action1;
-                clicked => { root.act(1); }
+            if TextDlg.action1 != "": Button {
+                text: TextDlg.action1;
+                clicked => { TextDlg.act(1); }
             }
-            if root.action2 != "": Button {
-                text: root.action2;
-                clicked => { root.act(2); }
+            if TextDlg.action2 != "": Button {
+                text: TextDlg.action2;
+                clicked => { TextDlg.act(2); }
             }
             Rectangle { horizontal-stretch: 1; }
             Button {
                 text: T.t("close");
-                clicked => { root.close-dialog(); }
+                clicked => { TextDlg.open = false; }
             }
         }
     }

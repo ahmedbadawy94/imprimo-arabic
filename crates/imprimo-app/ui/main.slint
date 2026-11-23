@@ -3,9 +3,9 @@
 import { Palette } from "std-widgets.slint";
 import { T, Tip, Theme, Icon, Hint, Label, StepHeader, Section, Row, Button, IconButton, CheckBox, Switch, ComboBox, LineEdit, NumField, IntField, ToolBtn, Segmented, SegItem, Tabs, ScrollView, CheckItem, CheckList, IssueItem } from "widgets.slint";
 
-import { InputDialog, PresetsDialog, CoverDialog, SpotsDialog, SpotRow, ExamplesDialog, Lesson, AboutDialog, TextDialog } from "dialogs.slint";
+import { InputDlg, InputPanel, PresetsDlg, PresetsPanel, CoverDlg, CoverPanel, SpotsDlg, SpotsPanel, SpotRow, ExamplesDlg, ExamplesPanel, Lesson, AboutDlg, AboutPanel, TextDlg, TextPanel } from "dialogs.slint";
 
-export { T, Theme, CheckItem, IssueItem, SegItem, InputDialog, PresetsDialog, CoverDialog, SpotsDialog, SpotRow, ExamplesDialog, Lesson, AboutDialog, TextDialog, Palette }
+export { T, Theme, CheckItem, IssueItem, SegItem, InputDlg, PresetsDlg, CoverDlg, SpotsDlg, SpotRow, ExamplesDlg, Lesson, AboutDlg, TextDlg, Palette }
 
 // Every value of the panel; Rust turns it into imprimo_core::Settings.
 export struct Form {
@@ -2098,6 +2098,15 @@ export component AppWindow inherits Window {
     }
 
     in property <string> std-keep-name;
+
+    // panels over the window (dialogs.slint); later ones are drawn on top
+    if PresetsDlg.open: PresetsPanel { x: 0; y: 0; width: root.width; height: root.height; }
+    if CoverDlg.open: CoverPanel { x: 0; y: 0; width: root.width; height: root.height; }
+    if SpotsDlg.open: SpotsPanel { x: 0; y: 0; width: root.width; height: root.height; }
+    if ExamplesDlg.open: ExamplesPanel { x: 0; y: 0; width: root.width; height: root.height; }
+    if AboutDlg.open: AboutPanel { x: 0; y: 0; width: root.width; height: root.height; }
+    if TextDlg.open: TextPanel { x: 0; y: 0; width: root.width; height: root.height; }
+    if InputDlg.open: InputPanel { x: 0; y: 0; width: root.width; height: root.height; }
 
     // tooltip (see Tip in widgets.slint)
     Timer {

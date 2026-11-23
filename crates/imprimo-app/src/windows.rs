@@ -9,28 +9,16 @@ use imprimo_core::{APP_NAME, VERSION};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 use crate::app::{strip_tags, with_app, REPO_URL, SUPPORT_URL, WEBSITE};
-use crate::{dialogs, open_path, AboutDialog, AppWindow, CoverDialog, ExamplesDialog, Lesson, SpotRow, SpotsDialog, TextDialog};
+use crate::{dialogs, main_ui, open_path, AboutDlg, AppWindow, CoverDlg, ExamplesDlg, Lesson, SpotRow, SpotsDlg, TextDlg};
 
 fn ss(s: impl Into<SharedString>) -> SharedString {
     s.into()
 }
 
-macro_rules! closer {
-    ($d:expr) => {{
-        let w = $d.as_weak();
-        move || {
-            if let Some(d) = w.upgrade() {
-                let _ = d.hide();
-            }
-        }
-    }};
-}
-
 // ---------------------------------------------------------------- cover
 
 pub fn cover(ui: &AppWindow) {
-    let Ok(d) = CoverDialog::new() else { return };
-    crate::install_tr!(d);
+    let d = ui.global::<CoverDlg>();
     let (w, h, pages, bleed, last_dir) = with_app(|a| {
         let (w, h, p) = a.plan_book_size(ui);
         (w, h, p, ui.get_form().bleed as f64, a.last_dir.clone())
@@ -52,8 +40,8 @@ pub fn cover(ui: &AppWindow) {
     d.set_caliper(caliper(PAPERS[0].1, PAPERS[0].2) as f32);
     d.set_bleed(bleed as f32);
 
-    let spine = |d: &CoverDialog| (spine_width(d.get_pages() as usize, d.get_caliper() as f64) * 10.0).round() / 10.0;
-    let update = move |d: &CoverDialog| {
+    let spine = |d: &CoverDlg| (spine_width(d.get_pages() as usize, d.get_caliper() as f64) * 10.0).round() / 10.0;
+    let update = move |d: &CoverDlg| {
         let s = spine(d);
         let (w, h, b) = (d.get_w() as f64, d.get_h() as f64, d.get_bleed() as f64);
         let cw = 2.0 * w + s;
@@ -63,23 +51,25 @@ pub fn cover(ui: &AppWindow) {
         ))));
     };
     update(&d);
-    let dw = d.as_weak();
+    let uw = ui.as_weak();
     d.on_update(move || {
-        if let Some(d) = dw.upgrade() {
-            update(&d);
+        if let Some(ui) = uw.upgrade() {
+            update(&ui.global::<CoverDlg>());
         }
     });
-    let dw = d.as_weak();
+    let uw = ui.as_weak();
     d.on_paper_chosen(move |i| {
-        let Some(d) = dw.upgrade() else { return };
+        let Some(ui) = uw.upgrade() else { return };
+        let d = ui.global::<CoverDlg>();
         if let Some((_, g, v)) = PAPERS.get(i as usize) {
             d.set_caliper(caliper(*g, *v) as f32);
         }
         update(&d);
     });
-    let dw = d.as_weak();
+    let uw = ui.as_weak();
     d.on_caliper_edited(move || {
-        let Some(d) = dw.upgrade() else { return };
+        let Some(ui) = uw.upgrade() else { return };
+        let d = ui.global::<CoverDlg>();
         if let Some((_, g, v)) = PAPERS.get(d.get_paper() as usize) {
             if (caliper(*g, *v) as f32 - d.get_caliper()).abs() > 1e-6 {
                 d.set_paper(PAPERS.len() as i32); // custom
@@ -87,10 +77,11 @@ pub fn cover(ui: &AppWindow) {
         }
         update(&d);
     });
-    let dw = d.as_weak();
+    let uw = ui.as_weak();
     let dir = last_dir.clone();
     d.on_save_template(move || {
-        let Some(d) = dw.upgrade() else { return };
+        let Some(ui) = uw.upgrade() else { return };
+        let d = ui.global::<CoverDlg>();
         let (w, h, s) = (d.get_w() as f64, d.get_h() as f64, spine(&d));
         let name = tf("cover_tpl_file", &[("w", &num_txt(w)), ("h", &num_txt(h)), ("s", &num_txt(s))]);
         let Some(p) = rfd::FileDialog::new()
@@ -115,9 +106,10 @@ pub fn cover(ui: &AppWindow) {
             Err(e) => dialogs::error(&tf("save_fail", &[("err", &e)])),
         }
     });
-    let (dw, uw) = (d.as_weak(), ui.as_weak());
+    let uw = ui.as_weak();
     d.on_make_cover(move || {
-        let (Some(d), Some(ui)) = (dw.upgrade(), uw.upgrade()) else { return };
+        let Some(ui) = uw.upgrade() else { return };
+        let d = ui.global::<CoverDlg>();
         let Some(src) = dialogs::open_pdf(&t("cover_open_title"), &last_dir) else { return };
         let (w, h, s) = (d.get_w() as f64, d.get_h() as f64, spine(&d));
         let res = match prepare(&src, w, h, s) {
@@ -136,19 +128,17 @@ pub fn cover(ui: &AppWindow) {
             dialogs::info(&notes.join("\n\n"));
         }
         let pos = crease_positions(w, res.spine_mm, d.get_hinge() as f64);
-        let _ = d.hide();
+        d.set_open(false);
         with_app(|a| a.open_cover(&ui, &res.path, &pos, res.two_sided));
     });
-    d.on_close_dialog(closer!(d));
-    let _ = d.show();
-    crate::attach_to_main(&d);
+    d.set_open(true);
 }
 
 // ---------------------------------------------------------------- spot colors
 
 pub fn spots(last_dir: &str) {
-    let Ok(d) = SpotsDialog::new() else { return };
-    crate::install_tr!(d);
+    let Some(ui) = main_ui() else { return };
+    let d = ui.global::<SpotsDlg>();
     let rows: Vec<SpotRow> = SPOTS
         .iter()
         .map(|sp| {
@@ -165,9 +155,10 @@ pub fn spots(last_dir: &str) {
         })
         .collect();
     d.set_rows(ModelRc::new(VecModel::from(rows)));
-    let dw = d.as_weak();
+    let uw = ui.as_weak();
     d.on_copy_name(move |i| {
-        let Some(d) = dw.upgrade() else { return };
+        let Some(ui) = uw.upgrade() else { return };
+        let d = ui.global::<SpotsDlg>();
         if let Some(sp) = SPOTS.get(i as usize) {
             if let Ok(mut cb) = arboard::Clipboard::new() {
                 let _ = cb.set_text(sp.name);
@@ -196,9 +187,8 @@ pub fn spots(last_dir: &str) {
             Err(e) => dialogs::warn(&tf("save_fail", &[("err", &e)])),
         }
     });
-    d.on_close_dialog(closer!(d));
-    let _ = d.show();
-    crate::attach_to_main(&d);
+    d.set_current(0);
+    d.set_open(true);
 }
 
 // ---------------------------------------------------------------- sample lessons
@@ -233,8 +223,7 @@ pub fn examples_dir() -> Option<PathBuf> {
 }
 
 pub fn examples(ui: &AppWindow) {
-    let Ok(d) = ExamplesDialog::new() else { return };
-    crate::install_tr!(d);
+    let d = ui.global::<ExamplesDlg>();
     let dir = examples_dir();
     let lessons: Vec<Lesson> = LESSONS
         .iter()
@@ -246,11 +235,11 @@ pub fn examples(ui: &AppWindow) {
         .collect();
     d.set_lessons(ModelRc::new(VecModel::from(lessons)));
     d.set_has_dir(dir.is_some());
-    let (dw, uw, dir2) = (d.as_weak(), ui.as_weak(), dir.clone());
+    let (uw, dir2) = (ui.as_weak(), dir.clone());
     d.on_open_lesson(move |i| {
-        let (Some(d), Some(ui), Some(dir)) = (dw.upgrade(), uw.upgrade(), dir2.clone()) else { return };
+        let (Some(ui), Some(dir)) = (uw.upgrade(), dir2.clone()) else { return };
         let Some((_, pdf, preset)) = LESSONS.get(i as usize) else { return };
-        let _ = d.hide();
+        ui.global::<ExamplesDlg>().set_open(false);
         let path = dir.join(pdf).to_string_lossy().into_owned();
         with_app(|a| {
             a.open_file(&ui, &path);
@@ -272,9 +261,7 @@ pub fn examples(ui: &AppWindow) {
             open_path(&d.to_string_lossy());
         }
     });
-    d.on_close_dialog(closer!(d));
-    let _ = d.show();
-    crate::attach_to_main(&d);
+    d.set_open(true);
 }
 
 // ---------------------------------------------------------------- about, license
@@ -310,24 +297,23 @@ fn find_doc(names: &[&str]) -> Option<String> {
     None
 }
 
-pub fn text_window(title: &str, intro: &str, body: &str, editable: bool, actions: (&str, &str), act: impl Fn(&TextDialog, i32) + 'static) {
-    let Ok(d) = TextDialog::new() else { return };
-    crate::install_tr!(d);
+/// A long text over the window; `act` gets the (edited) text and the button 1 or 2.
+pub fn text_window(title: &str, intro: &str, body: &str, editable: bool, actions: (&str, &str), act: impl Fn(String, i32) + 'static) {
+    let Some(ui) = main_ui() else { return };
+    let d = ui.global::<TextDlg>();
     d.set_dlg_title(ss(title));
     d.set_intro(ss(intro));
     d.set_body(ss(body));
     d.set_editable(editable);
     d.set_action1(ss(actions.0));
     d.set_action2(ss(actions.1));
-    let dw = d.as_weak();
+    let uw = ui.as_weak();
     d.on_act(move |i| {
-        if let Some(d) = dw.upgrade() {
-            act(&d, i);
+        if let Some(ui) = uw.upgrade() {
+            act(ui.global::<TextDlg>().get_body().to_string(), i);
         }
     });
-    d.on_close_dialog(closer!(d));
-    let _ = d.show();
-    crate::attach_to_main(&d);
+    d.set_open(true);
 }
 
 pub fn license() {
@@ -345,16 +331,14 @@ pub fn notices() {
 }
 
 pub fn about() {
-    let Ok(d) = AboutDialog::new() else { return };
-    crate::install_tr!(d);
+    let Some(ui) = main_ui() else { return };
+    let d = ui.global::<AboutDlg>();
     d.set_version(ss(VERSION));
     d.set_components(ss(component_versions()));
     d.on_link(|which| open_path(if which == "repo" { REPO_URL } else { SUPPORT_URL }));
     d.on_show_license(license);
     d.on_show_notices(notices);
-    d.on_close_dialog(closer!(d));
-    let _ = d.show();
-    crate::attach_to_main(&d);
+    d.set_open(true);
 }
 
 // ---------------------------------------------------------------- report a problem
@@ -399,8 +383,7 @@ pub fn report(ui: &AppWindow) {
         &body,
         true,
         (&t("report_copy"), &t("report_github")),
-        move |d, i| {
-            let text = d.get_body().to_string();
+        move |text, i| {
             if let Ok(mut cb) = arboard::Clipboard::new() {
                 let _ = cb.set_text(text.clone());
             }

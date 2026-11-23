@@ -309,6 +309,61 @@ fn main() -> Result<(), slint::PlatformError> {
         let _ = (&ui, &a);
         open_path(app::SUPPORT_URL)
     });
+    // batch
+    {
+        let g = ui.global::<BatchDlg>();
+        let w = ui.as_weak();
+        g.on_add(move || {
+            let Some(ui) = w.upgrade() else { return };
+            let dir = with_app(|a| a.last_dir.clone()).unwrap_or_default();
+            let files = dialogs::open_pdfs(&t("batch_add"), &dir);
+            if !files.is_empty() {
+                with_app(|a| a.batch_add(&ui, files));
+            }
+        });
+        let w = ui.as_weak();
+        g.on_clear(move || {
+            if let Some(ui) = w.upgrade() {
+                with_app(|a| a.batch_clear(&ui));
+            }
+        });
+        let w = ui.as_weak();
+        g.on_remove(move |i| {
+            if let Some(ui) = w.upgrade() {
+                with_app(|a| a.batch_remove(&ui, i.max(0) as usize));
+            }
+        });
+        let w = ui.as_weak();
+        g.on_choose_out(move || {
+            let Some(ui) = w.upgrade() else { return };
+            if let Some(p) = rfd::FileDialog::new().set_title(t("batch_out")).pick_folder() {
+                ui.global::<BatchDlg>().set_out_dir(p.to_string_lossy().as_ref().into());
+            }
+        });
+        let w = ui.as_weak();
+        g.on_start(move || {
+            if let Some(ui) = w.upgrade() {
+                with_app(|a| a.batch_start(&ui));
+            }
+        });
+        g.on_cancel(|| {
+            with_app(|a| a.batch_stop());
+        });
+        let w = ui.as_weak();
+        g.on_open_out(move || {
+            let Some(ui) = w.upgrade() else { return };
+            let out = ui.global::<BatchDlg>().get_out_dir().to_string();
+            let dir = if out.is_empty() {
+                with_app(|a| a.batch.first().and_then(|p| p.parent()).map(|d| d.to_string_lossy().into_owned())).flatten().unwrap_or_default()
+            } else {
+                out
+            };
+            if !dir.is_empty() {
+                open_path(&dir);
+            }
+        });
+    }
+
     // hot folder
     {
         let g = ui.global::<HotDlg>();
@@ -582,6 +637,20 @@ fn main() -> Result<(), slint::PlatformError> {
                 "settings" => ui.global::<SettingsDlg>().set_open(true),
                 "welcome" => ui.global::<WelcomeDlg>().set_open(true),
                 "hot" => ui.global::<HotDlg>().set_open(true),
+                "batch" => {
+                    ui.global::<BatchDlg>().set_open(true);
+                    // IMPRIMO_DEBUG_BATCH=out_dir|file1|file2…: fill and start
+                    if let Ok(spec) = std::env::var("IMPRIMO_DEBUG_BATCH") {
+                        let mut parts = spec.split('|').map(String::from);
+                        let out = parts.next().unwrap_or_default();
+                        ui.global::<BatchDlg>().set_out_dir(out.as_str().into());
+                        let files: Vec<String> = parts.collect();
+                        with_app(|a| {
+                            a.batch_add(&ui, files);
+                            a.batch_start(&ui);
+                        });
+                    }
+                }
                 "sigfold" => {
                     let sigs: Vec<SigInfo> = [16, 16, 16, 8].iter().scan(1, |st, n| {
                         let s = SigInfo { start: *st, pages: *n };

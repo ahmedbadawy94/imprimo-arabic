@@ -125,6 +125,8 @@ pub struct App {
     pages_model: Rc<VecModel<Thumb>>,
     pages_for: usize, // the infos the page thumbnails show (pointer)
     pub hot: Option<crate::hotfolder::HotFolder>,
+    pub batch: Vec<PathBuf>,
+    batch_cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
     sides: Vec<Thumb>, // left panel, Sheets tab
     sides_model: Rc<VecModel<Thumb>>,
     sides_for: usize, // the plan the sheet thumbnails show (pointer)
@@ -185,6 +187,8 @@ impl App {
             pages_model: Rc::new(VecModel::default()),
             pages_for: 0,
             hot: None,
+            batch: vec![],
+            batch_cancel: None,
             sides: vec![],
             sides_model: Rc::new(VecModel::default()),
             sides_for: 0,
@@ -1982,6 +1986,107 @@ impl App {
         }
     }
 
+    // ------------------------------------------------------------ batch
+
+    fn batch_rows(&self, ui: &AppWindow) {
+        let g = ui.global::<crate::BatchDlg>();
+        g.set_rows(model(self.batch.iter().map(|p| crate::BatchRow { name: ss(basename(&p.to_string_lossy())), state: ss(""), note: ss("") }).collect()));
+        g.set_summary(ss(""));
+    }
+
+    pub fn batch_add(&mut self, ui: &AppWindow, paths: Vec<String>) {
+        for p in paths.into_iter().filter(|p| is_pdf(p)) {
+            let p = PathBuf::from(p);
+            if !self.batch.contains(&p) {
+                self.batch.push(p);
+            }
+        }
+        self.batch_rows(ui);
+    }
+
+    pub fn batch_remove(&mut self, ui: &AppWindow, i: usize) {
+        if i < self.batch.len() {
+            self.batch.remove(i);
+        }
+        self.batch_rows(ui);
+    }
+
+    pub fn batch_clear(&mut self, ui: &AppWindow) {
+        self.batch.clear();
+        self.batch_rows(ui);
+    }
+
+    pub fn batch_start(&mut self, ui: &AppWindow) {
+        if self.batch.is_empty() {
+            return;
+        }
+        let g = ui.global::<crate::BatchDlg>();
+        let s = self.job_at(g.get_preset()).map(|p| p.to_settings()).unwrap_or_else(|| self.read_settings(ui));
+        let out = g.get_out_dir().to_string();
+        let out = (!out.is_empty()).then(|| PathBuf::from(out));
+        // files imposed in an earlier run leave the list
+        let rows: Vec<crate::BatchRow> = g.get_rows().iter().collect();
+        if rows.len() == self.batch.len() {
+            self.batch = self.batch.iter().zip(rows.iter()).filter(|(_, r)| r.state != "ok").map(|(p, _)| p.clone()).collect();
+        }
+        if self.batch.is_empty() {
+            self.batch_rows(ui);
+            return;
+        }
+        self.batch_rows(ui);
+        g.set_running(true);
+        g.set_done(0);
+        let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.batch_cancel = Some(cancel.clone());
+        let (w1, w2) = (ui.as_weak(), ui.as_weak());
+        crate::hotfolder::batch(
+            self.batch.clone(),
+            out,
+            s,
+            cancel,
+            move |(i, _name, r)| {
+                let w = w1.clone();
+                let _ = slint::invoke_from_event_loop(move || {
+                    let Some(ui) = w.upgrade() else { return };
+                    let g = ui.global::<crate::BatchDlg>();
+                    let rows = g.get_rows();
+                    if let Some(mut row) = rows.row_data(i) {
+                        match r {
+                            Ok(out) => {
+                                row.state = ss("ok");
+                                row.note = ss(format!("→ {out}"));
+                            }
+                            Err(e) => {
+                                row.state = ss("err");
+                                row.note = ss(e);
+                            }
+                        }
+                        rows.set_row_data(i, row);
+                    }
+                    g.set_done(g.get_done() + 1);
+                });
+            },
+            move || {
+                let _ = slint::invoke_from_event_loop(move || {
+                    let Some(ui) = w2.upgrade() else { return };
+                    let g = ui.global::<crate::BatchDlg>();
+                    let rows: Vec<crate::BatchRow> = g.get_rows().iter().collect();
+                    let ok = rows.iter().filter(|r| r.state == "ok").count();
+                    let err = rows.iter().filter(|r| r.state == "err").count();
+                    g.set_running(false);
+                    g.set_summary(ss(tf("batch_finished", &[("ok", &ok), ("err", &err)])));
+                    with_app(|a| a.batch_cancel = None);
+                });
+            },
+        );
+    }
+
+    pub fn batch_stop(&mut self) {
+        if let Some(c) = &self.batch_cancel {
+            c.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
     /// The preset (or the current settings) changed: the watcher uses the new ones.
     pub fn hot_update(&mut self, ui: &AppWindow) {
         if let Some(h) = &self.hot {
@@ -2546,6 +2651,10 @@ impl App {
     }
 
     pub fn drop_files(&mut self, ui: &AppWindow, paths: Vec<String>) {
+        if ui.global::<crate::BatchDlg>().get_open() && !ui.global::<crate::BatchDlg>().get_running() {
+            self.batch_add(ui, paths);
+            return;
+        }
         let pdfs: Vec<String> = paths.into_iter().filter(|p| is_pdf(p)).collect();
         if pdfs.is_empty() {
             return;

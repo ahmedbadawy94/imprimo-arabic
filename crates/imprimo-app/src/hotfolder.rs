@@ -59,7 +59,7 @@ impl Drop for HotFolder {
 }
 
 /// A free name in `dir`: name.pdf, name (2).pdf, …
-fn free_name(dir: &Path, stem: &str, ext: &str) -> PathBuf {
+pub fn free_name(dir: &Path, stem: &str, ext: &str) -> PathBuf {
     let mut p = dir.join(format!("{stem}{ext}"));
     let mut n = 2;
     while p.exists() {
@@ -119,4 +119,46 @@ fn watch(dir: PathBuf, stop: Arc<AtomicBool>, settings: Arc<Mutex<Settings>>, re
             std::thread::sleep(Duration::from_millis(100));
         }
     }
+}
+
+// ---------------------------------------------------------------- batch
+
+/// One file of a batch: (file name, Ok(result name) | Err(why)).
+pub type BatchEvent = (usize, String, Result<String, String>);
+
+/// Imposes `files` one after another on a background thread; `out_dir` None = next to
+/// each file. `report` gets every result, `done` the end (cancelled or not).
+pub fn batch(
+    files: Vec<PathBuf>,
+    out_dir: Option<PathBuf>,
+    settings: Settings,
+    cancel: Arc<AtomicBool>,
+    report: impl Fn(BatchEvent) + Send + 'static,
+    done: impl FnOnce() + Send + 'static,
+) {
+    let _ = std::thread::Builder::new().name("batch".into()).spawn(move || {
+        for (i, p) in files.iter().enumerate() {
+            if cancel.load(Ordering::Relaxed) {
+                break;
+            }
+            let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let stem = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+            let dir = out_dir.clone().unwrap_or_else(|| p.parent().map(|d| d.to_path_buf()).unwrap_or_default());
+            let out = free_name(&dir, &format!("{stem}_imposed"), ".pdf");
+            let res = std::panic::catch_unwind(|| impose_file(&p.to_string_lossy(), &out.to_string_lossy(), &settings));
+            let r = match res {
+                Ok(Ok(_)) => Ok(out.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()),
+                Ok(Err(e)) => {
+                    let _ = std::fs::remove_file(&out);
+                    Err(e.0.split_whitespace().collect::<Vec<_>>().join(" "))
+                }
+                Err(_) => {
+                    let _ = std::fs::remove_file(&out);
+                    Err("unexpected error".into())
+                }
+            };
+            report((i, name, r));
+        }
+        done();
+    });
 }

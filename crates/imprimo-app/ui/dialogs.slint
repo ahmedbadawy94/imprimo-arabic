@@ -1495,3 +1495,185 @@ export component HotPanel inherits Modal {
         }
     }
 }
+
+// Batch: several PDFs, one preset, one go.
+export struct BatchRow {
+    name: string,
+    state: string, // "" waiting | ok | err
+    note: string,
+}
+
+export global BatchDlg {
+    in-out property <bool> open;
+    in-out property <[BatchRow]> rows;
+    in-out property <int> preset: 0;
+    in-out property <string> out-dir; // "" = next to the files
+    in-out property <bool> running;
+    in-out property <int> done;
+    in-out property <string> summary;
+    callback add();
+    callback clear();
+    callback remove(int);
+    callback choose-out();
+    callback start();
+    callback cancel();
+    callback open-out();
+}
+
+export component BatchPanel inherits Modal {
+    in property <[string]> presets;
+    title: T.t("batch_title");
+    card-width: 620px;
+    card-height: 560px;
+    close => { BatchDlg.open = false; }
+    VerticalLayout {
+        padding: 16px;
+        padding-top: 4px;
+        spacing: 10px;
+        Text {
+            text: T.t("batch_intro");
+            color: Theme.text-dim;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Button {
+                text: T.t("batch_add");
+                icon: @image-url("icons/plus.svg");
+                enabled: !BatchDlg.running;
+                clicked => { BatchDlg.add(); }
+            }
+            Button {
+                text: T.t("batch_clear");
+                enabled: !BatchDlg.running && BatchDlg.rows.length > 0;
+                clicked => { BatchDlg.clear(); }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Text {
+                text: T.f("batch_files", "n=" + BatchDlg.rows.length);
+                color: Theme.text-faint;
+                vertical-alignment: center;
+            }
+        }
+        Rectangle {
+            vertical-stretch: 1;
+            background: Theme.workspace;
+            border-radius: 6px;
+            clip: true;
+            if BatchDlg.rows.length == 0: Text {
+                width: parent.width - 40px;
+                text: T.t("batch_empty");
+                color: Theme.text-faint;
+                wrap: word-wrap;
+                horizontal-alignment: center;
+            }
+            Flickable {
+                content-height: BatchDlg.rows.length * 26px + 8px;
+                for r[i] in BatchDlg.rows: Rectangle {
+                    x: 6px;
+                    y: 4px + i * 26px;
+                    width: parent.width - 12px;
+                    height: 26px;
+                    border-radius: 4px;
+                    background: rta.has-hover ? Theme.control-hover : transparent;
+                    rta := TouchArea {}
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 4px;
+                        spacing: 8px;
+                        VerticalLayout {
+                            alignment: center;
+                            Icon {
+                                width: 14px;
+                                height: 14px;
+                                source: r.state == "ok" ? @image-url("icons/circle-check.svg") : r.state == "err" ? @image-url("icons/circle-x.svg") : @image-url("icons/file-text.svg");
+                                tint: r.state == "ok" ? Theme.ok : r.state == "err" ? Theme.error : Theme.text-faint;
+                            }
+                        }
+                        Text {
+                            text: r.name;
+                            color: Theme.text;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            min-width: 0px;
+                            horizontal-stretch: 1;
+                        }
+                        Text {
+                            text: r.note;
+                            color: r.state == "err" ? Theme.error : Theme.text-faint;
+                            font-size: 11px;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            min-width: 0px;
+                            horizontal-stretch: 1;
+                            horizontal-alignment: right;
+                        }
+                        if !BatchDlg.running && r.state == "": VerticalLayout {
+                            alignment: center;
+                            IconButton {
+                                width: 22px;
+                                height: 22px;
+                                icon: @image-url("icons/x.svg");
+                                clicked => { BatchDlg.remove(i); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Row {
+            label: T.t("hot_preset");
+            label-width: 100px;
+            ComboBox {
+                model: root.presets;
+                current-index <=> BatchDlg.preset;
+                enabled: !BatchDlg.running;
+            }
+        }
+        Row {
+            label: T.t("batch_out");
+            label-width: 100px;
+            Text {
+                text: BatchDlg.out-dir != "" ? BatchDlg.out-dir : T.t("batch_out_next");
+                color: BatchDlg.out-dir != "" ? Theme.text : Theme.text-dim;
+                vertical-alignment: center;
+                overflow: elide;
+                min-width: 0px;
+                horizontal-stretch: 1;
+            }
+            Button {
+                text: T.t("hot_choose");
+                enabled: !BatchDlg.running;
+                clicked => { BatchDlg.choose-out(); }
+            }
+        }
+        if BatchDlg.summary != "" || BatchDlg.running: Text {
+            text: BatchDlg.running ? T.f("batch_progress", "done=" + BatchDlg.done + "|total=" + BatchDlg.rows.length) : BatchDlg.summary;
+            color: BatchDlg.running ? Theme.text : Theme.ok;
+            font-weight: 600;
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Button {
+                text: T.t("hot_open");
+                enabled: !BatchDlg.running;
+                clicked => { BatchDlg.open-out(); }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            if BatchDlg.running: Button {
+                text: T.t("batch_cancel");
+                clicked => { BatchDlg.cancel(); }
+            }
+            if !BatchDlg.running: Button {
+                text: T.t("batch_start");
+                primary: true;
+                enabled: BatchDlg.rows.length > 0;
+                clicked => { BatchDlg.start(); }
+            }
+            Button {
+                text: T.t("close");
+                clicked => { BatchDlg.open = false; }
+            }
+        }
+    }
+}

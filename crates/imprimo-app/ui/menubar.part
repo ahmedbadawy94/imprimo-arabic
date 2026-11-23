@@ -73,6 +73,10 @@
                 title: T.t("hot_action");
                 activated => { HotDlg.open = true; }
             }
+            MenuItem {
+                title: T.t("batch_action");
+                activated => { BatchDlg.open = true; }
+            }
         }
         Menu {
             title: T.t("view_menu");

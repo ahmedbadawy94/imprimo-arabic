@@ -4,6 +4,11 @@ name: Build
 
 on:
   workflow_dispatch:
+    inputs:
+      macos:
+        description: "Also build macOS (the macOS package is usually built locally)"
+        type: boolean
+        default: false
   push:
     tags: ["v*"]
 
@@ -12,15 +17,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: macos-latest
-            name: macOS
-          - os: windows-2022
-            name: windows
-            pdfium: win-x64
-          - os: ubuntu-22.04
-            name: linux-x86_64
-            pdfium: linux-x64
+        # macOS runners cost ten times the minutes: only for tags or when asked
+        include: ${{ fromJSON((github.event_name == 'push' || inputs.macos) && '[{"os":"macos-latest","name":"macOS"},{"os":"windows-2022","name":"windows","pdfium":"win-x64"},{"os":"ubuntu-22.04","name":"linux-x86_64","pdfium":"linux-x64"}]' || '[{"os":"windows-2022","name":"windows","pdfium":"win-x64"},{"os":"ubuntu-22.04","name":"linux-x86_64","pdfium":"linux-x64"}]') }}
     runs-on: ${{ matrix.os }}
     defaults:
       run:

@@ -50,7 +50,8 @@ jobs:
           # MuPDF's libjpeg gets its own names, so it does not clash with Skia's libjpeg-turbo
           SYMS=$(grep -v '^#' tools/mupdf-jpeg-symbols.txt)
           if [ "$RUNNER_OS" = "Windows" ]; then
-            export _CL_="$(for s in $SYMS; do printf '/D%s#mupdf_%s ' "$s" "$s"; done)"
+            # -D, not /D: Git Bash would turn /D… into a path
+            export _CL_="$(for s in $SYMS; do printf -- '-D%s#mupdf_%s ' "$s" "$s"; done)"
           else
             export CFLAGS="$(for s in $SYMS; do printf -- '-D%s=mupdf_%s ' "$s" "$s"; done)"
           fi

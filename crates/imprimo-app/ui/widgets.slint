@@ -27,27 +27,31 @@ export global T {
 export global Theme {
     // light or dark as the app shows it (Palette follows the system or the View menu choice)
     out property <bool> dark: Palette.background.to-hsv().value < 0.5;
-    // palette – dark: Maxim's mockup; light: the same hierarchy on white
-    out property <color> workspace: self.dark ? #202124 : #E4E6EB;
-    out property <color> panel: self.dark ? #292B30 : #F6F7F9;
-    out property <color> control: self.dark ? #35383F : #FFFFFF;
-    out property <color> control-hover: self.dark ? #3E424A : #EEF0F4;
-    out property <color> control-press: self.dark ? #2F3238 : #E3E6EC;
-    out property <color> border: self.dark ? #3A3D44 : #D3D6DD;
-    out property <color> divider: self.dark ? #33363C : #E1E3E8;
-    out property <color> text: self.dark ? #E4E5E8 : #1E2026;
-    out property <color> text-dim: self.dark ? #A3A7AF : #4E535C;
-    out property <color> text-faint: self.dark ? #6E737C : #8A8F99;
-    out property <color> accent: self.dark ? #8B9CF5 : #7183EE;
-    out property <color> accent-hover: self.dark ? #9DACF8 : #8494F2;
-    out property <color> accent-text: self.dark ? #14172A : #FFFFFF;
+    // palette: neutral grays (no tint) and one accent – Imprimo violet or blue (Settings)
+    in-out property <bool> blue: false;
+    out property <color> workspace: self.dark ? #111112 : #E6E6E8;
+    out property <color> panel: self.dark ? #1E1E20 : #F8F8F9;
+    out property <color> control: self.dark ? #2A2A2D : #FFFFFF;
+    out property <color> control-hover: self.dark ? #333337 : #F0F0F2;
+    out property <color> control-press: self.dark ? #26262A : #E6E6E9;
+    out property <color> border: self.dark ? #38383C : #DCDCE0;
+    out property <color> divider: self.dark ? #2C2C30 : #E6E6E9;
+    out property <color> text: self.dark ? #ECECEE : #1C1C1F;
+    out property <color> text-dim: self.dark ? #A6A6AB : #56565C;
+    out property <color> text-faint: self.dark ? #6E6E74 : #8C8C93;
+    // accent: buttons, links, frames; selected: background of a chosen item, its text on top
+    out property <color> accent: self.blue ? (self.dark ? #3D8BF2 : #1F6FE0) : (self.dark ? #7275F0 : #5B5EDB);
+    out property <color> accent-hover: self.blue ? (self.dark ? #529AF5 : #3480EA) : (self.dark ? #8285F4 : #6C6FE3);
+    out property <color> accent-text: #FFFFFF;
+    out property <color> selected: self.blue ? (self.dark ? #16304F : #E2EDFD) : (self.dark ? #25264F : #E8E8FC);
+    out property <color> selected-text: self.blue ? (self.dark ? #7AB3FF : #1A5FC4) : (self.dark ? #A9ABFF : #4A4CC4);
     out property <color> ok: self.dark ? #6FCF8E : #2E9D55;
     out property <color> warn: self.dark ? #F2B65A : #C27A00;
     out property <color> error: self.dark ? #F07A70 : #D0392E;
     // details
-    out property <color> track: self.dark ? #17181B : #E2E4E9;
-    out property <color> track-border: self.dark ? #2E3036 : #D5D8DE;
-    out property <color> tooltip: self.dark ? #121315 : #2A2C31;
+    out property <color> track: self.dark ? #0C0C0D : #E4E4E7;
+    out property <color> track-border: self.dark ? #2A2A2D : #D8D8DC;
+    out property <color> tooltip: self.dark ? #0C0C0D : #2A2A2D;
     out property <color> tooltip-text: #F2F3F5;
     out property <color> shadow: self.dark ? #00000080 : #00000030;
     // older names still used by the views
@@ -275,10 +279,10 @@ export component IconButton inherits Rectangle {
     width: 28px;
     height: 28px;
     border-radius: Theme.radius;
-    background: root.checked ? Theme.accent.with-alpha(0.22) : ta.has-hover && root.enabled ? Theme.control-hover : transparent;
+    background: root.checked ? Theme.selected : ta.has-hover && root.enabled ? Theme.control-hover : transparent;
     Icon {
         source: root.icon;
-        tint: !root.enabled ? Theme.text-faint : root.checked ? Theme.accent : Theme.text-dim;
+        tint: !root.enabled ? Theme.text-faint : root.checked ? Theme.selected-text : Theme.text-dim;
     }
     ta := TouchArea {
         enabled: root.enabled;
@@ -308,7 +312,7 @@ export component ToolItem inherits Rectangle {
     max-width: lay.preferred-width;
     horizontal-stretch: 0;
     border-radius: Theme.radius;
-    background: root.checked ? Theme.accent.with-alpha(0.22) : ta.has-hover && root.enabled ? Theme.control-hover : transparent;
+    background: root.checked ? Theme.selected : ta.has-hover && root.enabled ? Theme.control-hover : transparent;
     lay := HorizontalLayout {
         padding-left: root.show-text ? 6px : 5px;
         padding-right: root.show-text ? 7px : 5px;
@@ -317,14 +321,14 @@ export component ToolItem inherits Rectangle {
             alignment: center;
             Icon {
                 source: root.icon;
-                tint: !root.enabled ? Theme.text-faint : root.checked ? Theme.accent : Theme.text-dim;
+                tint: !root.enabled ? Theme.text-faint : root.checked ? Theme.selected-text : Theme.text-dim;
             }
         }
         if root.show-text || root.icon.width == 0: Text {
             text: root.text;
             font-size: Theme.font-small;
             vertical-alignment: center;
-            color: !root.enabled ? Theme.text-faint : root.checked ? Theme.accent : Theme.text;
+            color: !root.enabled ? Theme.text-faint : root.checked ? Theme.selected-text : Theme.text;
         }
         if root.show-text && root.key != "": VerticalLayout {
             alignment: center;
@@ -391,12 +395,12 @@ export component ToolBoxButton inherits Rectangle {
     width: 32px;
     height: 32px;
     border-radius: 7px;
-    background: root.checked ? Theme.accent.with-alpha(0.22) : ta.has-hover && root.enabled ? Theme.control-hover : transparent;
+    background: root.checked ? Theme.selected : ta.has-hover && root.enabled ? Theme.control-hover : transparent;
     Icon {
         width: 18px;
         height: 18px;
         source: root.icon;
-        tint: !root.enabled ? Theme.text-faint : root.checked ? Theme.accent : Theme.text-dim;
+        tint: !root.enabled ? Theme.text-faint : root.checked ? Theme.selected-text : Theme.text-dim;
     }
     ta := TouchArea {
         enabled: root.enabled;
@@ -423,11 +427,11 @@ export component ToolBtn inherits Rectangle {
     horizontal-stretch: 0;
     height: Theme.h;
     border-radius: Theme.radius;
-    background: root.checked ? Theme.accent.with-alpha(0.22) : ta.has-hover && root.enabled ? Theme.control-hover : Theme.control;
+    background: root.checked ? Theme.selected : ta.has-hover && root.enabled ? Theme.control-hover : Theme.control;
     label := Text {
         text: root.text;
         font-size: Theme.font;
-        color: !root.enabled ? Theme.text-faint : root.checked ? Theme.accent : Theme.text;
+        color: !root.enabled ? Theme.text-faint : root.checked ? Theme.selected-text : Theme.text;
     }
     ta := TouchArea {
         enabled: root.enabled;
@@ -488,9 +492,9 @@ export component Switch inherits Rectangle {
     width: 30px;
     height: 17px;
     border-radius: 8.5px;
-    background: root.checked ? Theme.accent : Theme.control;
+    background: root.checked ? Theme.selected-text : Theme.control;
     border-width: 1px;
-    border-color: root.checked ? Theme.accent : Theme.border;
+    border-color: root.checked ? Theme.selected-text : Theme.border;
     Rectangle {
         x: root.checked ? root.width - 15px : 2px;
         y: 2px;
@@ -712,7 +716,7 @@ export component ComboBox inherits Rectangle {
                     y: i * 26px;
                     height: 26px;
                     border-radius: 4px;
-                    background: ita.has-hover ? Theme.accent.with-alpha(0.25) : i == root.current-index ? Theme.control : transparent;
+                    background: ita.has-hover ? Theme.selected : i == root.current-index ? Theme.control : transparent;
                     HorizontalLayout {
                         padding-left: 8px;
                         padding-right: 8px;
@@ -775,7 +779,7 @@ export component Segmented inherits Rectangle {
         width: root.cell;
         height: root.tile-h;
         border-radius: Theme.radius;
-        background: i == root.current ? Theme.accent.with-alpha(0.22) : sta.has-hover ? Theme.control-hover : Theme.control;
+        background: i == root.current ? Theme.selected : sta.has-hover ? Theme.control-hover : Theme.control;
         border-width: 1px;
         border-color: i == root.current ? Theme.accent.with-alpha(0.7) : Theme.border;
         Icon {
@@ -783,7 +787,7 @@ export component Segmented inherits Rectangle {
             source: it.icon;
             width: 18px;
             height: 18px;
-            tint: i == root.current ? Theme.accent : Theme.text-dim;
+            tint: i == root.current ? Theme.selected-text : Theme.text-dim;
         }
         Text {
             x: 3px;
@@ -792,7 +796,7 @@ export component Segmented inherits Rectangle {
             height: parent.height - 31px;
             text: it.label;
             font-size: 11px;
-            color: i == root.current ? Theme.accent : Theme.text-dim;
+            color: i == root.current ? Theme.selected-text : Theme.text-dim;
             font-weight: i == root.current ? 600 : 400;
             horizontal-alignment: center;
             vertical-alignment: top;
@@ -928,7 +932,7 @@ export component ListBox inherits Rectangle {
             y: i * 28px;
             height: 28px;
             border-radius: 4px;
-            background: i == root.current ? Theme.accent.with-alpha(0.28) : lta.has-hover ? Theme.control-hover : transparent;
+            background: i == root.current ? Theme.selected : lta.has-hover ? Theme.control-hover : transparent;
             Text {
                 x: 10px;
                 width: parent.width - 20px;

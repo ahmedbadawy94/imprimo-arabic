@@ -353,7 +353,7 @@ export component SpotsPanel inherits Modal {
             VerticalLayout {
                 spacing: 2px;
                 for r[i] in SpotsDlg.rows: Rectangle {
-                    background: i == SpotsDlg.current ? Theme.accent.with-alpha(0.25) : sta.has-hover ? Theme.control-hover : transparent;
+                    background: i == SpotsDlg.current ? Theme.selected : sta.has-hover ? Theme.control-hover : transparent;
                     border-radius: 5px;
                     sta := TouchArea {
                         clicked => { SpotsDlg.current = i; }
@@ -461,7 +461,7 @@ export component ExamplesPanel inherits Modal {
             VerticalLayout {
                 spacing: 2px;
                 for l[i] in ExamplesDlg.lessons: Rectangle {
-                    background: i == ExamplesDlg.current ? Theme.accent.with-alpha(0.25) : transparent;
+                    background: i == ExamplesDlg.current ? Theme.selected : transparent;
                     border-radius: 3px;
                     TouchArea {
                         enabled: l.ok;
@@ -671,6 +671,7 @@ export component SettingsPanel inherits Modal {
     callback updates-auto-changed(bool);
     callback tool-labels-changed(bool);
     callback save-summary-changed(bool);
+    callback accent(int);
     title: T.t("settings_title");
     card-width: 460px;
     close => { SettingsDlg.open = false; }
@@ -694,6 +695,15 @@ export component SettingsPanel inherits Modal {
                 model: [T.t("theme_system"), T.t("theme_light"), T.t("theme_dark")];
                 current-index: root.theme-index;
                 selected => { root.theme(self.current-index); }
+            }
+        }
+        Row {
+            label: T.t("accent_label");
+            label-width: 130px;
+            ComboBox {
+                model: [T.t("accent_violet"), T.t("accent_blue")];
+                current-index: Theme.blue ? 1 : 0;
+                selected => { root.accent(self.current-index); }
             }
         }
         Row {
@@ -749,7 +759,7 @@ component Choice inherits HorizontalLayout {
         width: max(54px, ct.preferred-width + 20px);
         height: 26px;
         border-radius: 13px;
-        background: i == root.current ? Theme.accent.with-alpha(0.22) : cta.has-hover ? Theme.control-hover : Theme.control;
+        background: i == root.current ? Theme.selected : cta.has-hover ? Theme.control-hover : Theme.control;
         border-width: 1px;
         border-color: i == root.current ? Theme.accent.with-alpha(0.7) : Theme.border;
         ct := Text {
@@ -809,12 +819,12 @@ export component WelcomePanel inherits Modal {
                         source: o.icon;
                         width: 22px;
                         height: 22px;
-                        tint: on ? Theme.accent : Theme.text-dim;
+                        tint: on ? Theme.selected-text : Theme.text-dim;
                     }
                     Text {
                         text: o.name;
                         font-weight: 600;
-                        color: on ? Theme.accent : Theme.text;
+                        color: on ? Theme.selected-text : Theme.text;
                     }
                     Text {
                         text: o.desc;
@@ -899,7 +909,7 @@ export component WizardPanel inherits Modal {
                 width: lt.preferred-width + 20px;
                 height: 24px;
                 border-radius: 12px;
-                background: i == 0 ? Theme.accent.with-alpha(0.22) : lta.has-hover ? Theme.control-hover : Theme.control;
+                background: i == 0 ? Theme.selected : lta.has-hover ? Theme.control-hover : Theme.control;
                 border-width: 1px;
                 border-color: i == 0 ? Theme.accent.with-alpha(0.7) : Theme.border;
                 lt := Text {
@@ -936,7 +946,7 @@ export component WizardPanel inherits Modal {
                     width: parent.cw;
                     height: 74px;
                     border-radius: 8px;
-                    background: i == WizardDlg.job ? Theme.accent.with-alpha(0.2) : jta.has-hover ? Theme.control-hover : Theme.control;
+                    background: i == WizardDlg.job ? Theme.selected : jta.has-hover ? Theme.control-hover : Theme.control;
                     border-width: 1px;
                     border-color: i == WizardDlg.job ? Theme.accent.with-alpha(0.7) : Theme.border;
                     Icon {
@@ -944,7 +954,7 @@ export component WizardPanel inherits Modal {
                         source: j.icon;
                         width: 20px;
                         height: 20px;
-                        tint: i == WizardDlg.job ? Theme.accent : Theme.text-dim;
+                        tint: i == WizardDlg.job ? Theme.selected-text : Theme.text-dim;
                     }
                     Text {
                         x: 4px;
@@ -956,7 +966,7 @@ export component WizardPanel inherits Modal {
                         wrap: word-wrap;
                         overflow: elide;
                         horizontal-alignment: center;
-                        color: i == WizardDlg.job ? Theme.accent : Theme.text;
+                        color: i == WizardDlg.job ? Theme.selected-text : Theme.text;
                         font-weight: i == WizardDlg.job ? 600 : 400;
                     }
                     jta := TouchArea {

@@ -76,3 +76,51 @@ pub fn install() {
         }
     }
 }
+
+/// The title bar in the colour of Imprimo's top bar (no grey strip above the app):
+/// transparent title bar, window background = Theme.panel. Called at start and whenever
+/// the panel colour changes (light / dark).
+pub fn titlebar(ui: &crate::AppWindow) {
+    use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use slint::winit_030::WinitWindowAccessor;
+    use slint::ComponentHandle;
+    let c = ui.global::<crate::Theme>().get_panel();
+    let dark = ui.global::<crate::Theme>().get_dark();
+    // the native window appears only once the event loop runs: try again shortly
+    if ui.window().with_winit_window(|_| ()).is_none() {
+        let w = ui.as_weak();
+        slint::Timer::single_shot(std::time::Duration::from_millis(50), move || {
+            if let Some(ui) = w.upgrade() {
+                titlebar(&ui);
+            }
+        });
+        return;
+    }
+    let (r, g, b) = (c.red() as f64 / 255.0, c.green() as f64 / 255.0, c.blue() as f64 / 255.0);
+    ui.window().with_winit_window(|w| {
+        let Ok(h) = w.window_handle() else { return };
+        let RawWindowHandle::AppKit(a) = h.as_raw() else { return };
+        let view = a.ns_view.as_ptr() as *mut AnyObject;
+        // SAFETY: on the main thread, with the NSView winit gave us
+        unsafe {
+            let win: *mut AnyObject = msg_send![&*view, window];
+            if win.is_null() {
+                return;
+            }
+            let _: () = msg_send![&*win, setTitlebarAppearsTransparent: objc2::runtime::Bool::YES];
+            // the window's light / dark look (title text, traffic lights) as Imprimo shows it
+            let name: &[u8] = if dark { b"NSAppearanceNameDarkAqua\0" } else { b"NSAppearanceNameAqua\0" };
+            let ns: *mut AnyObject = msg_send![class!(NSString), stringWithUTF8String: name.as_ptr() as *const c_char];
+            if !ns.is_null() {
+                let ap: *mut AnyObject = msg_send![class!(NSAppearance), appearanceNamed: ns];
+                if !ap.is_null() {
+                    let _: () = msg_send![&*win, setAppearance: ap];
+                }
+            }
+            let col: *mut AnyObject = msg_send![class!(NSColor), colorWithSRGBRed: r, green: g, blue: b, alpha: 1.0f64];
+            if !col.is_null() {
+                let _: () = msg_send![&*win, setBackgroundColor: col];
+            }
+        }
+    });
+}

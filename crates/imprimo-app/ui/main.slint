@@ -397,7 +397,11 @@ export component AppWindow inherits Window {
     in property <length> piece-label-y;
     in-out property <bool> save-summary: true;   // summary before saving
     callback save-summary-changed(bool);
-    callback accent-changed(bool);   // Settings: blue instead of Imprimo violet
+    callback accent-changed(bool);
+    // macOS: the title bar takes the top bar's colour (also after light / dark changes)
+    callback chrome-changed();
+    property <color> chrome: Theme.panel;
+    changed chrome => { root.chrome-changed(); }   // Settings: blue instead of Imprimo violet
     // first-start tips: 0 = none, 1 tool, 2 check, 3 save
     in-out property <int> tip-step;
     callback tips-done();

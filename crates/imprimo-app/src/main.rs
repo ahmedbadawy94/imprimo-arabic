@@ -574,6 +574,22 @@ fn main() -> Result<(), slint::PlatformError> {
             }
         });
     }
+    #[cfg(target_os = "macos")]
+    {
+        let w = ui.as_weak();
+        ui.on_chrome_changed(move || {
+            if let Some(ui) = w.upgrade() {
+                macos_open::titlebar(&ui);
+            }
+        });
+        // the window exists only once the event loop runs
+        let w = ui.as_weak();
+        slint::Timer::single_shot(std::time::Duration::from_millis(0), move || {
+            if let Some(ui) = w.upgrade() {
+                macos_open::titlebar(&ui);
+            }
+        });
+    }
     on!(on_accent_changed, |ui, a, blue: bool| {
         let _ = &ui;
         a.store.set("accent", if blue { "blue" } else { "violet" });

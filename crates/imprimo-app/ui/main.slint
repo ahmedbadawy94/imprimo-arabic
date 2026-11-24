@@ -117,6 +117,8 @@ export struct Status {
     picker-label: string,
     preflight-title: string,
     preflight-sub: string,
+    job-title: string,
+    job-sub: string,
 }
 
 export struct LayerData {
@@ -1531,30 +1533,151 @@ export component AppWindow inherits Window {
                 }
                 // preset at the top in its own height, the sections scroll in all the rest
                 Rectangle {
-                    // job preset – one click sets everything for a kind of job
+                    // "What are you printing": the job in one card; Change… opens the guide,
+                    // Presets lists the built-in and saved jobs
                     preset := VerticalLayout {
                         x: 0;
                         y: 0;
                         width: parent.width;
                         height: self.preferred-height;
-                        padding: 14px;
-                        padding-bottom: 12px;
+                        padding: 12px;
                         spacing: 6px;
                         Text {
-                            text: T.t("job_label");
-                            color: Theme.text;
-                            font-weight: 600;
+                            text: T.t("card_label");
+                            color: Theme.text-dim;
+                            font-size: Theme.font-small;
                         }
-                        HorizontalLayout {
-                            spacing: 6px;
-                            ComboBox {
-                                model: root.job-presets;
-                                current-index <=> root.job-index;
-                                selected => { root.job-chosen(self.current-index); }
+                        Rectangle {
+                            border-radius: 8px;
+                            border-width: 1px;
+                            border-color: Theme.border;
+                            background: Theme.control;
+                            VerticalLayout {
+                                padding: 10px;
+                                spacing: 8px;
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    VerticalLayout {
+                                        alignment: start;
+                                        Rectangle {
+                                            width: 34px;
+                                            height: 34px;
+                                            border-radius: 7px;
+                                            background: Theme.accent.with-alpha(0.15);
+                                            Icon {
+                                                width: 18px;
+                                                height: 18px;
+                                                tint: Theme.accent;
+                                                source: root.form.mode == 1 ? @image-url("icons/rows-3.svg")
+                                                    : root.form.mode == 2 ? @image-url("icons/scissors.svg")
+                                                    : root.form.mode == 3 ? @image-url("icons/book-open.svg")
+                                                    : root.form.mode == 4 ? @image-url("icons/book-copy.svg")
+                                                    : root.form.mode == 5 ? @image-url("icons/grid-2x2.svg")
+                                                    : root.form.mode == 6 ? @image-url("icons/users.svg")
+                                                    : @image-url("icons/grid-3x3.svg");
+                                            }
+                                        }
+                                    }
+                                    VerticalLayout {
+                                        spacing: 2px;
+                                        horizontal-stretch: 1;
+                                        Text {
+                                            text: root.st.job-title;
+                                            color: Theme.text;
+                                            font-weight: 600;
+                                            wrap: word-wrap;
+                                        }
+                                        Text {
+                                            text: root.st.job-sub;
+                                            color: Theme.text-dim;
+                                            font-size: Theme.font-small;
+                                            wrap: word-wrap;
+                                        }
+                                    }
+                                }
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    Button {
+                                        text: T.t("card_change");
+                                        icon: @image-url("icons/wand-sparkles.svg");
+                                        clicked => { root.open-wizard(); }
+                                    }
+                                    pbtn := Button {
+                                        text: T.t("card_presets");
+                                        icon: @image-url("icons/chevron-down.svg");
+                                        clicked => { jpop.show(); }
+                                    }
+                                    Rectangle { horizontal-stretch: 1; }
+                                }
                             }
-                            Button {
-                                text: T.t("job_save_btn");
-                                clicked => { root.job-save(); }
+                            jpop := PopupWindow {
+                                x: 0;
+                                y: parent.height + 4px;
+                                width: parent.width;
+                                Rectangle {
+                                    background: Theme.panel;
+                                    border-radius: 6px;
+                                    border-width: 1px;
+                                    border-color: Theme.border;
+                                    drop-shadow-blur: 14px;
+                                    drop-shadow-color: Theme.shadow;
+                                    VerticalLayout {
+                                        padding: 5px;
+                                        spacing: 0px;
+                                        for name[i] in root.job-presets: Rectangle {
+                                            visible: i > 0;
+                                            height: i > 0 ? 26px : 0px;
+                                            border-radius: 4px;
+                                            background: jta.has-hover ? Theme.control-hover : transparent;
+                                            HorizontalLayout {
+                                                padding-left: 6px;
+                                                padding-right: 8px;
+                                                spacing: 6px;
+                                                Rectangle {
+                                                    width: 14px;
+                                                    if i == root.job-index: Icon {
+                                                        width: 14px;
+                                                        height: 14px;
+                                                        source: @image-url("icons/check.svg");
+                                                        tint: Theme.accent;
+                                                    }
+                                                }
+                                                Text {
+                                                    text: name;
+                                                    color: i == root.job-index ? Theme.accent : Theme.text;
+                                                    vertical-alignment: center;
+                                                    overflow: elide;
+                                                    horizontal-stretch: 1;
+                                                }
+                                            }
+                                            jta := TouchArea {
+                                                mouse-cursor: pointer;
+                                                clicked => {
+                                                    root.job-index = i;
+                                                    root.job-chosen(i);
+                                                }
+                                            }
+                                        }
+                                        Rectangle { height: 1px; background: Theme.divider; }
+                                        for item[k] in [T.t("job_save_action"), T.t("job_manage_action")]: Rectangle {
+                                            height: 26px;
+                                            border-radius: 4px;
+                                            background: ata2.has-hover ? Theme.control-hover : transparent;
+                                            Text {
+                                                x: 26px;
+                                                text: item;
+                                                color: Theme.accent;
+                                                vertical-alignment: center;
+                                            }
+                                            ata2 := TouchArea {
+                                                mouse-cursor: pointer;
+                                                clicked => {
+                                                    if k == 0 { root.job-save(); } else { root.job-manage(); }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }

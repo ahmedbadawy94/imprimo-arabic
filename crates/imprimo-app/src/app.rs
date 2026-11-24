@@ -783,6 +783,43 @@ impl App {
         self.changed(ui);
     }
 
+    /// The card "What are you printing": the preset or mode with the piece size, and a
+    /// short line about the sheet (pieces, sides, bleed).
+    fn update_job_card(&self, ui: &AppWindow) {
+        let f = ui.get_form();
+        let sep = " · ";
+        let mode = MODES.get(f.mode as usize).copied().unwrap_or("repeat");
+        let mut title = match self.job_at(ui.get_job_index()) {
+            Some(p) if p.builtin.is_empty() => p.name.clone(),
+            Some(p) => t(&p.builtin),
+            None => t(&format!("mode_short_{mode}")),
+        };
+        if let Some(i0) = self.infos.as_ref().and_then(|v| v.first()) {
+            title += &format!("{sep}{} × {} mm", fmt_mm(to_mm(i0.vis_w)), fmt_mm(to_mm(i0.vis_h)));
+        }
+        let mut parts = vec![];
+        let key = self.sheet_key(ui);
+        parts.push(match key.as_str() {
+            "custom" => format!("{} × {} mm", num(f.sheet_w as f64), num(f.sheet_h as f64)),
+            "fit" => t("sheet_fit"),
+            k => k.split(" (").next().unwrap_or(k).to_string(),
+        });
+        if let Some(p) = &self.plan {
+            if let Some(sd) = p.sides.first() {
+                if matches!(mode, "repeat" | "sequential" | "cutstack" | "gang") {
+                    parts.push(tf("card_pieces", &[("n", &sd.items.len())]));
+                }
+            }
+            parts.push(tf("card_sheets", &[("n", &p.n_sheets)]));
+            parts.push(t(if p.sides.iter().any(|sd| sd.is_back) { "sum_duplex" } else { "sum_simplex" }));
+        }
+        parts.push(tf("card_bleed", &[("mm", &num(f.bleed as f64))]));
+        let mut st = ui.get_st();
+        st.job_title = ss(title);
+        st.job_sub = ss(if self.src.is_some() { parts.join(sep) } else { t("card_no_file") });
+        ui.set_st(st);
+    }
+
     pub fn job_chosen(&mut self, ui: &AppWindow, index: i32) {
         let Some(p) = self.job_at(index) else { return };
         let mut s = p.to_settings();
@@ -3567,6 +3604,7 @@ impl App {
                 ui.set_side_label(ss(tf("sheet_label", &[("n", &sd.sheet_no), ("total", &p.n_sheets)])));
                 ui.set_side_back(sd.is_back);
                 ui.set_sheet_has_back(p.sides.iter().any(|o| o.sheet_no == sd.sheet_no && o.is_back));
+                self.update_job_card(ui);
                 // frame the pages of this sheet side only (and remember it, so the old frames go)
                 let on_side: Vec<usize> = sd.items.iter().filter_map(|it| it.page).collect();
                 for (i, th) in self.pages.iter_mut().enumerate() {
@@ -3592,6 +3630,7 @@ impl App {
                 ui.set_side_label(ss("–"));
                 ui.set_side_back(false);
                 ui.set_sheet_has_back(false);
+                self.update_job_card(ui);
             }
         }
     }

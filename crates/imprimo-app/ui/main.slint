@@ -358,6 +358,9 @@ export component AppWindow inherits Window {
     in-out property <bool> show-tool-labels: true;
     out property <bool> tool-labels: root.show-tool-labels && root.width >= 1440px;
     callback tool-labels-changed(bool);
+    in property <bool> side-back;          // the sheet side on screen is the back
+    in property <bool> sheet-has-back;     // this sheet is printed on both sides
+    callback side-face(bool);
     // pieces of the selected pages, the piece under the cursor and its label
     in property <[Box4]> piece-marks;
     in property <Box4> piece-hover;
@@ -1106,7 +1109,7 @@ export component AppWindow inherits Window {
                                 ToolItem {
                                     icon: @image-url("icons/mouse-pointer-2.svg");
                                     text: T.t("tb_pointer");
-                                    key: "V";
+                                    key: root.width >= 1560px ? "V" : "";
                                     show-text: root.tool-labels;
                                     tip: T.t("tool_pointer");
                                     checked: root.tool == 1 && !root.space-hand;
@@ -1116,7 +1119,7 @@ export component AppWindow inherits Window {
                                 ToolItem {
                                     icon: @image-url("icons/hand.svg");
                                     text: T.t("tb_hand");
-                                    key: "H";
+                                    key: root.width >= 1560px ? "H" : "";
                                     show-text: root.tool-labels;
                                     tip: T.t("tool_hand");
                                     checked: root.tool == 0 || root.space-hand;
@@ -1174,7 +1177,7 @@ export component AppWindow inherits Window {
                                     Text {
                                         text: root.side-label;
                                         color: Theme.text;
-                                        min-width: 96px;
+                                        min-width: 78px;
                                         horizontal-alignment: center;
                                         vertical-alignment: center;
                                     }
@@ -1183,6 +1186,31 @@ export component AppWindow inherits Window {
                                         tip: T.t("tip_next");
                                         enabled: root.can-next;
                                         clicked => { root.step(1); }
+                                    }
+                                    // front / back of this sheet
+                                    Rectangle { width: 4px; }
+                                    Rectangle {
+                                        border-width: 1px;
+                                        border-color: Theme.divider;
+                                        border-radius: Theme.radius + 1px;
+                                        HorizontalLayout {
+                                            padding: 1px;
+                                            spacing: 1px;
+                                            ToolItem {
+                                                text: T.t("face_front");
+                                                tip: T.t("face_front_tip");
+                                                checked: !root.side-back;
+                                                enabled: root.can-save;
+                                                clicked => { root.side-face(false); }
+                                            }
+                                            ToolItem {
+                                                text: T.t("face_back");
+                                                tip: root.sheet-has-back ? T.t("face_back_tip") : T.t("face_back_none");
+                                                checked: root.side-back;
+                                                enabled: root.can-save && root.sheet-has-back;
+                                                clicked => { root.side-face(true); }
+                                            }
+                                        }
                                     }
                                     Rectangle { width: 10px; }
                                     IconButton {

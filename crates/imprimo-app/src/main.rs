@@ -288,6 +288,7 @@ fn main() -> Result<(), slint::PlatformError> {
     });
     on!(on_view_mode, |ui, a, all: bool| a.set_view_mode(&ui, all));
     on!(on_step, |ui, a, d: i32| a.step(&ui, d));
+    on!(on_side_face, |ui, a, back: bool| a.side_face(&ui, back));
     on!(on_zoom, |ui, a, f: f32| a.zoom_by(&ui, f as f64, None));
     on!(on_zoom_fit, |ui, a| a.zoom_fit(&ui));
     on!(on_zoom_actual, |ui, a| a.zoom_actual(&ui));

@@ -308,14 +308,14 @@ export component ToolItem inherits Rectangle {
         padding-left: root.show-text ? 6px : 5px;
         padding-right: root.show-text ? 7px : 5px;
         spacing: 4px;
-        VerticalLayout {
+        if root.icon.width > 0: VerticalLayout {
             alignment: center;
             Icon {
                 source: root.icon;
                 tint: !root.enabled ? Theme.text-faint : root.checked ? Theme.accent : Theme.text-dim;
             }
         }
-        if root.show-text: Text {
+        if root.show-text || root.icon.width == 0: Text {
             text: root.text;
             font-size: Theme.font-small;
             vertical-alignment: center;

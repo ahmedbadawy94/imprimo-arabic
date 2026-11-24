@@ -3563,8 +3563,10 @@ impl App {
                 ui.set_can_next(self.side_idx + 1 < n);
                 ui.set_can_save(true);
                 let sd = &p.sides[self.side_idx.min(n - 1)];
-                let label = if sd.is_back { t("side_back") } else { t("side_front") };
-                ui.set_side_label(ss(tf("side_label", &[("n", &sd.sheet_no), ("total", &p.n_sheets), ("side", &label)])));
+                // "Sheet 1 / 2" and the front/back switch next to it
+                ui.set_side_label(ss(tf("sheet_label", &[("n", &sd.sheet_no), ("total", &p.n_sheets)])));
+                ui.set_side_back(sd.is_back);
+                ui.set_sheet_has_back(p.sides.iter().any(|o| o.sheet_no == sd.sheet_no && o.is_back));
                 // frame the pages of this sheet side only (and remember it, so the old frames go)
                 let on_side: Vec<usize> = sd.items.iter().filter_map(|it| it.page).collect();
                 for (i, th) in self.pages.iter_mut().enumerate() {
@@ -3588,7 +3590,19 @@ impl App {
                 ui.set_can_next(false);
                 ui.set_can_save(false);
                 ui.set_side_label(ss("–"));
+                ui.set_side_back(false);
+                ui.set_sheet_has_back(false);
             }
+        }
+    }
+
+    /// Front/back switch: the other side of the sheet on screen.
+    pub fn side_face(&mut self, ui: &AppWindow, back: bool) {
+        let Some(p) = &self.plan else { return };
+        let Some(no) = p.sides.get(self.side_idx).map(|sd| sd.sheet_no) else { return };
+        let Some(k) = p.sides.iter().position(|sd| sd.sheet_no == no && sd.is_back == back) else { return };
+        if k != self.side_idx {
+            self.step(ui, k as i32 - self.side_idx as i32);
         }
     }
 

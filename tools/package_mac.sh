@@ -16,7 +16,7 @@ lipo -create -output "$APP/Contents/MacOS/imprimo" \
   target/aarch64-apple-darwin/release/imprimo target/x86_64-apple-darwin/release/imprimo
 cp vendor/pdfium/mac-univ/lib/libpdfium.dylib "$APP/Contents/Frameworks/"
 cp packaging/imprimo.icns "$APP/Contents/Resources/"
-cp LICENSE THIRD-PARTY-NOTICES.txt crates/imprimo-core/assets/LICENSE-DejaVu.txt "$APP/Contents/Resources/"
+cp LICENSE THIRD-PARTY-NOTICES.txt crates/imprimo-core/assets/LICENSE-DejaVu.txt packaging/LICENSE-MuPDF.txt "$APP/Contents/Resources/"
 cp -R vendor/pdfium/mac-univ/LICENSE "$APP/Contents/Resources/LICENSE-pdfium-binaries.txt"
 if [ -d ../imprimo/examples ]; then
   mkdir -p "$APP/Contents/Resources/examples"

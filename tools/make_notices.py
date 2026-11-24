@@ -33,6 +33,14 @@ PDFium – PDF rendering for the preview (Google / Foxit)
   The full list of licenses is shipped as LICENSE-pdfium-binaries.txt / in the
   licenses folder of that project.  Loaded as a separate shared library.
 
+MuPDF – the separations preview (plates, overprint, ink coverage), Artifex Software
+  GNU Affero General Public License v3.0 (AGPL-3.0), compatible with Imprimo's GPL-3.0
+  (GPL-3.0 section 13).  Built into the app from source by the mupdf-sys crate
+  (https://github.com/messense/mupdf-rs).  https://mupdf.com  ·  source: https://github.com/ArtifexSoftware/mupdf
+  MuPDF includes: FreeType (FTL), HarfBuzz (MIT), jbig2dec (AGPL-3.0), libjpeg (IJG),
+  Little CMS (MIT), OpenJPEG (BSD-2-Clause), zlib (zlib), Gumbo (Apache-2.0),
+  Brotli (MIT), MuJS (ISC) and the URW Base 35 fonts (AGPL-3.0 / GPL with font exception).
+  Text: LICENSE-MuPDF.txt (in the package).
 lopdf – reading and writing PDF files – MIT  ·  https://github.com/J-F-Liu/lopdf
 tiny-skia – composing the preview – BSD-3-Clause  ·  https://github.com/linebender/tiny-skia
 pdfium-render – PDFium bindings – MIT OR Apache-2.0  ·  https://github.com/ajrcarey/pdfium-render

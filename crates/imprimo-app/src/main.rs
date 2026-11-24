@@ -51,6 +51,7 @@ mod hotfolder;
 mod macos_open;
 mod dialogs;
 mod preview;
+mod seps;
 mod store;
 mod windows;
 
@@ -458,6 +459,15 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
     on!(on_show_best_sheet, |ui, a| a.best_sheet(&ui));
+    on!(on_sep_changed, |ui, a| {
+        if !ui.get_sep_mode() {
+            ui.set_sep_readout("".into());
+        }
+        a.render_current(&ui);
+    });
+    on!(on_sep_toggle, |ui, a, i: i32| a.sep_toggle(&ui, i.max(0) as usize));
+    on!(on_sep_single, |ui, a, i: i32| a.sep_single(&ui, i));
+    on!(on_view_hover, |ui, a, x: f32, y: f32| a.view_hover(&ui, x as f64, y as f64));
     on!(on_num_field_edit, |ui, a, i: i32, key: slint::SharedString, v: f32| a.num_field_edit(&ui, i.max(0) as usize, &key, v as f64));
     on!(on_num_field_add, |ui, a| a.num_field_add(&ui));
     on!(on_num_field_align, |ui, a, i: i32, how: i32| a.num_field_align(&ui, i.max(0) as usize, how));
@@ -731,6 +741,10 @@ fn main() -> Result<(), slint::PlatformError> {
                 "settings" => ui.global::<SettingsDlg>().set_open(true),
                 "welcome" => ui.global::<WelcomeDlg>().set_open(true),
                 "hot" => ui.global::<HotDlg>().set_open(true),
+                "seps" => {
+                    ui.set_sep_mode(true);
+                    with_app(|a| a.render_current(&ui));
+                }
                 // IMPRIMO_DEBUG_ALIGN="0:1,0:4": number 0 to the middle across, then up/down
                 "align" => {
                     let spec = std::env::var("IMPRIMO_DEBUG_ALIGN").unwrap_or_default();

@@ -173,6 +173,14 @@ export struct NumFieldUi {
     valign: int,
 }
 
+export struct SepRow {
+    name: string,
+    color: color,
+    cov: string,
+    shown: bool,
+    single: bool,
+}
+
 export struct FileLine {
     text: string,
     bold: bool,
@@ -412,6 +420,19 @@ export component AppWindow inherits Window {
     in property <[NumFieldUi]> num-fields;
     in-out property <int> num-place-index: -1;
     in-out property <int> tool: 0;          // 0 hand, 1 pointer
+    in-out property <bool> sep-mode;        // separations preview (MuPDF)
+    in property <[SepRow]> sep-rows;
+    in property <bool> sep-any-single;
+    in-out property <bool> sep-tac-on: true;
+    in-out property <float> sep-tac: 300;
+    in property <string> sep-max;
+    in property <string> sep-readout;
+    in property <length> sep-readout-x;
+    in property <length> sep-readout-y;
+    callback sep-changed();
+    callback sep-toggle(int);
+    callback sep-single(int);           // -1 = all plates
+    callback view-hover(length, length);
     in-out property <bool> space-hand;      // Space held: the hand for a moment
     callback num-field-edit(int, string, float);
     callback num-field-add();
@@ -1041,6 +1062,17 @@ export component AppWindow inherits Window {
                                 }
                                 Rectangle { width: 10px; }
                                 IconButton {
+                                    icon: @image-url("icons/layers.svg");
+                                    tip: T.t("sep_tip");
+                                    checked: root.sep-mode;
+                                    enabled: !root.overview-mode && root.can-save;
+                                    clicked => {
+                                        root.sep-mode = !root.sep-mode;
+                                        root.sep-changed();
+                                    }
+                                }
+                                Rectangle { width: 10px; }
+                                IconButton {
                                     icon: @image-url("icons/chevron-left.svg");
                                     tip: T.t("tip_prev");
                                     enabled: root.can-prev;
@@ -1199,6 +1231,8 @@ export component AppWindow inherits Window {
                             moved => {
                                 if self.pressed { root.view-pointer(1, self.mouse-x, self.mouse-y); }
                             }
+                            changed mouse-x => { if root.sep-mode { root.view-hover(self.mouse-x, self.mouse-y); } }
+                            changed mouse-y => { if root.sep-mode { root.view-hover(self.mouse-x, self.mouse-y); } }
                             double-clicked => { root.view-double(self.mouse-x, self.mouse-y); }
                             scroll-event(e) => {
                                 root.view-scroll(e.delta-x, e.delta-y, e.modifiers.control || e.modifiers.meta || e.modifiers.alt, e.modifiers.shift, self.mouse-x, self.mouse-y);
@@ -1307,6 +1341,124 @@ export component AppWindow inherits Window {
                             }
                         }
                         // rendering takes a while: a small spinner in the corner (shown after 250 ms)
+                        // separations: the values under the cursor
+                        if root.sep-mode && !root.overview-mode && root.sep-readout != "": Rectangle {
+                            x: min(root.sep-readout-x + 16px, parent.width - self.width - 8px);
+                            y: min(root.sep-readout-y + 16px, parent.height - self.height - 8px);
+                            width: srt.preferred-width + 14px;
+                            height: srt.preferred-height + 8px;
+                            border-radius: 5px;
+                            background: #1e1e1ee0;
+                            srt := Text {
+                                text: root.sep-readout;
+                                color: white;
+                                font-size: 11px;
+                            }
+                        }
+                        // separations panel
+                        if root.sep-mode && !root.overview-mode: Rectangle {
+                            x: parent.width - self.width - 12px;
+                            y: 12px;
+                            width: 250px;
+                            height: sepcol.preferred-height;
+                            background: Theme.panel;
+                            border-radius: 8px;
+                            border-width: 1px;
+                            border-color: Theme.border;
+                            drop-shadow-blur: 12px;
+                            drop-shadow-color: Theme.shadow;
+                            TouchArea {}
+                            sepcol := VerticalLayout {
+                                padding: 10px;
+                                spacing: 4px;
+                                HorizontalLayout {
+                                    Text {
+                                        text: T.t("sep_title");
+                                        font-weight: 600;
+                                        color: Theme.text;
+                                        horizontal-stretch: 1;
+                                        vertical-alignment: center;
+                                    }
+                                    Button {
+                                        text: T.t("sep_composite");
+                                        primary: !root.sep-any-single;
+                                        clicked => { root.sep-single(-1); }
+                                    }
+                                }
+                                for r[i] in root.sep-rows: HorizontalLayout {
+                                    spacing: 6px;
+                                    height: 24px;
+                                    CheckBox {
+                                        text: "";
+                                        checked: r.shown;
+                                        toggled => { root.sep-toggle(i); }
+                                        width: 22px;
+                                    }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Rectangle {
+                                            width: 13px;
+                                            height: 13px;
+                                            border-radius: 3px;
+                                            background: r.color;
+                                            border-width: 1px;
+                                            border-color: Theme.border;
+                                        }
+                                    }
+                                    Rectangle {
+                                        horizontal-stretch: 1;
+                                        border-radius: 4px;
+                                        background: r.single ? Theme.accent.with-alpha(0.22) : sta.has-hover ? Theme.control-hover : transparent;
+                                        Text {
+                                            x: 4px;
+                                            width: parent.width - 8px;
+                                            text: r.name;
+                                            color: r.single ? Theme.accent : Theme.text;
+                                            vertical-alignment: center;
+                                            overflow: elide;
+                                        }
+                                        sta := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { root.sep-single(i); }
+                                        }
+                                    }
+                                    Text {
+                                        text: r.cov;
+                                        width: 44px;
+                                        color: Theme.text-dim;
+                                        font-size: 11px;
+                                        horizontal-alignment: right;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                                Hint { text: T.t("sep_cov"); }
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    CheckBox {
+                                        text: T.t("sep_tac");
+                                        checked <=> root.sep-tac-on;
+                                        toggled => { root.sep-changed(); }
+                                    }
+                                    NumField {
+                                        value <=> root.sep-tac;
+                                        minimum: 100;
+                                        maximum: 400;
+                                        step: 10;
+                                        decimals: 0;
+                                        suffix: " %";
+                                        width: 80px;
+                                        edited => { root.sep-changed(); }
+                                    }
+                                }
+                                if root.sep-max != "": Text {
+                                    text: root.sep-max;
+                                    color: Theme.warn;
+                                    font-size: 11px;
+                                    wrap: word-wrap;
+                                }
+                                Hint { text: T.t("sep_tac_hint"); }
+                            }
+                        }
                         if root.busy: Rectangle {
                             x: parent.width - 42px;
                             y: 12px;

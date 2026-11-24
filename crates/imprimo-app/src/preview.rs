@@ -186,6 +186,8 @@ pub struct Frame {
     pub guides: bool,
     pub filename: String,
     pub tags: Option<Tags>,
+    /// Separations mode (MuPDF): what to show
+    pub seps: Option<crate::seps::SepView>,
     /// Problem images to outline: (side, kind 0 RGB / 1 low resolution, sheet rectangle).
     pub problems: Vec<(usize, u8, [f64; 4])>,
 }
@@ -220,6 +222,9 @@ pub enum Reply {
     Thumb { index: usize, img: Pixmap, token: u64 },
     Page { index: usize, img: Pixmap, token: u64 },
     SideThumb { index: usize, img: Pixmap, token: u64 },
+    /// Separations: the plates under the view (for the values under the cursor) and the
+    /// coverage of the whole side (plates, %, highest total ink and where on the sheet)
+    Seps { plates: Arc<crate::seps::Plates>, coverage: Vec<f32>, names: Vec<String>, rgb: Vec<[f32; 3]>, max: f32, at: (f64, f64), token: u64 },
     Error(String),
 }
 
@@ -308,11 +313,14 @@ struct Worker {
     proxies: HashMap<(PathBuf, usize, u32), Option<Doc>>,
     cache: Vec<((PathBuf, usize, u32), Raster)>, // LRU: oldest first; level as ‰
     size: usize,
+    mupdf: Option<crate::seps::Mupdf>,
+    /// the imposed side as a PDF for MuPDF, and its coverage: (plan, side, settings) key
+    sep_doc: Option<(String, Arc<Vec<u8>>, (Vec<f32>, Vec<String>, Vec<[f32; 3]>, f32, (f64, f64)))>,
 }
 
 fn worker(b: Box<dyn PdfiumLibraryBindings>, rx: Receiver<Request>, on_reply: impl Fn(Reply)) {
     unsafe { b.FPDF_InitLibrary() };
-    let mut w = Worker { stats: Stats::default(), wanted: vec![], b, docs: HashMap::new(), proxies: HashMap::new(), cache: vec![], size: 0 };
+    let mut w = Worker { stats: Stats::default(), wanted: vec![], b, docs: HashMap::new(), proxies: HashMap::new(), cache: vec![], size: 0, mupdf: None, sep_doc: None };
     let mut pending: Vec<Request> = vec![];
     let mut page_job: Option<(PreviewSource, u32, u64, usize)> = None;
     let mut side_job: Option<(Frame, u32, u64, usize)> = None;
@@ -342,6 +350,17 @@ fn worker(b: Box<dyn PdfiumLibraryBindings>, rx: Receiver<Request>, on_reply: im
             w.clear();
             if pages.is_none() {
                 page_job = None;
+            }
+        }
+        if let Some(Request::Sheet { frame, side, w: pw, h: ph, s2w, bg, token }) = sheet.take().filter(|r| matches!(r, Request::Sheet { frame, .. } if frame.seps.is_some())) {
+            let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| w.sep_sheet(&frame, side, pw, ph, &s2w, bg)));
+            match res {
+                Ok(Ok((img, plates, st))) => {
+                    on_reply(Reply::Sheet { img, token });
+                    on_reply(Reply::Seps { plates, coverage: st.0, names: st.1, rgb: st.2, max: st.3, at: st.4, token });
+                }
+                Ok(Err(e)) => on_reply(Reply::Error(e)),
+                Err(_) => on_reply(Reply::Error("separations crashed".into())),
             }
         }
         if let Some(Request::Sheet { frame, side, w: pw, h: ph, s2w, bg, token }) = sheet {
@@ -682,6 +701,88 @@ impl Worker {
         let r2w = compose(&info.r, &v2w);
         draw(&mut pix, &img, &i2r, &r2w, 1.0, &[[0.0, 0.0, w as f64, h as f64]]);
         Ok(pix)
+    }
+
+    /// Separations: the side imposed for real (as in the export), rendered by MuPDF into
+    /// plates, composed for the screen; the coverage of the whole side once per side.
+    #[allow(clippy::type_complexity)]
+    fn sep_sheet(
+        &mut self,
+        frame: &Frame,
+        side: usize,
+        w: u32,
+        h: u32,
+        s2w: &Matrix,
+        bg: [u8; 3],
+    ) -> Result<(Pixmap, Arc<crate::seps::Plates>, (Vec<f32>, Vec<String>, Vec<[f32; 3]>, f32, (f64, f64))), String> {
+        use imprimo_core::render::{render_sources, RenderOptions, Source};
+        let view = frame.seps.clone().unwrap_or_default();
+        if self.mupdf.is_none() {
+            self.mupdf = crate::seps::Mupdf::new();
+        }
+        let main = frame.sources.first().ok_or("no source")?;
+        let doc = main.doc.clone().ok_or("no source")?;
+        let key = format!(
+            "{:p}/{side}/{}",
+            Arc::as_ptr(&frame.plan),
+            serde_json::to_string(&frame.settings).unwrap_or_default()
+        );
+        let (sw, sh) = (frame.plan.sheet_w, frame.plan.sheet_h);
+        if self.sep_doc.as_ref().is_none_or(|d| d.0 != key) {
+            let src = Source::print(&doc, &main.infos);
+            let opts = RenderOptions { side_indices: Some(vec![side]), filename: frame.filename.clone(), ..Default::default() };
+            let mut r = render_sources(&[src], &frame.plan, &frame.settings, &opts)?;
+            let mut bytes = vec![];
+            r.doc.save_to(&mut bytes).map_err(|e| e.to_string())?;
+            // coverage of the whole side: a small render of all of it
+            let k = 900.0 / sw.max(sh);
+            let (fw, fh) = ((sw * k).round().max(1.0) as u32, (sh * k).round().max(1.0) as u32);
+            let mu = self.mupdf.as_ref().ok_or("MuPDF")?;
+            let full = mu.render(&bytes, [k, 0.0, 0.0, k, 0.0, 0.0], fw, fh)?;
+            // the pieces (trim) in pixels of this render, y down
+            let areas: Vec<[u32; 4]> = frame
+                .plan
+                .sides
+                .get(side)
+                .map(|sd| {
+                    sd.items
+                        .iter()
+                        .filter(|it| it.page.is_some())
+                        .map(|it| {
+                            let t = it.trim;
+                            [(t[0] * k).max(0.0) as u32, ((sh - t[3]) * k).max(0.0) as u32, (t[2] * k) as u32, ((sh - t[1]) * k) as u32]
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            let (cov, max, at) = crate::seps::stats(&full, &areas);
+            // where the highest ink is, in sheet coordinates (y up)
+            let at = (at.0 as f64 / k, sh - at.1 as f64 / k);
+            self.sep_doc = Some((key, Arc::new(bytes), (cov, full.names.clone(), full.rgb.clone(), max, at)));
+        }
+        let (_, bytes, st) = self.sep_doc.clone().ok_or("separations")?;
+        // MuPDF's page space is y down from the top of the sheet
+        let ctm = compose(&[1.0, 0.0, 0.0, -1.0, 0.0, sh], s2w);
+        let mu = self.mupdf.as_ref().ok_or("MuPDF")?;
+        let plates = mu.render(&bytes, ctm, w.max(1), h.max(1))?;
+        let mut pix = crate::seps::compose(&plates, &view);
+        // outside the sheet: the workspace color
+        let r = map_rect(s2w, &[0.0, 0.0, sw, sh]);
+        let mut paint = Paint::default();
+        paint.set_color_rgba8(bg[0], bg[1], bg[2], 255);
+        let (pw, ph) = (pix.width() as f32, pix.height() as f32);
+        for rr in [
+            tiny_skia::Rect::from_ltrb(0.0, 0.0, pw, r[1].max(0.0) as f32),
+            tiny_skia::Rect::from_ltrb(0.0, r[3].min(ph as f64) as f32, pw, ph),
+            tiny_skia::Rect::from_ltrb(0.0, r[1].max(0.0) as f32, r[0].max(0.0) as f32, r[3].min(ph as f64) as f32),
+            tiny_skia::Rect::from_ltrb(r[2].min(pw as f64) as f32, r[1].max(0.0) as f32, pw, r[3].min(ph as f64) as f32),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            pix.fill_rect(rr, &paint, Transform::identity(), None);
+        }
+        Ok((pix, Arc::new(plates), st))
     }
 
     fn thumb(&mut self, frame: &Frame, side: usize, size: u32) -> Result<Pixmap, String> {

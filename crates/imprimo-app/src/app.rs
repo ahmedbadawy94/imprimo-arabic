@@ -134,6 +134,12 @@ pub struct App {
     pages_for: usize, // the infos the page thumbnails show (pointer)
     pub hot: Option<crate::hotfolder::HotFolder>,
     pub project: Option<PathBuf>,
+    sep_plates: Option<Arc<crate::seps::Plates>>,
+    sep_names: Vec<String>,
+    sep_rgb: Vec<[f32; 3]>,
+    sep_cov: Vec<f32>,
+    sep_hidden: Vec<String>,
+    sep_single: Option<String>,
     num_fields: Vec<imprimo_core::settings::NumberField>,
     pub dirty: bool,
     pub batch: Vec<PathBuf>,
@@ -205,6 +211,12 @@ impl App {
             pages_for: 0,
             hot: None,
             project: None,
+            sep_plates: None,
+            sep_names: vec![],
+            sep_rgb: vec![],
+            sep_cov: vec![],
+            sep_hidden: vec![],
+            sep_single: None,
             num_fields: vec![Default::default()],
             dirty: false,
             batch: vec![],
@@ -1766,7 +1778,72 @@ impl App {
             Tags { blank, labels, jobs, halves, issues, dpr: ui.window().scale_factor() as f64 }
         });
         let problems = self.problem_rects(&plan, &s);
-        Some(Frame { plan, settings: s, sources, guides: ui.get_guides(), filename: self.path.as_deref().map(basename).unwrap_or_default(), tags, problems })
+        let seps = (ui.get_sep_mode() && !self.gang_active).then(|| crate::seps::SepView {
+            hidden: self.sep_hidden.clone(),
+            single: self.sep_single.clone(),
+            tac: if ui.get_sep_tac_on() { ui.get_sep_tac() } else { 0.0 },
+        });
+        Some(Frame { plan, settings: s, sources, guides: ui.get_guides(), filename: self.path.as_deref().map(basename).unwrap_or_default(), tags, seps, problems })
+    }
+
+    fn show_sep_rows(&self, ui: &AppWindow) {
+        let rows: Vec<crate::SepRow> = self
+            .sep_names
+            .iter()
+            .enumerate()
+            .map(|(i, n)| {
+                let c = self.sep_rgb.get(i).cloned().unwrap_or([0.5; 3]);
+                crate::SepRow {
+                    name: ss(n.as_str()),
+                    color: slint::Color::from_rgb_f32(c[0], c[1], c[2]),
+                    cov: ss(self.sep_cov.get(i).map(|v| format!("{:.0} %", v)).unwrap_or_default()),
+                    shown: !self.sep_hidden.contains(n),
+                    single: self.sep_single.as_deref() == Some(n.as_str()),
+                }
+            })
+            .collect();
+        ui.set_sep_any_single(self.sep_single.is_some());
+        ui.set_sep_rows(model(rows));
+    }
+
+    pub fn sep_toggle(&mut self, ui: &AppWindow, i: usize) {
+        let Some(n) = self.sep_names.get(i).cloned() else { return };
+        if let Some(k) = self.sep_hidden.iter().position(|h| *h == n) {
+            self.sep_hidden.remove(k);
+        } else {
+            self.sep_hidden.push(n);
+        }
+        self.show_sep_rows(ui);
+        self.render_current(ui);
+    }
+
+    pub fn sep_single(&mut self, ui: &AppWindow, i: i32) {
+        let n = self.sep_names.get(i.max(0) as usize).cloned();
+        self.sep_single = if i < 0 || self.sep_single == n { None } else { n };
+        self.show_sep_rows(ui);
+        self.render_current(ui);
+    }
+
+    /// The values of all plates under the cursor (separations mode).
+    pub fn view_hover(&mut self, ui: &AppWindow, x: f64, y: f64) {
+        let Some(p) = &self.sep_plates else { return };
+        let dpr = ui.window().scale_factor() as f64;
+        let Some(v) = p.at((x * dpr) as u32, (y * dpr) as u32) else {
+            ui.set_sep_readout(ss(""));
+            return;
+        };
+        let short = |n: &str| match n {
+            "Cyan" => "C".to_string(),
+            "Magenta" => "M".to_string(),
+            "Yellow" => "Y".to_string(),
+            "Black" => "K".to_string(),
+            o => o.to_string(),
+        };
+        let parts: Vec<String> = self.sep_names.iter().zip(v.iter()).map(|(n, val)| format!("{} {:.0}", short(n), val)).collect();
+        let total: f32 = v.iter().take(4).sum();
+        ui.set_sep_readout(ss(format!("{}  ·  Σ {:.0} %", parts.join(" · "), total)));
+        ui.set_sep_readout_x(x as f32);
+        ui.set_sep_readout_y(y as f32);
     }
 
     /// Problem images on every sheet side (sheet coordinates), as far as the warnings concern
@@ -1940,6 +2017,22 @@ impl App {
                     th.img = to_image(img);
                     self.pages_model.set_row_data(index, th.clone());
                 }
+            }
+            Reply::Seps { plates, coverage, names, rgb, max, at, token } => {
+                if token != self.token || !ui.get_sep_mode() {
+                    return;
+                }
+                self.sep_plates = Some(plates);
+                self.sep_names = names;
+                self.sep_rgb = rgb;
+                self.sep_cov = coverage;
+                // the page under the highest ink
+                let page = self.plan.as_ref().and_then(|p| {
+                    p.sides.get(self.side_idx)?.items.iter().find(|it| at.0 >= it.trim[0] && at.0 <= it.trim[2] && at.1 >= it.trim[1] && at.1 <= it.trim[3]).and_then(|it| it.page)
+                });
+                let pg = page.map(|p| tf("sep_max_page", &[("p", &(p + 1))])).unwrap_or_default();
+                ui.set_sep_max(ss(if max > 0.0 { tf("sep_max", &[("v", &(max.round() as i64)), ("page", &pg)]) } else { String::new() }));
+                self.show_sep_rows(ui);
             }
             Reply::SideThumb { index, img, token } => {
                 if token != self.side_token {

@@ -352,7 +352,9 @@ fn worker(b: Box<dyn PdfiumLibraryBindings>, rx: Receiver<Request>, on_reply: im
                 page_job = None;
             }
         }
-        if let Some(Request::Sheet { frame, side, w: pw, h: ph, s2w, bg, token }) = sheet.take().filter(|r| matches!(r, Request::Sheet { frame, .. } if frame.seps.is_some())) {
+        // separations: MuPDF instead of the normal sheet (the request is taken only then)
+        let is_seps = matches!(&sheet, Some(Request::Sheet { frame, .. }) if frame.seps.is_some());
+        if let Some(Request::Sheet { frame, side, w: pw, h: ph, s2w, bg, token }) = if is_seps { sheet.take() } else { None } {
             let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| w.sep_sheet(&frame, side, pw, ph, &s2w, bg)));
             match res {
                 Ok(Ok((img, plates, st))) => {

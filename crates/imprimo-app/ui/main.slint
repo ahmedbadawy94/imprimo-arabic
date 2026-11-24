@@ -423,6 +423,7 @@ export component AppWindow inherits Window {
     in-out property <bool> sep-mode;        // separations preview (MuPDF)
     in property <[SepRow]> sep-rows;
     in property <bool> sep-any-single;
+    in property <bool> sep-any-hidden;
     in-out property <bool> sep-tac-on: true;
     in-out property <float> sep-tac: 300;
     in property <string> sep-max;
@@ -1381,7 +1382,7 @@ export component AppWindow inherits Window {
                                     }
                                     Button {
                                         text: T.t("sep_composite");
-                                        primary: !root.sep-any-single;
+                                        primary: !root.sep-any-single && !root.sep-any-hidden;
                                         clicked => { root.sep-single(-1); }
                                     }
                                 }

@@ -1803,6 +1803,7 @@ impl App {
             })
             .collect();
         ui.set_sep_any_single(self.sep_single.is_some());
+        ui.set_sep_any_hidden(!self.sep_hidden.is_empty());
         ui.set_sep_rows(model(rows));
     }
 
@@ -1819,7 +1820,13 @@ impl App {
 
     pub fn sep_single(&mut self, ui: &AppWindow, i: i32) {
         let n = self.sep_names.get(i.max(0) as usize).cloned();
-        self.sep_single = if i < 0 || self.sep_single == n { None } else { n };
+        if i < 0 {
+            // All plates: back to the composite with every plate shown
+            self.sep_single = None;
+            self.sep_hidden.clear();
+        } else {
+            self.sep_single = if self.sep_single == n { None } else { n };
+        }
         self.show_sep_rows(ui);
         self.render_current(ui);
     }

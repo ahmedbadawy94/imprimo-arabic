@@ -1256,27 +1256,21 @@ export component AppWindow inherits Window {
                                     }
                                     // front / back of this sheet
                                     Rectangle { width: 4px; }
-                                    Rectangle {
-                                        border-width: 1px;
-                                        border-color: Theme.divider;
-                                        border-radius: Theme.radius + 1px;
-                                        HorizontalLayout {
-                                            padding: 1px;
-                                            spacing: 1px;
-                                            ToolItem {
-                                                text: T.t("face_front");
-                                                tip: T.t("face_front_tip");
-                                                checked: !root.side-back;
-                                                enabled: root.can-save;
-                                                clicked => { root.side-face(false); }
-                                            }
-                                            ToolItem {
-                                                text: T.t("face_back");
-                                                tip: root.sheet-has-back ? T.t("face_back_tip") : T.t("face_back_none");
-                                                checked: root.side-back;
-                                                enabled: root.can-save && root.sheet-has-back;
-                                                clicked => { root.side-face(true); }
-                                            }
+                                    ToolGroup {
+                                        show-caption: false;
+                                        ToolItem {
+                                            text: T.t("face_front");
+                                            tip: T.t("face_front_tip");
+                                            checked: !root.side-back;
+                                            enabled: root.can-save;
+                                            clicked => { root.side-face(false); }
+                                        }
+                                        ToolItem {
+                                            text: T.t("face_back");
+                                            tip: root.sheet-has-back ? T.t("face_back_tip") : T.t("face_back_none");
+                                            checked: root.side-back;
+                                            enabled: root.can-save && root.sheet-has-back;
+                                            clicked => { root.side-face(true); }
                                         }
                                     }
                                     Rectangle { width: 10px; }

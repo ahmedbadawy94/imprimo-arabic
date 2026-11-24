@@ -307,12 +307,12 @@ export component ToolItem inherits Rectangle {
     in property <bool> enabled: true;
     in property <string> tip;
     callback clicked();
-    height: 26px;
+    height: 28px;
     min-width: lay.preferred-width;
     max-width: lay.preferred-width;
     horizontal-stretch: 0;
-    border-radius: Theme.radius;
-    background: root.checked ? Theme.selected : ta.has-hover && root.enabled ? Theme.control-hover : transparent;
+    // a segment of a ToolGroup: square, fills the group's height edge to edge
+    background: root.checked ? Theme.selected : ta.has-hover && root.enabled ? Theme.control-hover : Theme.workspace;
     lay := HorizontalLayout {
         padding-left: root.show-text ? 6px : 5px;
         padding-right: root.show-text ? 7px : 5px;
@@ -373,14 +373,22 @@ export component ToolGroup inherits VerticalLayout {
             color: Theme.text-faint;
         }
     }
+    // segmented control: the segments fill the group, 1 px lines between them (the
+    // group's own colour shows through the spacing), the frame drawn on top
     Rectangle {
-        border-width: 1px;
-        border-color: Theme.divider;
         border-radius: Theme.radius + 1px;
+        clip: true;
+        background: Theme.border;
         HorizontalLayout {
-            padding: 1px;
+            padding: 0px;
             spacing: 1px;
             @children
+        }
+        Rectangle {
+            border-width: 1px;
+            border-color: Theme.border;
+            border-radius: Theme.radius + 1px;
+            background: transparent;
         }
     }
 }

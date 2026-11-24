@@ -73,7 +73,7 @@ h1 .grad { background: var(--violet); -webkit-background-clip: text; background-
 .meta { margin-top: 14px; font-size: 13px; color: var(--faint); }
 
 /* the stage: slides like Affinity's, tab bar floating over the bottom edge */
-.stage-wrap { padding: 36px clamp(8px, 2.5vw, 40px) 90px; }
+.stage-wrap { position: relative; padding: 36px clamp(8px, 2.5vw, 40px) 40px; }
 .stage {
   position: relative; overflow: hidden;
   background: #000; border-radius: 34px; border: 1px solid #1c1c1f;
@@ -81,17 +81,18 @@ h1 .grad { background: var(--violet); -webkit-background-clip: text; background-
 }
 .track { position: absolute; inset: 0; }
 .slide {
-  position: absolute; top: 5%; height: 84%;
+  position: absolute; top: 4%; bottom: 9%;
   width: 64%; left: 18%;
   border-radius: 26px; overflow: hidden;
   transition: transform .7s cubic-bezier(.2, .7, .2, 1), opacity .7s, filter .7s;
   cursor: pointer;
   display: flex; align-items: center; justify-content: center;
 }
+/* the window screenshots keep their own rounded corners (transparent PNG): no CSS
+   rounding, the shadow follows the window's shape */
 .slide img {
-  width: 88%; height: auto; max-height: 90%; object-fit: contain;
-  border-radius: 12px;
-  box-shadow: 0 30px 70px rgba(0, 0, 0, .55), 0 0 0 1px rgba(255, 255, 255, .06);
+  width: 90%; height: auto; max-height: 92%; object-fit: contain;
+  filter: drop-shadow(0 24px 40px rgba(0, 0, 0, .45)) drop-shadow(0 2px 6px rgba(0, 0, 0, .3));
 }
 .slide.prev, .slide.next { opacity: .55; filter: saturate(.7) brightness(.65); }
 .slide.far { opacity: 0; pointer-events: none; }
@@ -101,11 +102,15 @@ h1 .grad { background: var(--violet); -webkit-background-clip: text; background-
 .bg-y { background: var(--y); }
 .bg-paper { background: #ece9e2; }
 
+/* the tab bar: a capsule lying on the stage's bottom edge (half in, half out) */
 .tabs {
-  position: absolute; left: 50%; bottom: -1px; transform: translate(-50%, 0);
+  position: relative; z-index: 6;
+  width: max-content; max-width: calc(100% - 24px);
+  margin: -34px auto 0;
   display: flex; gap: 4px; padding: 7px;
-  background: #121214; border: 1px solid #262629; border-bottom: 0;
-  border-radius: 22px 22px 0 0;
+  background: #121214; border: 1px solid #2a2a2e;
+  border-radius: 22px;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, .5);
 }
 .tab {
   position: relative; overflow: hidden;
@@ -117,20 +122,21 @@ h1 .grad { background: var(--violet); -webkit-background-clip: text; background-
 .tab svg { width: 20px; height: 20px; flex: none; }
 .tab:hover { color: var(--text); }
 .tab.on { color: var(--ink, #fff); }
-.tab.on::before { content: ""; position: absolute; inset: 0; background: var(--tab-bg); z-index: -1; }
+.tab { isolation: isolate; }
+.tab.on::before { content: ""; position: absolute; inset: 0; border-radius: inherit; background: var(--tab-bg); z-index: -1; }
 .tab .bar { position: absolute; left: 0; bottom: 0; height: 3px; width: 0; background: rgba(255, 255, 255, .55); }
 .tab.on .bar { animation: fill var(--dur) linear forwards; }
-.paused .tab.on .bar { animation-play-state: paused; }
+.tabs.paused .tab.on .bar { animation-play-state: paused; }
 @keyframes fill { to { width: 100%; } }
 .pause {
-  position: absolute; right: 18px; bottom: 18px;
+  position: absolute; right: 18px; top: 18px;
   width: 40px; height: 40px; border-radius: 50%;
   background: rgba(20, 20, 22, .8); border: 1px solid #2a2a2e; color: #fff; cursor: pointer;
   display: grid; place-items: center;
 }
 .pause svg { width: 16px; height: 16px; }
 
-.caption { text-align: center; margin-top: 26px; min-height: 64px; }
+.caption { text-align: center; margin-top: 22px; min-height: 64px; }
 .caption h3 { font: 600 20px "IBM Plex Sans", sans-serif; margin: 0 0 4px; }
 .caption p { color: var(--dim); margin: 0 auto; max-width: 620px; }
 
@@ -172,8 +178,8 @@ h1 .grad { background: var(--violet); -webkit-background-clip: text; background-
   <div class="stage" id="stage">
     <div class="track" id="track"></div>
     <button class="pause" id="pause" aria-label="Pozastaviť"></button>
-    <div class="tabs" id="tabs" role="tablist"></div>
   </div>
+  <div class="tabs" id="tabs" role="tablist"></div>
   <div class="caption" id="caption" aria-live="polite"></div>
 </section>
 
@@ -257,6 +263,7 @@ function schedule() {
 function setPaused(p) {
   paused = p;
   stage.classList.toggle("paused", p);
+  tabs.classList.toggle("paused", p);
   pauseBtn.innerHTML = p ? ICON.play : ICON.pause;
   pauseBtn.setAttribute("aria-label", p ? "Spustiť" : "Pozastaviť");
   schedule();

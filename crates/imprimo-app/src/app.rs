@@ -93,7 +93,7 @@ pub struct View {
     pub cy: f64,
     pub fit: bool,
     drag: Option<(f64, f64, f64, f64)>, // start x, y, cx, cy
-    num_drag: Option<(usize, bool, f64, f64)>, // item, second number, pointer − anchor (card pt)
+    num_drag: Option<(usize, usize, f64, f64)>, // item, number field, pointer − anchor (card pt)
 }
 
 pub struct App {
@@ -134,6 +134,7 @@ pub struct App {
     pages_for: usize, // the infos the page thumbnails show (pointer)
     pub hot: Option<crate::hotfolder::HotFolder>,
     pub project: Option<PathBuf>,
+    num_fields: Vec<imprimo_core::settings::NumberField>,
     pub dirty: bool,
     pub batch: Vec<PathBuf>,
     batch_cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
@@ -204,6 +205,7 @@ impl App {
             pages_for: 0,
             hot: None,
             project: None,
+            num_fields: vec![Default::default()],
             dirty: false,
             batch: vec![],
             batch_cancel: None,
@@ -436,6 +438,8 @@ impl App {
             num2: f.num2,
             num2_x: f.num2_x as f64,
             num2_y: f.num2_y as f64,
+            // one plain number stays as the defaults (presets compare equal)
+            num_fields: if self.num_fields == vec![imprimo_core::settings::NumberField::default()] { vec![] } else { self.num_fields.clone() },
             slug: f.slug,
             creep: f.creep as f64,
             blanks: pick(&["end", "before_back"], if mode == "signatures" { f.sig_blanks } else { f.blanks }),
@@ -534,6 +538,8 @@ impl App {
         f.num2 = s.num2;
         f.num2_x = s.num2_x as f32;
         f.num2_y = s.num2_y as f32;
+        self.num_fields = s.number_fields();
+        self.show_num_fields(ui);
         f.slug = s.slug;
         f.creep = s.creep as f32;
         f.blanks = idx(&["end", "before_back"], &s.blanks).unwrap_or(0);
@@ -2969,6 +2975,105 @@ impl App {
         }
     }
 
+    /// Lesson 12: numbering on, 600 tickets, a number on the ticket and a white one on the stub.
+    pub fn lesson_numbering(&mut self, ui: &AppWindow) {
+        use imprimo_core::settings::NumberField;
+        let mut s = self.read_settings(ui);
+        s.numbering = true;
+        s.num_count = 600;
+        s.num_start = 1;
+        s.num_format = "Nº {00000}".into();
+        s.num_fields = vec![
+            NumberField { x: 60.0, y: 36.0, size: 11.0, ..Default::default() },
+            NumberField { x: 116.0, y: 10.0, size: 12.0, rot: 90, color: "white".into(), ..Default::default() },
+        ];
+        let key = self.sheet_key(ui);
+        self.apply_settings(ui, &s, Some(&key));
+        ui.set_tab(1);
+        self.changed(ui);
+    }
+
+    fn show_num_fields(&self, ui: &AppWindow) {
+        let rows: Vec<crate::NumFieldUi> = self
+            .num_fields
+            .iter()
+            .map(|f| crate::NumFieldUi {
+                x: f.x as f32,
+                y: f.y as f32,
+                size: f.size as f32,
+                rot: if f.rot == 90 { 1 } else { 0 },
+                color: ["black", "white", "cmyk", "spot"].iter().position(|c| *c == f.color).unwrap_or(0) as i32,
+                c: f.cmyk[0] as f32,
+                m: f.cmyk[1] as f32,
+                yy: f.cmyk[2] as f32,
+                k: f.cmyk[3] as f32,
+            })
+            .collect();
+        ui.set_num_fields(model(rows));
+    }
+
+    pub fn num_field_edit(&mut self, ui: &AppWindow, i: usize, key: &str, v: f64) {
+        let Some(f) = self.num_fields.get_mut(i) else { return };
+        match key {
+            "x" => f.x = v.max(0.0),
+            "y" => f.y = v.max(0.0),
+            "size" => f.size = v.clamp(4.0, 72.0),
+            "rot" => f.rot = if v >= 0.5 { 90 } else { 0 },
+            "color" => f.color = ["black", "white", "cmyk", "spot"][(v as usize).min(3)].into(),
+            "c" => f.cmyk[0] = v.clamp(0.0, 100.0),
+            "m" => f.cmyk[1] = v.clamp(0.0, 100.0),
+            "yy" => f.cmyk[2] = v.clamp(0.0, 100.0),
+            "k" => f.cmyk[3] = v.clamp(0.0, 100.0),
+            _ => return,
+        }
+        self.show_num_fields(ui);
+        self.changed(ui);
+    }
+
+    pub fn num_field_add(&mut self, ui: &AppWindow) {
+        let mut f = self.num_fields.last().cloned().unwrap_or_default();
+        f.y += f.size * 0.3528 + 4.0; // below the last one
+        self.num_fields.push(f);
+        ui.set_num_place_index(self.num_fields.len() as i32 - 1);
+        self.show_num_fields(ui);
+        self.changed(ui);
+    }
+
+    pub fn num_field_remove(&mut self, ui: &AppWindow, i: usize) {
+        if self.num_fields.len() > 1 && i < self.num_fields.len() {
+            self.num_fields.remove(i);
+        }
+        ui.set_num_place_index(-1);
+        self.show_num_fields(ui);
+        self.changed(ui);
+    }
+
+    /// Place mode: the number goes where the click is (on any piece of the side).
+    fn num_place(&mut self, ui: &AppWindow, idx: usize, x: f64, y: f64) -> bool {
+        let Some(p) = self.plan.clone() else { return false };
+        let Some(sd) = p.sides.get(self.side_idx) else { return false };
+        for (i, it) in sd.items.iter().enumerate() {
+            if it.page.is_none() {
+                continue;
+            }
+            let Some((cx, cy)) = self.view_to_card(ui, i, x, y) else { continue };
+            if cx < 0.0 || cy < 0.0 || cx > it.w || cy > it.h {
+                continue;
+            }
+            let Some(f) = self.num_fields.get_mut(idx) else { return false };
+            let size = f.size.max(4.0);
+            // the click is the middle of the number's left edge
+            let top = cy + size * 0.5;
+            f.x = ((to_mm(cx) * 2.0).round() / 2.0).max(0.0);
+            f.y = ((to_mm(it.h - top) * 2.0).round() / 2.0).max(0.0);
+            ui.set_num_place_index(-1);
+            self.show_num_fields(ui);
+            self.changed(ui);
+            return true;
+        }
+        false
+    }
+
     /// View point (logical px) → card coordinates of item `i` on the current side.
     fn view_to_card(&mut self, ui: &AppWindow, i: usize, x: f64, y: f64) -> Option<(f64, f64)> {
         let dpr = ui.window().scale_factor() as f64;
@@ -3000,22 +3105,20 @@ impl App {
         if sd.is_back {
             return false;
         }
-        let size = s.num_size.max(4.0);
-        let w = imprimo_core::fonts::text_width(&imprimo_core::render::format_number(&s.num_format, s.num_start), size);
+        let sample = imprimo_core::render::format_number(&s.num_format, s.num_start);
         for (i, it) in sd.items.iter().enumerate() {
             if it.no.is_none() {
                 continue;
             }
             let Some((cx, cy)) = self.view_to_card(ui, i, x, y) else { continue };
-            for (second, (nx, ny)) in [(false, (s.num_x, s.num_y)), (true, (s.num2_x, s.num2_y))] {
-                if second && !s.num2 {
-                    continue;
-                }
-                let (ax, ay) = (mm(nx), it.h - mm(ny));
-                let (bw, bh) = if s.num_rot == 90 { (size, w) } else { (w, size) };
+            for (fi, f) in self.num_fields.iter().enumerate() {
+                let size = f.size.max(4.0);
+                let w = imprimo_core::fonts::text_width(&sample, size);
+                let (ax, ay) = (mm(f.x), it.h - mm(f.y));
+                let (bw, bh) = if f.rot == 90 { (size, w) } else { (w, size) };
                 let pad = 3.0;
                 if cx >= ax - pad && cx <= ax + bw + pad && cy <= ay + pad && cy >= ay - bh - pad {
-                    self.view.num_drag = Some((i, second, cx - ax, cy - ay));
+                    self.view.num_drag = Some((i, fi, cx - ax, cy - ay));
                     return true;
                 }
             }
@@ -3024,21 +3127,20 @@ impl App {
     }
 
     pub fn pointer(&mut self, ui: &AppWindow, kind: i32, x: f64, y: f64) {
-        if let Some((i, second, ox, oy)) = self.view.num_drag {
+        let place = ui.get_num_place_index();
+        if kind == 0 && place >= 0 && self.num_place(ui, place as usize, x, y) {
+            return;
+        }
+        if let Some((i, fi, ox, oy)) = self.view.num_drag {
             match kind {
                 1 => {
                     if let (Some((cx, cy)), Some(h)) = (self.view_to_card(ui, i, x, y), self.plan.as_ref().and_then(|p| p.sides.get(self.side_idx)?.items.get(i).map(|it| it.h))) {
-                        let (nx, ny) = (to_mm(cx - ox).max(0.0), to_mm(h - (cy - oy)).max(0.0));
-                        let mut f = ui.get_form();
-                        let r = |v: f64| ((v * 2.0).round() / 2.0) as f32; // 0.5 mm steps
-                        if second {
-                            f.num2_x = r(nx);
-                            f.num2_y = r(ny);
-                        } else {
-                            f.num_x = r(nx);
-                            f.num_y = r(ny);
+                        let r = |v: f64| (v * 2.0).round() / 2.0; // 0.5 mm steps
+                        if let Some(f) = self.num_fields.get_mut(fi) {
+                            f.x = r(to_mm(cx - ox).max(0.0));
+                            f.y = r(to_mm(h - (cy - oy)).max(0.0));
                         }
-                        ui.set_form(f);
+                        self.show_num_fields(ui);
                         self.changed(ui);
                     }
                 }

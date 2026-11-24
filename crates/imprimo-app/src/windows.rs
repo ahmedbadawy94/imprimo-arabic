@@ -194,7 +194,7 @@ pub fn spots(last_dir: &str) {
 // ---------------------------------------------------------------- sample lessons
 
 /// (lesson, main PDF, preset key)
-pub const LESSONS: [(&str, &str, &str); 11] = [
+pub const LESSONS: [(&str, &str, &str); 12] = [
     ("01", "01_vizitky_90x50_obojstranne.pdf", "preset_cards"),
     ("02", "02_vizitka_bez_spadavky.pdf", "preset_cards_1s"),
     ("03", "03_pozvanka_A5_na_polovicu.pdf", "preset_invite"),
@@ -206,6 +206,7 @@ pub const LESSONS: [(&str, &str, &str); 11] = [
     ("09", "09_plagat_A2.pdf", "preset_poster"),
     ("10", "10_vizitky_jana.pdf", "preset_gang_cards"),
     ("11", "11_zbornik_A6_48_stran.pdf", "preset_signatures"),
+    ("12", "12_vstupenka_na_cislovanie.pdf", "preset_tickets"),
 ];
 
 /// examples/ next to the app (zip, .app Resources) or the Python checkout (development).
@@ -248,6 +249,9 @@ pub fn examples(ui: &AppWindow) {
                 if let Some(k) = idx {
                     ui.set_job_index(k as i32 + 1);
                     a.job_chosen(&ui, k as i32 + 1);
+                }
+                if pdf.starts_with("12_") {
+                    a.lesson_numbering(&ui);
                 }
             }
         });

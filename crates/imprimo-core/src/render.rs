@@ -212,30 +212,31 @@ pub fn format_number(fmt: &str, value: i64) -> String {
     format!("{fmt}{value}")
 }
 
-/// Numbers on the pieces of one side (front only): at (num_x, num_y) mm from the top-left
-/// corner of the piece, turned with it; the second number for the stub.
-fn number_ops(side: &Side, s: &Settings) -> Vec<String> {
-    let size = s.num_size.max(4.0);
+/// Numbers on the pieces of one side (front only): every number field at its place
+/// (mm from the top-left corner of the piece), turned with the piece, in its own color.
+fn number_ops(side: &Side, s: &Settings, spot: bool) -> Vec<String> {
+    let fields = s.number_fields();
     let mut out = vec![];
     for it in &side.items {
         let (Some(k), Some(_)) = (it.no, it.page) else { continue };
         let plain = format_number(&s.num_format, s.num_start + k as i64);
         let txt = encode_str(&plain);
-        let mut places = vec![(s.num_x, s.num_y)];
-        if s.num2 {
-            places.push((s.num2_x, s.num2_y));
-        }
-        for (x, y) in places {
-            // anchor: the top-left of the text box; baseline one cap height below it
-            let (ax, ay) = (mm(x), it.h - mm(y));
-            let local: Matrix = if s.num_rot == 90 {
-                // reads bottom to top, its top-left at the anchor
+        for f in &fields {
+            let size = f.size.max(4.0);
+            let (ax, ay) = (mm(f.x), it.h - mm(f.y));
+            let local: Matrix = if f.rot == 90 {
                 [0.0, 1.0, -1.0, 0.0, ax + size * 0.72, ay - crate::fonts::text_width(&plain, size)]
             } else {
                 [1.0, 0.0, 0.0, 1.0, ax, ay - size * 0.72]
             };
+            let fill = match f.color.as_str() {
+                "white" => "0 0 0 0 k".to_string(),
+                "cmyk" => format!("{} {} {} {} k", n(f.cmyk[0] / 100.0), n(f.cmyk[1] / 100.0), n(f.cmyk[2] / 100.0), n(f.cmyk[3] / 100.0)),
+                "spot" if spot => "/CSNum cs 1 scn".to_string(),
+                _ => "0 0 0 1 k".to_string(),
+            };
             let m = compose(&local, &it.matrix);
-            out.push(format!("q {} cm BT /F1 {} Tf 0 0 Td ({txt}) Tj ET Q", mat(&m), n(size)));
+            out.push(format!("q {fill} {} cm BT /F1 {} Tf 0 0 Td ({txt}) Tj ET Q", mat(&m), n(size)));
         }
     }
     out
@@ -505,7 +506,7 @@ pub fn render_sources(sources: &[Source], plan: &Plan, s: &Settings, o: &RenderO
     let numbers = numbered(s) && o.label.is_none() && !o.dummy;
     let font = if s.slug || has_creases || has_folds || o.dummy || numbers { Some(make_font(&mut out)) } else { None };
     // numbers in their own separation for a numbering unit, or plain black
-    let cs_num = if numbers && s.num_color == "spot" {
+    let cs_num = if numbers && s.number_fields().iter().any(|f| f.color == "spot") {
         Some(out.add_object(Object::Array(vec![name("Separation"), name("Numbering"), name("DeviceCMYK"), Object::Reference(fnid)])))
     } else {
         None
@@ -661,10 +662,9 @@ pub fn render_sources(sources: &[Source], plan: &Plan, s: &Settings, o: &RenderO
             ops.push(format!("q /CSReg cs 1 scn {} Q", slug(side, plan, s, sh, bleed, &o.filename, &stamp, o.label.as_deref())));
         }
         if numbers && !side.is_back {
-            let fill = if cs_num.is_some() { "/CSNum cs 1 scn" } else { "0 0 0 1 k" };
-            let body = number_ops(side, s);
+            let body = number_ops(side, s, cs_num.is_some());
             if !body.is_empty() {
-                ops.push(format!("q {fill}"));
+                ops.push("q".into());
                 ops.extend(body);
                 ops.push("Q".into());
             }

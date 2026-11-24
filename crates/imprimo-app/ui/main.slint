@@ -159,6 +159,18 @@ export struct Thumb {
     selected: bool,
 }
 
+export struct NumFieldUi {
+    x: float,
+    y: float,
+    size: float,
+    rot: int,
+    color: int, // black, white, cmyk, spot
+    c: float,
+    m: float,
+    yy: float,
+    k: float,
+}
+
 export struct FileLine {
     text: string,
     bold: bool,
@@ -395,6 +407,11 @@ export component AppWindow inherits Window {
     in-out property <bool> novice: false;
     in-out property <bool> level-known: false;
     callback level-chosen(bool);
+    in property <[NumFieldUi]> num-fields;
+    in-out property <int> num-place-index: -1;
+    callback num-field-edit(int, string, float);
+    callback num-field-add();
+    callback num-field-remove(int);
     in-out property <bool> wizard-at-start: true;
     callback wizard-at-start-changed(bool);
     callback ask-level-changed(bool);
@@ -481,6 +498,7 @@ export component AppWindow inherits Window {
     // ← → move between sheets (when no field has the keyboard)
     fs := FocusScope {
         key-pressed(e) => {
+            if e.text == Key.Escape && root.num-place-index >= 0 { root.num-place-index = -1; return accept; }
             if e.text == Key.LeftArrow { root.step(-1); return accept; }
             if e.text == Key.RightArrow { root.step(1); return accept; }
             return reject;
@@ -1139,7 +1157,7 @@ export component AppWindow inherits Window {
                             image-fit: fill;
                         }
                         if !root.overview-mode: TouchArea {
-                            mouse-cursor: self.pressed ? grabbing : grab;
+                            mouse-cursor: root.num-place-index >= 0 ? crosshair : self.pressed ? grabbing : grab;
                             pointer-event(e) => {
                                 if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
                                     root.view-pointer(0, self.mouse-x, self.mouse-y);
@@ -1953,67 +1971,96 @@ export component AppWindow inherits Window {
                                 }
                             }
                             Hint { text: root.st.num-example; }
-                            Label { text: T.t("num_pos"); }
+                            // every number: its place, size, turn and color
+                            for f[i] in root.num-fields: Rectangle {
+                                border-radius: 8px;
+                                border-width: 1px;
+                                border-color: root.num-place-index == i ? Theme.accent : Theme.border;
+                                background: root.num-place-index == i ? Theme.accent.with-alpha(0.08) : transparent;
+                                VerticalLayout {
+                                    padding: 8px;
+                                    spacing: 6px;
+                                    HorizontalLayout {
+                                        spacing: 6px;
+                                        Text {
+                                            text: T.f("num_field", "n=" + (i + 1));
+                                            font-weight: 600;
+                                            color: Theme.text;
+                                            vertical-alignment: center;
+                                            horizontal-stretch: 1;
+                                        }
+                                        Button {
+                                            text: root.num-place-index == i ? T.t("num_placing") : T.t("num_place");
+                                            primary: root.num-place-index == i;
+                                            clicked => { root.num-place-index = root.num-place-index == i ? -1 : i; }
+                                        }
+                                        if root.num-fields.length > 1: IconButton {
+                                            icon: @image-url("icons/trash-2.svg");
+                                            tip: T.t("pe_del");
+                                            clicked => { root.num-field-remove(i); }
+                                        }
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 6px;
+                                        NumField {
+                                            value: f.x;
+                                            maximum: 1000;
+                                            step: 0.5;
+                                            edited(v) => { root.num-field-edit(i, "x", v); }
+                                        }
+                                        NumField {
+                                            value: f.y;
+                                            maximum: 1000;
+                                            step: 0.5;
+                                            edited(v) => { root.num-field-edit(i, "y", v); }
+                                        }
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 6px;
+                                        NumField {
+                                            value: f.size;
+                                            minimum: 4;
+                                            maximum: 72;
+                                            step: 0.5;
+                                            suffix: " pt";
+                                            edited(v) => { root.num-field-edit(i, "size", v); }
+                                        }
+                                        ComboBox {
+                                            model: ["0°", "90°"];
+                                            current-index: f.rot;
+                                            selected => { root.num-field-edit(i, "rot", self.current-index); }
+                                        }
+                                    }
+                                    ComboBox {
+                                        model: [T.t("num_black"), T.t("num_white"), T.t("num_cmyk"), T.t("num_spot")];
+                                        current-index: f.color;
+                                        selected => { root.num-field-edit(i, "color", self.current-index); }
+                                    }
+                                    if f.color == 2: HorizontalLayout {
+                                        spacing: 4px;
+                                        for ch[k] in [f.c, f.m, f.yy, f.k]: NumField {
+                                            value: ch;
+                                            maximum: 100;
+                                            step: 5;
+                                            decimals: 0;
+                                            suffix: "";
+                                            edited(v) => { root.num-field-edit(i, ["c", "m", "yy", "k"][k], v); }
+                                        }
+                                    }
+                                }
+                            }
                             HorizontalLayout {
-                                spacing: 6px;
-                                NumField {
-                                    value <=> root.form.num-x;
-                                    maximum: 1000;
-                                    step: 0.5;
-                                    edited => { root.changed(); }
+                                spacing: 8px;
+                                Button {
+                                    text: T.t("num_add");
+                                    icon: @image-url("icons/plus.svg");
+                                    clicked => { root.num-field-add(); }
                                 }
-                                NumField {
-                                    value <=> root.form.num-y;
-                                    maximum: 1000;
-                                    step: 0.5;
-                                    edited => { root.changed(); }
-                                }
-                            }
-                            Row {
-                                label: T.t("num_size");
-                                NumField {
-                                    value <=> root.form.num-size;
-                                    minimum: 4;
-                                    maximum: 72;
-                                    step: 0.5;
-                                    suffix: " pt";
-                                    edited => { root.changed(); }
-                                }
-                            }
-                            Row {
-                                label: T.t("num_rot");
-                                ComboBox {
-                                    model: ["0°", "90°"];
-                                    current-index <=> root.form.num-rot;
-                                    selected => { root.changed(); }
-                                }
-                            }
-                            Row {
-                                label: T.t("num_color");
-                                ComboBox {
-                                    model: [T.t("num_black"), T.t("num_spot")];
-                                    current-index <=> root.form.num-color;
-                                    selected => { root.changed(); }
-                                }
-                            }
-                            CheckBox {
-                                text: T.t("num_pos2");
-                                checked <=> root.form.num2;
-                                toggled => { root.changed(); }
-                            }
-                            if root.form.num2: HorizontalLayout {
-                                spacing: 6px;
-                                NumField {
-                                    value <=> root.form.num2-x;
-                                    maximum: 1000;
-                                    step: 0.5;
-                                    edited => { root.changed(); }
-                                }
-                                NumField {
-                                    value <=> root.form.num2-y;
-                                    maximum: 1000;
-                                    step: 0.5;
-                                    edited => { root.changed(); }
+                                Text {
+                                    text: T.t("num_add_hint");
+                                    color: Theme.text-faint;
+                                    font-size: 11px;
+                                    vertical-alignment: center;
                                 }
                             }
                             Hint { text: T.t("num_tip"); }

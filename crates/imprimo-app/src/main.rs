@@ -458,6 +458,9 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
     on!(on_show_best_sheet, |ui, a| a.best_sheet(&ui));
+    on!(on_num_field_edit, |ui, a, i: i32, key: slint::SharedString, v: f32| a.num_field_edit(&ui, i.max(0) as usize, &key, v as f64));
+    on!(on_num_field_add, |ui, a| a.num_field_add(&ui));
+    on!(on_num_field_remove, |ui, a, i: i32| a.num_field_remove(&ui, i.max(0) as usize));
     on!(on_save_calibration, |ui, a| {
         let s = a.read_settings(&ui);
         let (sw, sh) = a.plan.as_ref().map(|p| (p.sheet_w, p.sheet_h)).unwrap_or((imprimo_core::geom::mm(s.sheet_w), imprimo_core::geom::mm(s.sheet_h)));

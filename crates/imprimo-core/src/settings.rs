@@ -58,6 +58,8 @@ pub struct Settings {
     pub num2: bool,         // a second number (stub)
     pub num2_x: f64,
     pub num2_y: f64,
+    /// The numbers on a piece, each with its own look (replaces num_x … num2_y when set)
+    pub num_fields: Vec<NumberField>,
     pub slug: bool,
     pub creep: f64,
     pub blanks: String, // end | before_back
@@ -79,6 +81,39 @@ pub struct Settings {
     pub milling: f64,
     pub collation_marks: bool,
     pub export_dummy: bool,
+}
+
+/// One number on the piece: position (mm from the top-left corner), size, turn, color.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct NumberField {
+    pub x: f64,
+    pub y: f64,
+    pub size: f64,
+    pub rot: i64,      // 0 | 90
+    pub color: String, // black | white | cmyk | spot
+    pub cmyk: [f64; 4], // 0–100 for "cmyk"
+}
+
+impl Default for NumberField {
+    fn default() -> Self {
+        NumberField { x: 5.0, y: 5.0, size: 10.0, rot: 0, color: "black".into(), cmyk: [0.0, 100.0, 100.0, 10.0] }
+    }
+}
+
+impl Settings {
+    /// The numbers to print: the list, or the older single settings (main number + stub).
+    pub fn number_fields(&self) -> Vec<NumberField> {
+        if !self.num_fields.is_empty() {
+            return self.num_fields.clone();
+        }
+        let one = |x: f64, y: f64| NumberField { x, y, size: self.num_size, rot: self.num_rot, color: self.num_color.clone(), ..Default::default() };
+        let mut v = vec![one(self.num_x, self.num_y)];
+        if self.num2 {
+            v.push(one(self.num2_x, self.num2_y));
+        }
+        v
+    }
 }
 
 impl Default for Settings {
@@ -122,6 +157,7 @@ impl Default for Settings {
             num2: false,
             num2_x: 5.0,
             num2_y: 20.0,
+            num_fields: vec![],
             slug: true,
             creep: 0.0,
             blanks: "end".into(),

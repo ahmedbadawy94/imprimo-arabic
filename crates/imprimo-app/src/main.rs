@@ -538,6 +538,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let _ = &ui;
         a.store.set("tips_done", true);
     });
+    ui.global::<ShortcutsDlg>().set_mod(if cfg!(target_os = "macos") { "⌘".into() } else { "Ctrl".into() });
     {
         let w = ui.as_weak();
         ui.global::<SaveDlg>().on_confirm(move || {
@@ -768,6 +769,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 "piece" => {
                     with_app(|a| a.debug_piece(&ui));
                 }
+                "keys" => ui.global::<ShortcutsDlg>().set_open(true),
                 "save" => {
                     with_app(|a| a.save(&ui));
                 }

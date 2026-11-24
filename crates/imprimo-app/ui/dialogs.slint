@@ -1955,3 +1955,102 @@ export component SavePanel inherits Modal {
         }
     }
 }
+
+// Keyboard shortcuts (? key, Help menu). `mod` is ⌘ on macOS, Ctrl elsewhere.
+export struct Shortcut {
+    keys: string,
+    text: string,
+    head: bool,
+}
+
+export global ShortcutsDlg {
+    in-out property <bool> open;
+    in-out property <string> mod: "Ctrl";
+}
+
+export component ShortcutsPanel inherits Modal {
+    property <string> m: ShortcutsDlg.mod;
+    property <[Shortcut]> left: [
+        { text: T.t("sc_file"), head: true },
+        { keys: m + " O", text: T.t("sc_open") },
+        { keys: m + " ⇧ O", text: T.t("proj_open") },
+        { keys: m + " S", text: T.t("proj_save") },
+        { keys: m + " ⇧ S", text: T.t("proj_save_as") },
+        { keys: m + " E", text: T.t("sc_save_pdf") },
+        { text: T.t("sc_edit"), head: true },
+        { keys: m + " Z", text: T.t("sc_undo") },
+        { keys: m + " ⇧ Z", text: T.t("sc_redo") },
+        { text: T.t("sc_pages"), head: true },
+        { keys: T.t("sc_click"), text: T.t("sc_select") },
+        { keys: "⇧ " + T.t("sc_click"), text: T.t("sc_range") },
+        { keys: m + " " + T.t("sc_click"), text: T.t("sc_toggle") },
+        { keys: T.t("sc_drag"), text: T.t("sc_move") },
+    ];
+    property <[Shortcut]> right: [
+        { text: T.t("sc_view"), head: true },
+        { keys: "← →", text: T.t("sc_prev_next") },
+        { keys: m + " +", text: T.t("zoom_in") },
+        { keys: m + " −", text: T.t("zoom_out") },
+        { keys: m + " 0", text: T.t("zoom_fit") },
+        { keys: m + " 1", text: T.t("zoom_100") },
+        { keys: m + " " + T.t("sc_wheel"), text: T.t("sc_zoom_wheel") },
+        { keys: T.t("sc_dblclick"), text: T.t("sc_double") },
+        { text: T.t("sc_tools"), head: true },
+        { keys: "V", text: T.t("tb_pointer") },
+        { keys: "H", text: T.t("tb_hand") },
+        { keys: T.t("sc_space"), text: T.t("sc_space_text") },
+        { keys: T.t("sc_middle"), text: T.t("sc_middle_text") },
+        { keys: "Esc", text: T.t("sc_escape") },
+        { keys: "?", text: T.t("sc_this") },
+    ];
+    title: T.t("sc_title");
+    card-width: 720px;
+    close => { ShortcutsDlg.open = false; }
+    VerticalLayout {
+        padding: 16px;
+        padding-top: 4px;
+        spacing: 10px;
+        HorizontalLayout {
+            spacing: 28px;
+            for col in [root.left, root.right]: VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: start;
+                spacing: 3px;
+                for sc in col: HorizontalLayout {
+                    spacing: 10px;
+                    padding-top: sc.head ? 8px : 0px;
+                    if sc.head: Text {
+                        text: sc.text;
+                        color: Theme.text;
+                        font-weight: 600;
+                    }
+                    if !sc.head: HorizontalLayout {
+                        width: 118px;
+                        alignment: start;
+                        Rectangle {
+                            height: 20px;
+                            width: kt.preferred-width + 12px;
+                            border-radius: 4px;
+                            border-width: 1px;
+                            border-color: Theme.border;
+                            background: Theme.control;
+                            kt := Text {
+                                text: sc.keys;
+                                color: Theme.text;
+                                font-size: Theme.font-small;
+                            }
+                        }
+                    }
+                    if !sc.head: Text {
+                        text: sc.text;
+                        color: Theme.text-dim;
+                        vertical-alignment: center;
+                        wrap: word-wrap;
+                        horizontal-stretch: 1;
+                    }
+                }
+            }
+        }
+        Hint { text: T.t("sc_hint"); }
+    }
+}

@@ -144,6 +144,10 @@
                 title: T.t("tips_action");
                 activated => { root.tip-step = 1; }
             }
+            MenuItem {
+                title: T.t("shortcuts_action");
+                activated => { ShortcutsDlg.open = true; }
+            }
             MenuSeparator { }
             MenuItem {
                 title: T.t("about_action");

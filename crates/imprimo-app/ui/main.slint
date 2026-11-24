@@ -3,9 +3,9 @@
 import { Palette } from "std-widgets.slint";
 import { T, Tip, Theme, Icon, Hint, Label, StepHeader, Section, Row, Button, IconButton, ToolItem, ToolGroup, CheckBox, Switch, ComboBox, LineEdit, NumField, IntField, ToolBtn, Segmented, SegItem, Tabs, ScrollView, CheckItem, CheckList, IssueItem } from "widgets.slint";
 
-import { InputDlg, InputPanel, PresetsDlg, PresetsPanel, CoverDlg, CoverPanel, SpotsDlg, SpotsPanel, SpotRow, ExamplesDlg, ExamplesPanel, Lesson, AboutDlg, AboutPanel, TextDlg, TextPanel, SettingsDlg, SettingsPanel, WelcomeDlg, WelcomePanel, WizardDlg, WizardPanel, FoldDlg, FoldPanel, SigFoldDlg, SigFoldPanel, SigInfo, HotDlg, HotPanel, BatchDlg, BatchPanel, BatchRow, SheetDlg, SheetPanel, SheetRow, SaveDlg, SavePanel } from "dialogs.slint";
+import { InputDlg, InputPanel, PresetsDlg, PresetsPanel, CoverDlg, CoverPanel, SpotsDlg, SpotsPanel, SpotRow, ExamplesDlg, ExamplesPanel, Lesson, AboutDlg, AboutPanel, TextDlg, TextPanel, SettingsDlg, SettingsPanel, WelcomeDlg, WelcomePanel, WizardDlg, WizardPanel, FoldDlg, FoldPanel, SigFoldDlg, SigFoldPanel, SigInfo, HotDlg, HotPanel, BatchDlg, BatchPanel, BatchRow, SheetDlg, SheetPanel, SheetRow, SaveDlg, SavePanel, ShortcutsDlg, ShortcutsPanel } from "dialogs.slint";
 
-export { SaveDlg, T, Theme, CheckItem, IssueItem, SegItem, InputDlg, PresetsDlg, CoverDlg, SpotsDlg, SpotRow, ExamplesDlg, Lesson, AboutDlg, TextDlg, SettingsDlg, WelcomeDlg, WizardDlg, FoldDlg, SigFoldDlg, SigInfo, HotDlg, BatchDlg, BatchRow, SheetDlg, SheetRow, Palette }
+export { SaveDlg, ShortcutsDlg, T, Theme, CheckItem, IssueItem, SegItem, InputDlg, PresetsDlg, CoverDlg, SpotsDlg, SpotRow, ExamplesDlg, Lesson, AboutDlg, TextDlg, SettingsDlg, WelcomeDlg, WizardDlg, FoldDlg, SigFoldDlg, SigInfo, HotDlg, BatchDlg, BatchRow, SheetDlg, SheetRow, Palette }
 
 // Every value of the panel; Rust turns it into imprimo_core::Settings.
 export struct Form {
@@ -566,6 +566,34 @@ export component AppWindow inherits Window {
             return reject;
         }
         key-pressed(e) => {
+            if e.text == "?" { ShortcutsDlg.open = true; return accept; }
+            // Cmd/Ctrl shortcuts: undo everywhere; on Windows/Linux also the menu ones
+            // (the macOS menu bar handles those itself)
+            if e.modifiers.control || e.modifiers.meta {
+                if e.text == "z" || e.text == "Z" {
+                    if e.modifiers.shift { if root.can-redo { root.redo(); } } else { if root.can-undo { root.undo(); } }
+                    return accept;
+                }
+                if e.text == "y" || e.text == "Y" {
+                    if root.can-redo { root.redo(); }
+                    return accept;
+                }
+                if root.in-window-menu {
+                    if e.text == "o" || e.text == "O" {
+                        if e.modifiers.shift { root.open-project(); } else { root.open-file(); }
+                        return accept;
+                    }
+                    if (e.text == "s" || e.text == "S") && root.file-lines.length > 0 {
+                        if e.modifiers.shift { root.save-project-as(); } else { root.save-project(); }
+                        return accept;
+                    }
+                    if (e.text == "e" || e.text == "E") && root.can-save { root.save(); return accept; }
+                    if e.text == "+" || e.text == "=" { root.zoom(1.25); return accept; }
+                    if e.text == "-" { root.zoom(0.8); return accept; }
+                    if e.text == "0" { root.zoom-fit(); return accept; }
+                    if e.text == "1" { root.zoom-actual(); return accept; }
+                }
+            }
             if e.text == Key.Escape && root.num-place-index >= 0 { root.num-place-index = -1; return accept; }
             if e.text == "v" || e.text == "V" { root.tool = 1; return accept; }
             if e.text == "h" || e.text == "H" { root.tool = 0; return accept; }
@@ -694,6 +722,7 @@ export component AppWindow inherits Window {
                     entries: [
                     { title: T.t("ex_action"), enabled: true, checked: false, separator: false },
                     { title: T.t("tips_action"), enabled: true, checked: false, separator: false },
+                    { title: T.t("shortcuts_action"), enabled: true, checked: false, separator: false },
                     { title: "", enabled: false, checked: false, separator: true },
                     { title: T.t("about_action"), enabled: true, checked: false, separator: false },
                     { title: T.t("about_show_license") + "…", enabled: true, checked: false, separator: false },
@@ -705,12 +734,13 @@ export component AppWindow inherits Window {
                     activated(i) => {
                         if i == 0 { root.examples(); }
                         else if i == 1 { root.tip-step = 1; }
-                        else if i == 3 { root.show-about(); }
-                        else if i == 4 { root.license(); }
-                        else if i == 5 { root.check-updates(); }
-                        else if i == 6 { root.report(); }
-                        else if i == 7 { root.github(); }
-                        else if i == 8 { root.support(); }
+                        else if i == 2 { ShortcutsDlg.open = true; }
+                        else if i == 4 { root.show-about(); }
+                        else if i == 5 { root.license(); }
+                        else if i == 6 { root.check-updates(); }
+                        else if i == 7 { root.report(); }
+                        else if i == 8 { root.github(); }
+                        else if i == 9 { root.support(); }
                     }
                 }
                 }
@@ -3131,6 +3161,7 @@ export component AppWindow inherits Window {
         page(i) => { root.page-clicked(i); }
         settings => { root.tab = 2; }
     }
+    if ShortcutsDlg.open: ShortcutsPanel { x: 0; y: 0; width: root.width; height: root.height; }
     if ExamplesDlg.open: ExamplesPanel { x: 0; y: 0; width: root.width; height: root.height; }
     if AboutDlg.open: AboutPanel { x: 0; y: 0; width: root.width; height: root.height; }
     if TextDlg.open: TextPanel { x: 0; y: 0; width: root.width; height: root.height; }

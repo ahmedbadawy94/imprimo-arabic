@@ -1,7 +1,7 @@
 // Imprimo main window: panel with the steps on the left, preview on the right.
 
 import { Palette } from "std-widgets.slint";
-import { T, Tip, Theme, Icon, Hint, Label, StepHeader, Section, Row, Button, IconButton, ToolItem, ToolGroup, CheckBox, Switch, ComboBox, LineEdit, NumField, IntField, ToolBtn, Segmented, SegItem, Tabs, ScrollView, CheckItem, CheckList, IssueItem } from "widgets.slint";
+import { T, Tip, Theme, Icon, Hint, Label, StepHeader, Section, Row, Button, IconButton, ToolItem, ToolGroup, ToolBoxButton, CheckBox, Switch, ComboBox, LineEdit, NumField, IntField, ToolBtn, Segmented, SegItem, Tabs, ScrollView, CheckItem, CheckList, IssueItem } from "widgets.slint";
 
 import { InputDlg, InputPanel, PresetsDlg, PresetsPanel, CoverDlg, CoverPanel, SpotsDlg, SpotsPanel, SpotRow, ExamplesDlg, ExamplesPanel, Lesson, AboutDlg, AboutPanel, TextDlg, TextPanel, SettingsDlg, SettingsPanel, WelcomeDlg, WelcomePanel, WizardDlg, WizardPanel, FoldDlg, FoldPanel, SigFoldDlg, SigFoldPanel, SigInfo, HotDlg, HotPanel, BatchDlg, BatchPanel, BatchRow, SheetDlg, SheetPanel, SheetRow, SaveDlg, SavePanel, ShortcutsDlg, ShortcutsPanel } from "dialogs.slint";
 
@@ -386,6 +386,9 @@ export component AppWindow inherits Window {
     in property <length> measure-x2;
     in property <length> measure-y2;
     in property <string> measure-label;
+    callback view-zoom-tool(int, length, length, bool);   // 0 press, 1 drag, 2 release; Alt
+    in property <bool> zoom-rect-on;
+    in property <Box4> zoom-rect;
     // pieces of the selected pages, the piece under the cursor and its label
     in property <[Box4]> piece-marks;
     in property <Box4> piece-hover;
@@ -621,6 +624,8 @@ export component AppWindow inherits Window {
             if e.text == Key.Escape && root.measure-on { root.view-measure(3, 0, 0); return accept; }
             if e.text == "v" || e.text == "V" { root.tool = 1; return accept; }
             if e.text == "h" || e.text == "H" { root.tool = 0; return accept; }
+            if e.text == "m" || e.text == "M" { root.tool = 2; return accept; }
+            if e.text == "z" || e.text == "Z" { root.tool = 3; return accept; }
             if e.text == " " { root.space-hand = true; return accept; }
             if e.text == Key.LeftArrow { root.step(-1); return accept; }
             if e.text == Key.RightArrow { root.step(1); return accept; }
@@ -1188,31 +1193,6 @@ export component AppWindow inherits Window {
                                     clicked => { root.view-mode(true); }
                                 }
                             }
-                            // tools: the pointer moves things on the sheet, the hand moves the sheet
-                            tg-tool := ToolGroup {
-                                caption: T.t("tb_tool");
-                                show-caption: root.tool-labels;
-                                ToolItem {
-                                    icon: @image-url("icons/mouse-pointer-2.svg");
-                                    text: T.t("tb_pointer");
-                                    key: root.width >= 1560px ? "V" : "";
-                                    show-text: root.tool-labels;
-                                    tip: T.t("tool_pointer");
-                                    checked: root.tool == 1 && !root.space-hand;
-                                    enabled: !root.overview-mode;
-                                    clicked => { root.tool = 1; }
-                                }
-                                ToolItem {
-                                    icon: @image-url("icons/hand.svg");
-                                    text: T.t("tb_hand");
-                                    key: root.width >= 1560px ? "H" : "";
-                                    show-text: root.tool-labels;
-                                    tip: T.t("tool_hand");
-                                    checked: root.tool == 0 || root.space-hand;
-                                    enabled: !root.overview-mode;
-                                    clicked => { root.tool = 0; }
-                                }
-                            }
                             tg-check := ToolGroup {
                                 caption: T.t("tb_check");
                                 show-caption: root.tool-labels;
@@ -1346,6 +1326,37 @@ export component AppWindow inherits Window {
                 }
                 HorizontalLayout {
                     vertical-stretch: 1;
+                    // ------------------------------------------------------------ tools
+                    // what the mouse does on the sheet (like the tools panel in Affinity / Adobe)
+                    toolbox := Rectangle {
+                        width: 44px;
+                        background: Theme.panel;
+                        VerticalLayout {
+                            padding-top: 8px;
+                            spacing: 4px;
+                            alignment: start;
+                            for tb[i] in [
+                                { icon: @image-url("icons/mouse-pointer-2.svg"), tip: T.t("tool_pointer"), tool: 1 },
+                                { icon: @image-url("icons/hand.svg"), tip: T.t("tool_hand"), tool: 0 },
+                                { icon: @image-url("icons/ruler.svg"), tip: T.t("tool_measure"), tool: 2 },
+                                { icon: @image-url("icons/zoom-in.svg"), tip: T.t("tool_zoom"), tool: 3 },
+                            ]: HorizontalLayout {
+                                alignment: center;
+                                ToolBoxButton {
+                                    icon: tb.icon;
+                                    tip: tb.tip;
+                                    checked: root.space-hand ? tb.tool == 0 : root.tool == tb.tool;
+                                    enabled: !root.overview-mode;
+                                    clicked => { root.tool = tb.tool; }
+                                }
+                            }
+                        }
+                        Rectangle {
+                            x: parent.width - 1px;
+                            width: 1px;
+                            background: Theme.divider;
+                        }
+                    }
                     // vertical ruler
                     if !root.overview-mode: Rectangle {
                         width: 20px;
@@ -1442,6 +1453,16 @@ export component AppWindow inherits Window {
                                 font-size: 11px;
                             }
                         }
+                        // Zoom tool: the area being dragged
+                        if !root.overview-mode && root.zoom-rect-on: Rectangle {
+                            x: root.zoom-rect.x;
+                            y: root.zoom-rect.y;
+                            width: root.zoom-rect.w;
+                            height: root.zoom-rect.h;
+                            background: Theme.accent.with-alpha(0.1);
+                            border-width: 1px;
+                            border-color: Theme.accent;
+                        }
                         // measuring line
                         if !root.overview-mode && root.measure-on: Path {
                             x: 0;
@@ -1481,32 +1502,43 @@ export component AppWindow inherits Window {
                         }
                         if !root.overview-mode: TouchArea {
                             mouse-cursor: root.num-place-index >= 0 ? crosshair
-                                : (root.tool == 1 && !root.space-hand) ? (self.pressed ? move : default)
+                                : root.space-hand ? (self.pressed ? grabbing : grab)
+                                : root.tool == 1 ? (self.pressed ? move : default)
+                                : root.tool == 2 ? crosshair
+                                : root.tool == 3 ? default
                                 : self.pressed ? grabbing : grab;
-                            // Shift + drag measures; a plain press clears the measurement
-                            property <bool> measuring;
+                            // Measure tool or Shift + drag measures; the Zoom tool zooms (Alt = out,
+                            // drag = to the area); a plain press elsewhere clears the measurement
+                            property <int> mode;   // 0 normal, 1 measuring, 2 zooming
                             pointer-event(e) => {
                                 if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
                                     fs.focus();
-                                    if e.modifiers.shift {
-                                        self.measuring = true;
+                                    if e.modifiers.shift || (root.tool == 2 && !root.space-hand) {
+                                        self.mode = 1;
                                         root.view-measure(0, self.mouse-x, self.mouse-y);
+                                    } else if root.tool == 3 && !root.space-hand {
+                                        self.mode = 2;
+                                        root.view-zoom-tool(0, self.mouse-x, self.mouse-y, e.modifiers.alt);
                                     } else {
+                                        self.mode = 0;
                                         if root.measure-on { root.view-measure(3, 0, 0); }
                                         root.view-pointer(0, self.mouse-x, self.mouse-y);
                                     }
                                 } else if e.kind == PointerEventKind.up {
-                                    if self.measuring {
-                                        self.measuring = false;
+                                    if self.mode == 1 {
                                         root.view-measure(2, self.mouse-x, self.mouse-y);
+                                    } else if self.mode == 2 {
+                                        root.view-zoom-tool(2, self.mouse-x, self.mouse-y, e.modifiers.alt);
                                     } else {
                                         root.view-pointer(2, self.mouse-x, self.mouse-y);
                                     }
+                                    self.mode = 0;
                                 }
                             }
                             moved => {
                                 if self.pressed {
-                                    if self.measuring { root.view-measure(1, self.mouse-x, self.mouse-y); }
+                                    if self.mode == 1 { root.view-measure(1, self.mouse-x, self.mouse-y); }
+                                    else if self.mode == 2 { root.view-zoom-tool(1, self.mouse-x, self.mouse-y, false); }
                                     else { root.view-pointer(1, self.mouse-x, self.mouse-y); }
                                 }
                             }
@@ -3269,20 +3301,22 @@ export component AppWindow inherits Window {
     if SpotsDlg.open: SpotsPanel { x: 0; y: 0; width: root.width; height: root.height; }
     // first-start tips next to the tool groups and the save button
     if root.tip-step > 0: Rectangle {
-        property <length> ax: root.tip-step == 1 ? tg-tool.absolute-position.x + 20px
-            : root.tip-step == 2 ? tg-check.absolute-position.x + 20px
+        // tip 1 to the right of the tools panel (arrow on the left), 2 under Check, 3 above Save
+        property <bool> side: root.tip-step == 1;
+        property <length> ax: root.tip-step == 2 ? tg-check.absolute-position.x + 20px
             : save-btn.absolute-position.x + save-btn.width - 30px;
         property <bool> above: root.tip-step == 3;
-        x: max(8px, min(self.ax - 26px, root.width - self.width - 8px));
-        y: self.above ? save-btn.absolute-position.y - self.height - 12px
-            : root.tip-step == 1 ? tg-tool.absolute-position.y + tg-tool.height + 12px
+        x: self.side ? toolbox.absolute-position.x + toolbox.width + 12px
+            : max(8px, min(self.ax - 26px, root.width - self.width - 8px));
+        y: self.side ? toolbox.absolute-position.y + 6px
+            : self.above ? save-btn.absolute-position.y - self.height - 12px
             : tg-check.absolute-position.y + tg-check.height + 12px;
         width: 290px;
         height: tipcol.preferred-height;
         // the arrow: a rotated square behind the card edge
         Rectangle {
-            x: parent.ax - parent.x - 7px;
-            y: parent.above ? parent.height - 8px : -7px;
+            x: parent.side ? -7px : parent.ax - parent.x - 7px;
+            y: parent.side ? 14px : parent.above ? parent.height - 8px : -7px;
             width: 14px;
             height: 14px;
             background: Theme.panel;
@@ -3450,7 +3484,7 @@ export component AppWindow inherits Window {
         triggered => { Tip.text = Tip.pending; }
     }
     if Tip.text != "": Rectangle {
-        x: clamp(Tip.x - (tipl.preferred-width + 16px) / 2, 4px, root.width - tipl.preferred-width - 20px);
+        x: Tip.right ? Tip.x : clamp(Tip.x - (tipl.preferred-width + 16px) / 2, 4px, root.width - tipl.preferred-width - 20px);
         y: Tip.y;
         width: tipl.preferred-width + 16px;
         height: 24px;

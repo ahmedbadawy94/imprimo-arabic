@@ -290,6 +290,7 @@ fn main() -> Result<(), slint::PlatformError> {
     on!(on_step, |ui, a, d: i32| a.step(&ui, d));
     on!(on_side_face, |ui, a, back: bool| a.side_face(&ui, back));
     on!(on_run_changed, |ui, a| a.run_changed(&ui));
+    on!(on_view_zoom_tool, |ui, a, kind: i32, x: f32, y: f32, alt: bool| a.zoom_tool(&ui, kind, x as f64, y as f64, alt));
     on!(on_view_measure, |ui, a, kind: i32, x: f32, y: f32| a.measure(&ui, kind, x as f64, y as f64));
     on!(on_zoom, |ui, a, f: f32| a.zoom_by(&ui, f as f64, None));
     on!(on_zoom_fit, |ui, a| a.zoom_fit(&ui));
@@ -666,7 +667,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 use winit::keyboard::{Key, NamedKey};
                 let tool_key = match &event.logical_key {
                     Key::Named(NamedKey::Space) => true,
-                    Key::Character(c) => matches!(c.as_str(), "v" | "V" | "h" | "H"),
+                    Key::Character(c) => matches!(c.as_str(), "v" | "V" | "h" | "H" | "m" | "M" | "z" | "Z"),
                     _ => false,
                 };
                 if tool_key && in_view(cursor.get()).is_some() {
@@ -676,10 +677,15 @@ fn main() -> Result<(), slint::PlatformError> {
                         use winit::window::CursorIcon;
                         let icon = if ui.get_num_place_index() >= 0 {
                             CursorIcon::Crosshair
-                        } else if ui.get_tool() == 1 && !ui.get_space_hand() {
-                            CursorIcon::Default
-                        } else {
+                        } else if ui.get_space_hand() {
                             CursorIcon::Grab
+                        } else {
+                            match ui.get_tool() {
+                                1 => CursorIcon::Default,
+                                2 => CursorIcon::Crosshair,
+                                3 => CursorIcon::ZoomIn,
+                                _ => CursorIcon::Grab,
+                            }
                         };
                         ui.window().with_winit_window(|win| win.set_cursor(icon));
                     });

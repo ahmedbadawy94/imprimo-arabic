@@ -95,6 +95,7 @@ pub struct View {
     drag: Option<(f64, f64, f64, f64)>, // start x, y, cx, cy
     num_drag: Option<(usize, usize, f64, f64)>, // item, number field, pointer − anchor (card pt)
     measure: Option<([f64; 2], [f64; 2])>,      // Shift + drag: from, to (sheet pt)
+    zoom_from: Option<(f64, f64)>,               // Zoom tool: press point (view px)
 }
 
 pub struct App {
@@ -202,7 +203,7 @@ impl App {
             crease_key: None,
             plan: None,
             side_idx: 0,
-            view: View { zoom: 1.0, cx: 0.0, cy: 0.0, fit: true, drag: None, num_drag: None, measure: None },
+            view: View { zoom: 1.0, cx: 0.0, cy: 0.0, fit: true, drag: None, num_drag: None, measure: None, zoom_from: None },
             overview: false,
             thumbs: vec![],
             sent: vec![],
@@ -2941,11 +2942,45 @@ impl App {
             0 => self.view.measure = Some(([sx, sy], [sx, sy])),
             _ => {
                 if let Some((a, _)) = self.view.measure {
-                    self.view.measure = Some((a, [sx, sy]));
+                    // a click without a drag measures nothing
+                    self.view.measure = if kind == 2 && (a[0] - sx).abs() < 1e-6 && (a[1] - sy).abs() < 1e-6 { None } else { Some((a, [sx, sy])) };
                 }
             }
         }
         self.show_measure(ui, &m, dpr);
+    }
+
+    /// Zoom tool: a click zooms in at the point (Alt: out), a drag zooms to the area.
+    pub fn zoom_tool(&mut self, ui: &AppWindow, kind: i32, x: f64, y: f64, alt: bool) {
+        match kind {
+            0 => self.view.zoom_from = Some((x, y)),
+            1 => {
+                if let Some((x0, y0)) = self.view.zoom_from {
+                    ui.set_zoom_rect(crate::Box4 { x: x0.min(x) as f32, y: y0.min(y) as f32, w: (x - x0).abs() as f32, h: (y - y0).abs() as f32 });
+                    ui.set_zoom_rect_on((x - x0).abs() > 4.0 || (y - y0).abs() > 4.0);
+                }
+            }
+            _ => {
+                ui.set_zoom_rect_on(false);
+                let Some((x0, y0)) = self.view.zoom_from.take() else { return };
+                let (w, h) = ((x - x0).abs(), (y - y0).abs());
+                if w > 4.0 && h > 4.0 && !alt {
+                    // the area fills the view: zoom by the smaller ratio around its middle
+                    let (vw, vh) = (ui.get_view_w() as f64, ui.get_view_h() as f64);
+                    let f = (vw / w).min(vh / h);
+                    let (cx, cy) = ((x0 + x) / 2.0, (y0 + y) / 2.0);
+                    // first move the area's middle to the view's middle, then zoom there
+                    let _ = self.s2w(ui, ui.window().scale_factor() as f64); // cx, cy of a fitted view
+                    let s = self.scale(ui);
+                    self.view.fit = false;
+                    self.view.cx += (cx - vw / 2.0) / s;
+                    self.view.cy -= (cy - vh / 2.0) / s;
+                    self.zoom_by(ui, f, Some((vw / 2.0, vh / 2.0)));
+                } else {
+                    self.zoom_by(ui, if alt { 0.5 } else { 2.0 }, Some((x0, y0)));
+                }
+            }
+        }
     }
 
     fn show_measure(&self, ui: &AppWindow, m: &Matrix, dpr: f64) {

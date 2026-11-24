@@ -3026,9 +3026,54 @@ impl App {
             "m" => f.cmyk[1] = v.clamp(0.0, 100.0),
             "yy" => f.cmyk[2] = v.clamp(0.0, 100.0),
             "k" => f.cmyk[3] = v.clamp(0.0, 100.0),
-            "halign" => f.halign = (v as i64).clamp(0, 2),
-            "valign" => f.valign = (v as i64).clamp(0, 2),
             _ => return,
+        }
+        self.show_num_fields(ui);
+        self.changed(ui);
+    }
+
+    /// The number's box on the piece (card points: x0, y0, x1, y1) and the piece size,
+    /// measured on the first numbered piece of the current side.
+    fn num_box(&self, ui: &AppWindow, f: &imprimo_core::settings::NumberField) -> Option<([f64; 4], f64, f64)> {
+        let s = self.read_settings(ui);
+        let p = self.plan.as_ref()?;
+        let it = p.sides.iter().flat_map(|sd| sd.items.iter()).find(|it| it.no.is_some())?;
+        let size = f.size.max(4.0);
+        let w = imprimo_core::fonts::text_width(&imprimo_core::render::format_number(&s.num_format, s.num_start), size);
+        let m = f.text_matrix(w, it.h);
+        let pts = [(0.0, 0.0), (w, 0.0), (0.0, size * 0.72), (w, size * 0.72)].map(|(u, v)| (m[0] * u + m[2] * v + m[4], m[1] * u + m[3] * v + m[5]));
+        let xs = pts.map(|q| q.0);
+        let ys = pts.map(|q| q.1);
+        let b = [
+            xs.iter().cloned().fold(f64::INFINITY, f64::min),
+            ys.iter().cloned().fold(f64::INFINITY, f64::min),
+            xs.iter().cloned().fold(f64::NEG_INFINITY, f64::max),
+            ys.iter().cloned().fold(f64::NEG_INFINITY, f64::max),
+        ];
+        Some((b, it.w, it.h))
+    }
+
+    /// Align buttons: the number to the left / middle / right, top / middle / bottom of the
+    /// piece (3 mm from the trim at the edges).
+    pub fn num_field_align(&mut self, ui: &AppWindow, i: usize, how: i32) {
+        let Some(f) = self.num_fields.get(i).cloned() else { return };
+        let Some((b, pw, ph)) = self.num_box(ui, &f) else { return };
+        let inset = mm(3.0);
+        let (bw, bh) = (b[2] - b[0], b[3] - b[1]);
+        let (mut dx, mut dy) = (0.0, 0.0);
+        match how {
+            0 => dx = inset - b[0],
+            1 => dx = (pw - bw) / 2.0 - b[0],
+            2 => dx = pw - inset - b[2],
+            3 => dy = ph - inset - b[3],
+            4 => dy = (ph - bh) / 2.0 - b[1],
+            5 => dy = inset - b[1],
+            _ => return,
+        }
+        let r = |v: f64| (v * 10.0).round() / 10.0;
+        if let Some(f) = self.num_fields.get_mut(i) {
+            f.x = r(f.x + to_mm(dx));
+            f.y = r(f.y - to_mm(dy));
         }
         self.show_num_fields(ui);
         self.changed(ui);
@@ -3064,10 +3109,15 @@ impl App {
             if cx < 0.0 || cy < 0.0 || cx > it.w || cy > it.h {
                 continue;
             }
-            let Some(f) = self.num_fields.get_mut(idx) else { return false };
-            // the click is the alignment point (e.g. the middle of the stub with ⊕ ⊕)
-            f.x = ((to_mm(cx) * 2.0).round() / 2.0).max(0.0);
-            f.y = ((to_mm(it.h - cy) * 2.0).round() / 2.0).max(0.0);
+            let Some(f) = self.num_fields.get(idx).cloned() else { return false };
+            // the click becomes the middle of the number
+            let Some((b, _, _)) = self.num_box(ui, &f) else { return false };
+            let (mx, my) = ((b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0);
+            let r = |v: f64| (v * 10.0).round() / 10.0;
+            if let Some(f) = self.num_fields.get_mut(idx) {
+                f.x = r(f.x + to_mm(cx - mx));
+                f.y = r(f.y - to_mm(cy - my));
+            }
             ui.set_num_place_index(-1);
             self.show_num_fields(ui);
             self.changed(ui);

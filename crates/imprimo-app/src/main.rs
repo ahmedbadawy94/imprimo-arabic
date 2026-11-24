@@ -460,6 +460,7 @@ fn main() -> Result<(), slint::PlatformError> {
     on!(on_show_best_sheet, |ui, a| a.best_sheet(&ui));
     on!(on_num_field_edit, |ui, a, i: i32, key: slint::SharedString, v: f32| a.num_field_edit(&ui, i.max(0) as usize, &key, v as f64));
     on!(on_num_field_add, |ui, a| a.num_field_add(&ui));
+    on!(on_num_field_align, |ui, a, i: i32, how: i32| a.num_field_align(&ui, i.max(0) as usize, how));
     on!(on_num_field_remove, |ui, a, i: i32| a.num_field_remove(&ui, i.max(0) as usize));
     on!(on_save_calibration, |ui, a| {
         let s = a.read_settings(&ui);
@@ -730,6 +731,17 @@ fn main() -> Result<(), slint::PlatformError> {
                 "settings" => ui.global::<SettingsDlg>().set_open(true),
                 "welcome" => ui.global::<WelcomeDlg>().set_open(true),
                 "hot" => ui.global::<HotDlg>().set_open(true),
+                // IMPRIMO_DEBUG_ALIGN="0:1,0:4": number 0 to the middle across, then up/down
+                "align" => {
+                    let spec = std::env::var("IMPRIMO_DEBUG_ALIGN").unwrap_or_default();
+                    with_app(|a| {
+                        for p in spec.split(',') {
+                            if let Some((i, h)) = p.split_once(':') {
+                                a.num_field_align(&ui, i.parse().unwrap_or(0), h.parse().unwrap_or(0));
+                            }
+                        }
+                    });
+                }
                 // IMPRIMO_DEBUG_PROJECT=/path/x.imprimo: save the current job as a project
                 "saveproject" => {
                     if let Ok(p) = std::env::var("IMPRIMO_DEBUG_PROJECT") {

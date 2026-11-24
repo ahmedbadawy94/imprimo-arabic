@@ -415,6 +415,7 @@ export component AppWindow inherits Window {
     in-out property <bool> space-hand;      // Space held: the hand for a moment
     callback num-field-edit(int, string, float);
     callback num-field-add();
+    callback num-field-align(int, int);
     callback num-field-remove(int);
     in-out property <bool> wizard-at-start: true;
     callback wizard-at-start-changed(bool);
@@ -2060,21 +2061,20 @@ export component AppWindow inherits Window {
                                             selected => { root.num-field-edit(i, "rot", self.current-index); }
                                         }
                                     }
-                                    // alignment around the point, like Align in a drawing program
+                                    // align to the piece, like Align in a drawing program
                                     HorizontalLayout {
                                         spacing: 2px;
                                         for a[ai] in [
-                                            { icon: @image-url("icons/align-start-vertical.svg"), tip: T.t("num_al_l"), key: "halign", v: 0 },
-                                            { icon: @image-url("icons/align-center-vertical.svg"), tip: T.t("num_al_c"), key: "halign", v: 1 },
-                                            { icon: @image-url("icons/align-end-vertical.svg"), tip: T.t("num_al_r"), key: "halign", v: 2 },
-                                            { icon: @image-url("icons/align-start-horizontal.svg"), tip: T.t("num_al_t"), key: "valign", v: 0 },
-                                            { icon: @image-url("icons/align-center-horizontal.svg"), tip: T.t("num_al_m"), key: "valign", v: 1 },
-                                            { icon: @image-url("icons/align-end-horizontal.svg"), tip: T.t("num_al_b"), key: "valign", v: 2 },
+                                            { icon: @image-url("icons/align-start-vertical.svg"), tip: T.t("num_al_l") },
+                                            { icon: @image-url("icons/align-center-vertical.svg"), tip: T.t("num_al_c") },
+                                            { icon: @image-url("icons/align-end-vertical.svg"), tip: T.t("num_al_r") },
+                                            { icon: @image-url("icons/align-start-horizontal.svg"), tip: T.t("num_al_t") },
+                                            { icon: @image-url("icons/align-center-horizontal.svg"), tip: T.t("num_al_m") },
+                                            { icon: @image-url("icons/align-end-horizontal.svg"), tip: T.t("num_al_b") },
                                         ]: IconButton {
                                             icon: a.icon;
                                             tip: a.tip;
-                                            checked: a.key == "halign" ? f.halign == a.v : f.valign == a.v;
-                                            clicked => { root.num-field-edit(i, a.key, a.v); }
+                                            clicked => { root.num-field-align(i, ai); }
                                         }
                                     }
                                     ComboBox {

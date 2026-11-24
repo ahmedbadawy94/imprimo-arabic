@@ -855,7 +855,8 @@ fn draw_problems(pix: &mut Pixmap, frame: &Frame, side: usize, s2w: &Matrix) {
 fn draw_number_boxes(pix: &mut Pixmap, frame: &Frame, side: usize, s2w: &Matrix) {
     use tiny_skia::{PathBuilder, Stroke, StrokeDash};
     let s = &frame.settings;
-    if !imprimo_core::plan::numbered(s) {
+    // with the guides (# in the toolbar), like the trim and bleed lines
+    if !frame.guides || !imprimo_core::plan::numbered(s) {
         return;
     }
     let Some(sd) = frame.plan.sides.get(side) else { return };

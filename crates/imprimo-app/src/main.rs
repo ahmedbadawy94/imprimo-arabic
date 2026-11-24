@@ -621,6 +621,31 @@ fn main() -> Result<(), slint::PlatformError> {
                 let (lx, ly) = (x - vx, y - vy);
                 (lx >= 0.0 && ly >= 0.0 && lx <= vw && ly <= vh).then_some((lx, ly))
             };
+            // Space / V / H switch the tool: show its cursor at once, not only after the next
+            // mouse move (Slint updates the cursor on pointer events)
+            if let WindowEvent::KeyboardInput { event, .. } = ev {
+                use winit::keyboard::{Key, NamedKey};
+                let tool_key = match &event.logical_key {
+                    Key::Named(NamedKey::Space) => true,
+                    Key::Character(c) => matches!(c.as_str(), "v" | "V" | "h" | "H"),
+                    _ => false,
+                };
+                if tool_key && in_view(cursor.get()).is_some() {
+                    let w = ui.as_weak();
+                    slint::Timer::single_shot(std::time::Duration::from_millis(1), move || {
+                        let Some(ui) = w.upgrade() else { return };
+                        use winit::window::CursorIcon;
+                        let icon = if ui.get_num_place_index() >= 0 {
+                            CursorIcon::Crosshair
+                        } else if ui.get_tool() == 1 && !ui.get_space_hand() {
+                            CursorIcon::Default
+                        } else {
+                            CursorIcon::Grab
+                        };
+                        ui.window().with_winit_window(|win| win.set_cursor(icon));
+                    });
+                }
+            }
             match ev {
                 WindowEvent::CursorMoved { position, .. } => {
                     let sf = win.scale_factor() as f64;

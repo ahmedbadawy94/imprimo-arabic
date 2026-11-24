@@ -47,6 +47,13 @@ jobs:
         run: |
           V=$(grep -m1 '^version' Cargo.toml | sed 's/.*"\(.*\)".*/\1/')
           tools/fetch_pdfium.sh ${{ matrix.pdfium }}
+          # MuPDF's libjpeg gets its own names, so it does not clash with Skia's libjpeg-turbo
+          SYMS=$(grep -v '^#' tools/mupdf-jpeg-symbols.txt)
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            export _CL_="$(for s in $SYMS; do printf '/D%s#mupdf_%s ' "$s" "$s"; done)"
+          else
+            export CFLAGS="$(for s in $SYMS; do printf -- '-D%s=mupdf_%s ' "$s" "$s"; done)"
+          fi
           cargo build --release -p imprimo-app -p imprimo-cli
           D="dist/Imprimo-rs-$V"
           mkdir -p "$D/examples"

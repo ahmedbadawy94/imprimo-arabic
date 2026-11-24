@@ -1,7 +1,7 @@
 // Imprimo main window: panel with the steps on the left, preview on the right.
 
 import { Palette } from "std-widgets.slint";
-import { T, Tip, Theme, Icon, Hint, Label, StepHeader, Section, Row, Button, IconButton, CheckBox, Switch, ComboBox, LineEdit, NumField, IntField, ToolBtn, Segmented, SegItem, Tabs, ScrollView, CheckItem, CheckList, IssueItem } from "widgets.slint";
+import { T, Tip, Theme, Icon, Hint, Label, StepHeader, Section, Row, Button, IconButton, ToolItem, ToolGroup, CheckBox, Switch, ComboBox, LineEdit, NumField, IntField, ToolBtn, Segmented, SegItem, Tabs, ScrollView, CheckItem, CheckList, IssueItem } from "widgets.slint";
 
 import { InputDlg, InputPanel, PresetsDlg, PresetsPanel, CoverDlg, CoverPanel, SpotsDlg, SpotsPanel, SpotRow, ExamplesDlg, ExamplesPanel, Lesson, AboutDlg, AboutPanel, TextDlg, TextPanel, SettingsDlg, SettingsPanel, WelcomeDlg, WelcomePanel, WizardDlg, WizardPanel, FoldDlg, FoldPanel, SigFoldDlg, SigFoldPanel, SigInfo, HotDlg, HotPanel, BatchDlg, BatchPanel, BatchRow, SheetDlg, SheetPanel, SheetRow } from "dialogs.slint";
 
@@ -346,6 +346,23 @@ export component AppWindow inherits Window {
     in-out property <bool> sec12: true;
     in-out property <bool> sec13: true;
     in-out property <bool> sec14: true;
+    in-out property <bool> sec15: true;
+    // toolbar labels: the user's choice, hidden by themselves in a narrow window
+    in-out property <bool> show-tool-labels: true;
+    out property <bool> tool-labels: root.show-tool-labels && root.width >= 1440px;
+    callback tool-labels-changed(bool);
+    // first-start tips: 0 = none, 1 tool, 2 check, 3 save
+    in-out property <int> tip-step;
+    callback tips-done();
+    // separations: switched on in the toolbar or in Výstup; the panel shows the plates
+    public function set-seps(on: bool) {
+        root.sep-mode = on;
+        if on {
+            root.tab = 2;
+            root.sec15 = true;
+        }
+        root.sep-changed();
+    }
 
     // preview
     in property <image> preview;
@@ -656,6 +673,7 @@ export component AppWindow inherits Window {
                     title: T.t("help_menu");
                     entries: [
                     { title: T.t("ex_action"), enabled: true, checked: false, separator: false },
+                    { title: T.t("tips_action"), enabled: true, checked: false, separator: false },
                     { title: "", enabled: false, checked: false, separator: true },
                     { title: T.t("about_action"), enabled: true, checked: false, separator: false },
                     { title: T.t("about_show_license") + "…", enabled: true, checked: false, separator: false },
@@ -666,12 +684,13 @@ export component AppWindow inherits Window {
                     ];
                     activated(i) => {
                         if i == 0 { root.examples(); }
-                        else if i == 2 { root.show-about(); }
-                        else if i == 3 { root.license(); }
-                        else if i == 4 { root.check-updates(); }
-                        else if i == 5 { root.report(); }
-                        else if i == 6 { root.github(); }
-                        else if i == 7 { root.support(); }
+                        else if i == 1 { root.tip-step = 1; }
+                        else if i == 3 { root.show-about(); }
+                        else if i == 4 { root.license(); }
+                        else if i == 5 { root.check-updates(); }
+                        else if i == 6 { root.report(); }
+                        else if i == 7 { root.github(); }
+                        else if i == 8 { root.support(); }
                     }
                 }
                 }
@@ -1021,113 +1040,82 @@ export component AppWindow inherits Window {
             // ------------------------------------------------------------ canvas
             VerticalLayout {
                 horizontal-stretch: 1;
-                // toolbar
+                // toolbar: captioned groups, icon + text (labels can be hidden)
                 Rectangle {
-                    height: 40px;
+                    height: root.tool-labels ? 50px : 40px;
                     background: Theme.workspace;
-                    HorizontalLayout {
-                        padding-left: 10px;
-                        padding-right: 10px;
-                        spacing: 4px;
-                        VerticalLayout {
-                            alignment: center;
-                            HorizontalLayout {
-                                spacing: 2px;
-                                IconButton {
+                    ContextMenuArea {
+                        Menu {
+                            MenuItem {
+                                title: root.show-tool-labels ? T.t("tb_hide_labels") : T.t("tb_show_labels");
+                                activated => {
+                                    root.show-tool-labels = !root.show-tool-labels;
+                                    root.tool-labels-changed(root.show-tool-labels);
+                                }
+                            }
+                        }
+                        // own geometry: the labels must not resize the window (binding loop)
+                        HorizontalLayout {
+                            x: 0;
+                            y: 0;
+                            width: parent.width;
+                            height: parent.height;
+                            padding-left: 8px;
+                            padding-right: 8px;
+                            padding-bottom: root.tool-labels ? 5px : 0px;
+                            spacing: 8px;
+                            ToolGroup {
+                                caption: T.t("tb_view");
+                                show-caption: root.tool-labels;
+                                ToolItem {
                                     icon: @image-url("icons/square.svg");
+                                    text: T.t("tb_sheet");
+                                    show-text: root.tool-labels;
                                     tip: T.t("view_sheet");
                                     checked: !root.overview-mode;
                                     clicked => { root.view-mode(false); }
                                 }
-                                IconButton {
+                                ToolItem {
                                     icon: @image-url("icons/layout-grid.svg");
+                                    text: T.t("tb_all");
+                                    show-text: root.tool-labels;
                                     tip: T.t("view_overview");
                                     checked: root.overview-mode;
                                     clicked => { root.view-mode(true); }
                                 }
-                                Rectangle { width: 10px; }
-                                // tools: the pointer moves things on the sheet, the hand moves the sheet
-                                IconButton {
+                            }
+                            // tools: the pointer moves things on the sheet, the hand moves the sheet
+                            tg-tool := ToolGroup {
+                                caption: T.t("tb_tool");
+                                show-caption: root.tool-labels;
+                                ToolItem {
                                     icon: @image-url("icons/mouse-pointer-2.svg");
+                                    text: T.t("tb_pointer");
+                                    key: "V";
+                                    show-text: root.tool-labels;
                                     tip: T.t("tool_pointer");
                                     checked: root.tool == 1 && !root.space-hand;
                                     enabled: !root.overview-mode;
                                     clicked => { root.tool = 1; }
                                 }
-                                IconButton {
+                                ToolItem {
                                     icon: @image-url("icons/hand.svg");
+                                    text: T.t("tb_hand");
+                                    key: "H";
+                                    show-text: root.tool-labels;
                                     tip: T.t("tool_hand");
                                     checked: root.tool == 0 || root.space-hand;
                                     enabled: !root.overview-mode;
                                     clicked => { root.tool = 0; }
                                 }
-                                Rectangle { width: 10px; }
-                                IconButton {
-                                    icon: @image-url("icons/layers.svg");
-                                    tip: T.t("sep_tip");
-                                    checked: root.sep-mode;
-                                    enabled: !root.overview-mode && root.can-save;
-                                    clicked => {
-                                        root.sep-mode = !root.sep-mode;
-                                        root.sep-changed();
-                                    }
-                                }
-                                Rectangle { width: 10px; }
-                                IconButton {
-                                    icon: @image-url("icons/chevron-left.svg");
-                                    tip: T.t("tip_prev");
-                                    enabled: root.can-prev;
-                                    clicked => { root.step(-1); }
-                                }
-                                Text {
-                                    text: root.side-label;
-                                    color: Theme.text;
-                                    min-width: 110px;
-                                    horizontal-alignment: center;
-                                    vertical-alignment: center;
-                                }
-                                IconButton {
-                                    icon: @image-url("icons/chevron-right.svg");
-                                    tip: T.t("tip_next");
-                                    enabled: root.can-next;
-                                    clicked => { root.step(1); }
-                                }
-                                Rectangle { width: 10px; }
-                                IconButton {
-                                    icon: @image-url("icons/zoom-out.svg");
-                                    tip: T.t("zoom_out");
-                                    clicked => { root.zoom(0.8); }
-                                }
-                                Text {
-                                    text: root.zoom-label;
-                                    color: Theme.text-dim;
-                                    min-width: 46px;
-                                    horizontal-alignment: center;
-                                    vertical-alignment: center;
-                                }
-                                IconButton {
-                                    icon: @image-url("icons/zoom-in.svg");
-                                    tip: T.t("zoom_in");
-                                    clicked => { root.zoom(1.25); }
-                                }
-                                IconButton {
-                                    icon: @image-url("icons/maximize.svg");
-                                    tip: T.t("zoom_fit");
-                                    clicked => { root.zoom-fit(); }
-                                }
-                                ToolBtn {
-                                    text: "100 %";
-                                    clicked => { root.zoom-actual(); }
-                                }
                             }
-                        }
-                        Rectangle { horizontal-stretch: 1; }
-                        VerticalLayout {
-                            alignment: center;
-                            HorizontalLayout {
-                                spacing: 2px;
-                                IconButton {
+                            tg-check := ToolGroup {
+                                caption: T.t("tb_check");
+                                show-caption: root.tool-labels;
+                                ToolItem {
                                     icon: @image-url("icons/scan-line.svg");
+                                    text: T.t("tb_guides");
+                                    show-text: root.tool-labels;
                                     tip: T.t("guides");
                                     checked: root.guides;
                                     clicked => {
@@ -1135,13 +1123,87 @@ export component AppWindow inherits Window {
                                         root.guides-toggled();
                                     }
                                 }
-                                IconButton {
+                                ToolItem {
                                     icon: @image-url("icons/hash.svg");
+                                    text: T.t("tb_numbers");
+                                    show-text: root.tool-labels;
                                     tip: T.t("page_numbers");
                                     checked: root.numbers;
                                     clicked => {
                                         root.numbers = !root.numbers;
                                         root.numbers-toggled();
+                                    }
+                                }
+                                ToolItem {
+                                    icon: @image-url("icons/layers.svg");
+                                    text: T.t("tb_seps");
+                                    show-text: root.tool-labels;
+                                    tip: T.t("sep_tip");
+                                    checked: root.sep-mode;
+                                    enabled: !root.overview-mode && root.can-save;
+                                    clicked => { root.set-seps(!root.sep-mode); }
+                                }
+                            }
+                            Rectangle { horizontal-stretch: 1; }
+                            VerticalLayout {
+                                alignment: end;
+                                padding-bottom: root.tool-labels ? 0px : 6px;
+                                HorizontalLayout {
+                                    spacing: 2px;
+                                    IconButton {
+                                        icon: @image-url("icons/chevron-left.svg");
+                                        tip: T.t("tip_prev");
+                                        enabled: root.can-prev;
+                                        clicked => { root.step(-1); }
+                                    }
+                                    Text {
+                                        text: root.side-label;
+                                        color: Theme.text;
+                                        min-width: 96px;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                    IconButton {
+                                        icon: @image-url("icons/chevron-right.svg");
+                                        tip: T.t("tip_next");
+                                        enabled: root.can-next;
+                                        clicked => { root.step(1); }
+                                    }
+                                    Rectangle { width: 10px; }
+                                    IconButton {
+                                        icon: @image-url("icons/zoom-out.svg");
+                                        tip: T.t("zoom_out");
+                                        clicked => { root.zoom(0.8); }
+                                    }
+                                    // click on the zoom value = 100 %
+                                    Rectangle {
+                                        width: 46px;
+                                        border-radius: Theme.radius;
+                                        background: zta.has-hover ? Theme.control-hover : transparent;
+                                        Text {
+                                            text: root.zoom-label;
+                                            color: Theme.text-dim;
+                                        }
+                                        zta := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => {
+                                                Tip.hover(false, "", 0, 0);
+                                                root.zoom-actual();
+                                            }
+                                            changed has-hover => {
+                                                Tip.hover(self.has-hover, T.t("zoom_actual_tip"), self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height + 6px);
+                                            }
+                                        }
+                                    }
+                                    IconButton {
+                                        icon: @image-url("icons/zoom-in.svg");
+                                        tip: T.t("zoom_in");
+                                        clicked => { root.zoom(1.25); }
+                                    }
+                                    IconButton {
+                                        icon: @image-url("icons/maximize.svg");
+                                        tip: T.t("zoom_fit");
+                                        clicked => { root.zoom-fit(); }
                                     }
                                 }
                             }
@@ -1354,110 +1416,6 @@ export component AppWindow inherits Window {
                                 text: root.sep-readout;
                                 color: white;
                                 font-size: 11px;
-                            }
-                        }
-                        // separations panel
-                        if root.sep-mode && !root.overview-mode: Rectangle {
-                            x: parent.width - self.width - 12px;
-                            y: 12px;
-                            width: 250px;
-                            height: sepcol.preferred-height;
-                            background: Theme.panel;
-                            border-radius: 8px;
-                            border-width: 1px;
-                            border-color: Theme.border;
-                            drop-shadow-blur: 12px;
-                            drop-shadow-color: Theme.shadow;
-                            TouchArea {}
-                            sepcol := VerticalLayout {
-                                padding: 10px;
-                                spacing: 4px;
-                                HorizontalLayout {
-                                    Text {
-                                        text: T.t("sep_title");
-                                        font-weight: 600;
-                                        color: Theme.text;
-                                        horizontal-stretch: 1;
-                                        vertical-alignment: center;
-                                    }
-                                    Button {
-                                        text: T.t("sep_composite");
-                                        primary: !root.sep-any-single && !root.sep-any-hidden;
-                                        clicked => { root.sep-single(-1); }
-                                    }
-                                }
-                                for r[i] in root.sep-rows: HorizontalLayout {
-                                    spacing: 6px;
-                                    height: 24px;
-                                    CheckBox {
-                                        text: "";
-                                        checked: r.shown;
-                                        toggled => { root.sep-toggle(i); }
-                                        width: 22px;
-                                    }
-                                    VerticalLayout {
-                                        alignment: center;
-                                        Rectangle {
-                                            width: 13px;
-                                            height: 13px;
-                                            border-radius: 3px;
-                                            background: r.color;
-                                            border-width: 1px;
-                                            border-color: Theme.border;
-                                        }
-                                    }
-                                    Rectangle {
-                                        horizontal-stretch: 1;
-                                        border-radius: 4px;
-                                        background: r.single ? Theme.accent.with-alpha(0.22) : sta.has-hover ? Theme.control-hover : transparent;
-                                        Text {
-                                            x: 4px;
-                                            width: parent.width - 8px;
-                                            text: r.name;
-                                            color: r.single ? Theme.accent : Theme.text;
-                                            vertical-alignment: center;
-                                            overflow: elide;
-                                        }
-                                        sta := TouchArea {
-                                            mouse-cursor: pointer;
-                                            clicked => { root.sep-single(i); }
-                                        }
-                                    }
-                                    Text {
-                                        text: r.cov;
-                                        width: 44px;
-                                        color: Theme.text-dim;
-                                        font-size: 11px;
-                                        horizontal-alignment: right;
-                                        vertical-alignment: center;
-                                    }
-                                }
-                                Hint { text: T.t("sep_cov"); }
-                                HorizontalLayout {
-                                    spacing: 6px;
-                                    CheckBox {
-                                        text: T.t("sep_tac");
-                                        checked <=> root.sep-tac-on;
-                                        toggled => { root.sep-changed(); }
-                                    }
-                                    NumField {
-                                        value <=> root.sep-tac;
-                                        minimum: 100;
-                                        maximum: 400;
-                                        step: 10;
-                                        decimals: 0;
-                                        suffix: " %";
-                                        width: 80px;
-                                        edited => { root.sep-changed(); }
-                                    }
-                                }
-                                if root.sep-max != "": Text {
-                                    text: root.sep-max;
-                                    color: Theme.warn;
-                                    font-size: 11px;
-                                    wrap: word-wrap;
-                                }
-                                Hint { text: T.t("sep_tac_hint"); }
                             }
                         }
                         if root.busy: Rectangle {
@@ -2465,6 +2423,107 @@ export component AppWindow inherits Window {
                         }
                         if root.tab == 2: VerticalLayout {
                     Section {
+                        title: T.t("sep_section");
+                        summary: root.sep-mode ? T.t("sep_on") : T.t("sep_off");
+                        open: root.sec15;
+                        toggled(o) => { root.sec15 = o; root.section-toggled(15, o); }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Switch {
+                                checked <=> root.sep-mode;
+                                enabled: !root.overview-mode && root.can-save;
+                                toggled => { root.set-seps(self.checked); }
+                            }
+                            Text {
+                                text: T.t("sep_show");
+                                color: Theme.text;
+                                vertical-alignment: center;
+                            }
+                            Rectangle { horizontal-stretch: 1; }
+                            if root.sep-mode: Button {
+                                text: T.t("sep_composite");
+                                primary: !root.sep-any-single && !root.sep-any-hidden;
+                                clicked => { root.sep-single(-1); }
+                            }
+                        }
+                        if !root.sep-mode: Hint { text: T.t("sep_intro"); }
+                        if root.sep-mode: VerticalLayout {
+                            spacing: 4px;
+                        for r[i] in root.sep-rows: HorizontalLayout {
+                            spacing: 6px;
+                            height: 24px;
+                            CheckBox {
+                                text: "";
+                                checked: r.shown;
+                                toggled => { root.sep-toggle(i); }
+                                width: 22px;
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    width: 13px;
+                                    height: 13px;
+                                    border-radius: 3px;
+                                    background: r.color;
+                                    border-width: 1px;
+                                    border-color: Theme.border;
+                                }
+                            }
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                border-radius: 4px;
+                                background: r.single ? Theme.accent.with-alpha(0.22) : sta.has-hover ? Theme.control-hover : transparent;
+                                Text {
+                                    x: 4px;
+                                    width: parent.width - 8px;
+                                    text: r.name;
+                                    color: r.single ? Theme.accent : Theme.text;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                                sta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.sep-single(i); }
+                                }
+                            }
+                            Text {
+                                text: r.cov;
+                                width: 44px;
+                                color: Theme.text-dim;
+                                font-size: 11px;
+                                horizontal-alignment: right;
+                                vertical-alignment: center;
+                            }
+                        }
+                        Hint { text: T.t("sep_cov"); }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            CheckBox {
+                                text: T.t("sep_tac");
+                                checked <=> root.sep-tac-on;
+                                toggled => { root.sep-changed(); }
+                            }
+                            NumField {
+                                value <=> root.sep-tac;
+                                minimum: 100;
+                                maximum: 400;
+                                step: 10;
+                                decimals: 0;
+                                suffix: " %";
+                                width: 80px;
+                                edited => { root.sep-changed(); }
+                            }
+                        }
+                        if root.sep-max != "": Text {
+                            text: root.sep-max;
+                            color: Theme.warn;
+                            font-size: 11px;
+                            wrap: word-wrap;
+                        }
+                        Hint { text: T.t("sep_tac_hint"); }
+                        }
+                    }
+                    Section {
                         title: T.t("export_group");
                         summary: root.st.s-export;
                         open: root.sec13;
@@ -2763,7 +2822,7 @@ export component AppWindow inherits Window {
                 }
                 VerticalLayout {
                     alignment: center;
-                    Button {
+                    save-btn := Button {
                         text: T.t("save");
                         icon: @image-url("icons/file-output.svg");
                         primary: true;
@@ -2782,6 +2841,86 @@ export component AppWindow inherits Window {
     if PresetsDlg.open: PresetsPanel { x: 0; y: 0; width: root.width; height: root.height; }
     if CoverDlg.open: CoverPanel { x: 0; y: 0; width: root.width; height: root.height; }
     if SpotsDlg.open: SpotsPanel { x: 0; y: 0; width: root.width; height: root.height; }
+    // first-start tips next to the tool groups and the save button
+    if root.tip-step > 0: Rectangle {
+        property <length> ax: root.tip-step == 1 ? tg-tool.absolute-position.x + 20px
+            : root.tip-step == 2 ? tg-check.absolute-position.x + 20px
+            : save-btn.absolute-position.x + save-btn.width - 30px;
+        property <bool> above: root.tip-step == 3;
+        x: max(8px, min(self.ax - 26px, root.width - self.width - 8px));
+        y: self.above ? save-btn.absolute-position.y - self.height - 12px
+            : root.tip-step == 1 ? tg-tool.absolute-position.y + tg-tool.height + 12px
+            : tg-check.absolute-position.y + tg-check.height + 12px;
+        width: 290px;
+        height: tipcol.preferred-height;
+        // the arrow: a rotated square behind the card edge
+        Rectangle {
+            x: parent.ax - parent.x - 7px;
+            y: parent.above ? parent.height - 8px : -7px;
+            width: 14px;
+            height: 14px;
+            background: Theme.panel;
+            border-width: 1.5px;
+            border-color: Theme.accent;
+            transform-rotation: 45deg;
+        }
+        Rectangle {
+            background: Theme.panel;
+            border-radius: 10px;
+            border-width: 1.5px;
+            border-color: Theme.accent;
+            drop-shadow-blur: 14px;
+            drop-shadow-color: Theme.shadow;
+        }
+        TouchArea {}
+        tipcol := VerticalLayout {
+            padding: 12px;
+            padding-top: 10px;
+            spacing: 6px;
+            Text {
+                text: root.tip-step == 1 ? T.t("tip1_title") : root.tip-step == 2 ? T.t("tip2_title") : T.t("tip3_title");
+                color: Theme.text;
+                font-weight: 600;
+                wrap: word-wrap;
+            }
+            Text {
+                text: root.tip-step == 1 ? T.t("tip1_text") : root.tip-step == 2 ? T.t("tip2_text") : T.t("tip3_text");
+                color: Theme.text-dim;
+                font-size: Theme.font;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                padding-top: 4px;
+                Text {
+                    text: root.tip-step + " / 3";
+                    color: Theme.text-faint;
+                    font-size: Theme.font-small;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                if root.tip-step < 3: Button {
+                    text: T.t("tips_skip");
+                    clicked => {
+                        root.tip-step = 0;
+                        root.tips-done();
+                    }
+                }
+                Button {
+                    text: root.tip-step < 3 ? T.t("tips_next") : T.t("tips_ok");
+                    primary: true;
+                    clicked => {
+                        if root.tip-step < 3 {
+                            root.tip-step += 1;
+                        } else {
+                            root.tip-step = 0;
+                            root.tips-done();
+                        }
+                    }
+                }
+            }
+        }
+    }
     if ExamplesDlg.open: ExamplesPanel { x: 0; y: 0; width: root.width; height: root.height; }
     if AboutDlg.open: AboutPanel { x: 0; y: 0; width: root.width; height: root.height; }
     if TextDlg.open: TextPanel { x: 0; y: 0; width: root.width; height: root.height; }
@@ -2794,6 +2933,7 @@ export component AppWindow inherits Window {
         language-index: root.language-index;
         theme-index: root.theme-index;
         updates-auto: root.updates-auto;
+        tool-labels: root.show-tool-labels;
         novice: root.novice;
         level(n) => {
             root.novice = n;
@@ -2808,6 +2948,10 @@ export component AppWindow inherits Window {
         updates-auto-changed(on) => {
             root.updates-auto = on;
             root.updates-auto-changed(on);
+        }
+        tool-labels-changed(on) => {
+            root.show-tool-labels = on;
+            root.tool-labels-changed(on);
         }
     }
     if WelcomeDlg.open: WelcomePanel {

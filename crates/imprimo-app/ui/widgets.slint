@@ -288,6 +288,94 @@ export component IconButton inherits Rectangle {
     }
 }
 
+// Toolbar button: icon with an optional text label and a key hint (V, H).
+export component ToolItem inherits Rectangle {
+    in property <image> icon;
+    in property <string> text;
+    in property <string> key;
+    in property <bool> show-text: true;
+    in property <bool> checked;
+    in property <bool> enabled: true;
+    in property <string> tip;
+    callback clicked();
+    height: 26px;
+    min-width: lay.preferred-width;
+    max-width: lay.preferred-width;
+    horizontal-stretch: 0;
+    border-radius: Theme.radius;
+    background: root.checked ? Theme.accent.with-alpha(0.22) : ta.has-hover && root.enabled ? Theme.control-hover : transparent;
+    lay := HorizontalLayout {
+        padding-left: root.show-text ? 6px : 5px;
+        padding-right: root.show-text ? 7px : 5px;
+        spacing: 4px;
+        VerticalLayout {
+            alignment: center;
+            Icon {
+                source: root.icon;
+                tint: !root.enabled ? Theme.text-faint : root.checked ? Theme.accent : Theme.text-dim;
+            }
+        }
+        if root.show-text: Text {
+            text: root.text;
+            font-size: Theme.font-small;
+            vertical-alignment: center;
+            color: !root.enabled ? Theme.text-faint : root.checked ? Theme.accent : Theme.text;
+        }
+        if root.show-text && root.key != "": VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: kt.preferred-width + 6px;
+                height: 14px;
+                border-radius: 3px;
+                border-width: 1px;
+                border-color: Theme.border;
+                kt := Text {
+                    text: root.key;
+                    font-size: 9px;
+                    color: Theme.text-faint;
+                }
+            }
+        }
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => {
+            Tip.hover(false, root.tip, 0, 0);
+            root.clicked();
+        }
+        changed has-hover => {
+            Tip.hover(self.has-hover, root.tip, root.absolute-position.x + root.width / 2, root.absolute-position.y + root.height + 6px);
+        }
+    }
+}
+
+// A captioned group of toolbar buttons ("Zobraziť", "Nástroj", "Kontrola").
+export component ToolGroup inherits VerticalLayout {
+    in property <string> caption;
+    in property <bool> show-caption: true;
+    spacing: 2px;
+    alignment: center;
+    if root.show-caption: HorizontalLayout {
+        padding-left: 3px;
+        Text {
+            text: root.caption;
+            font-size: 10px;
+            color: Theme.text-faint;
+        }
+    }
+    Rectangle {
+        border-width: 1px;
+        border-color: Theme.divider;
+        border-radius: Theme.radius + 1px;
+        HorizontalLayout {
+            padding: 1px;
+            spacing: 1px;
+            @children
+        }
+    }
+}
+
 // Small text button (◀ ▶ − +).
 export component ToolBtn inherits Rectangle {
     in property <string> text;

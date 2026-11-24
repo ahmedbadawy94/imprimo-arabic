@@ -140,6 +140,10 @@
                 title: T.t("ex_action");
                 activated => { root.examples(); }
             }
+            MenuItem {
+                title: T.t("tips_action");
+                activated => { root.tip-step = 1; }
+            }
             MenuSeparator { }
             MenuItem {
                 title: T.t("about_action");

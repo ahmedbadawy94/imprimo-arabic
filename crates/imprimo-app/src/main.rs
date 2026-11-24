@@ -533,6 +533,14 @@ fn main() -> Result<(), slint::PlatformError> {
             }
         }
     });
+    on!(on_tips_done, |ui, a| {
+        let _ = &ui;
+        a.store.set("tips_done", true);
+    });
+    on!(on_tool_labels_changed, |ui, a, on: bool| {
+        let _ = &ui;
+        a.store.set("tool_labels", on);
+    });
     on!(on_updates_auto_changed, |ui, a, on: bool| {
         let _ = &ui;
         a.store.set("updates/auto", on);
@@ -571,6 +579,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let i = ["system", "light", "dark"].iter().position(|m| *m == a.store.str("theme", "system")).unwrap_or(0);
         ui.set_theme_index(i as i32);
         ui.set_updates_auto(a.store.bool("updates/auto", true));
+        ui.set_show_tool_labels(a.store.bool("tool_labels", true));
         ui.set_novice(a.store.str("level", "") == "novice");
         ui.set_level_known(!a.store.str("level", "").is_empty());
         ui.set_wizard_at_start(a.store.bool("wizard_at_start", true));
@@ -741,10 +750,8 @@ fn main() -> Result<(), slint::PlatformError> {
                 "settings" => ui.global::<SettingsDlg>().set_open(true),
                 "welcome" => ui.global::<WelcomeDlg>().set_open(true),
                 "hot" => ui.global::<HotDlg>().set_open(true),
-                "seps" => {
-                    ui.set_sep_mode(true);
-                    with_app(|a| a.render_current(&ui));
-                }
+                "seps" => ui.invoke_set_seps(true),
+                w if w.starts_with("tip") => ui.set_tip_step(w[3..].parse().unwrap_or(1)),
                 // IMPRIMO_DEBUG_ALIGN="0:1,0:4": number 0 to the middle across, then up/down
                 "align" => {
                     let spec = std::env::var("IMPRIMO_DEBUG_ALIGN").unwrap_or_default();

@@ -396,6 +396,7 @@ impl App {
         ui.set_sec12(get(12));
         ui.set_sec13(get(13));
         ui.set_sec14(get(14));
+        ui.set_sec15(get(15));
     }
 
     pub fn section_toggled(&mut self, i: usize, open: bool) {
@@ -902,6 +903,10 @@ impl App {
         self.describe_source(ui);
         self.rebuild_layer_rows(ui);
         self.refresh(ui);
+        // three short tips the first time a PDF is open (Help → Tips shows them again)
+        if !self.store.bool("tips_done", false) && ui.get_level_known() {
+            ui.set_tip_step(1);
+        }
     }
 
     fn describe_source(&mut self, ui: &AppWindow) {
@@ -3693,8 +3698,8 @@ impl App {
     }
 }
 
-pub const SECTION_KEYS: [&str; 15] =
-    ["file", "mode", "gang", "booklet", "signatures", "tile", "sheet", "layout", "duplex", "bleed", "marks", "crease", "layers", "export", "numbering"];
+pub const SECTION_KEYS: [&str; 16] =
+    ["file", "mode", "gang", "booklet", "signatures", "tile", "sheet", "layout", "duplex", "bleed", "marks", "crease", "layers", "export", "numbering", "separations"];
 
 thread_local! {
     pub static APP: RefCell<Option<Shared>> = const { RefCell::new(None) };

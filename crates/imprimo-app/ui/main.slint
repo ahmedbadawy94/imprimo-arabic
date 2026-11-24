@@ -787,7 +787,7 @@ export component AppWindow inherits Window {
                     Tabs {
                         labels: [T.t("file"), T.t("sheets_tab")];
                         current <=> root.side-tab;
-                        height: 40px; // the line under it continues the toolbar's edge
+                        height: root.tool-labels ? 49px : 39px; // the line under it continues the toolbar's edge (with or without labels)
                         selected => { root.side-tab-changed(); }
                     }
                     Rectangle {

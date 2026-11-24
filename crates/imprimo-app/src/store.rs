@@ -11,7 +11,7 @@ pub struct Store {
 
 impl Store {
     pub fn open() -> Store {
-        let path = directories::ProjectDirs::from("sk", "Imprimo", "Imprimo").map(|d| d.config_dir().join("settings.json"));
+        let path = crate::crash::config_dir().map(|d| d.join("settings.json"));
         let data = path
             .as_ref()
             .and_then(|p| std::fs::read_to_string(p).ok())

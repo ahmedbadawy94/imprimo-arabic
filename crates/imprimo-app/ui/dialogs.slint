@@ -1818,6 +1818,7 @@ export global SaveDlg {
     in-out property <[string]> files;
     in-out property <string> sheets;
     in-out property <string> standard;
+    in-out property <string> run;
     in-out property <string> folder;
     in-out property <string> ink;
     in-out property <bool> ink-warn;
@@ -1859,6 +1860,11 @@ export component SavePanel inherits Modal {
             label: T.t("sum_sheets");
             label-width: 110px;
             Text { text: SaveDlg.sheets; color: Theme.text; wrap: word-wrap; vertical-alignment: center; }
+        }
+        if SaveDlg.run != "": Row {
+            label: T.t("sum_run");
+            label-width: 110px;
+            Text { text: SaveDlg.run; color: Theme.text; wrap: word-wrap; vertical-alignment: center; }
         }
         Row {
             label: T.t("sum_standard");

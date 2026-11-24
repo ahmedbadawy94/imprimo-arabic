@@ -400,6 +400,7 @@ impl App {
         ui.set_sec13(get(13));
         ui.set_sec14(get(14));
         ui.set_sec15(get(15));
+        ui.set_sec16(get(16));
     }
 
     pub fn section_toggled(&mut self, i: usize, open: bool) {
@@ -815,10 +816,87 @@ impl App {
             parts.push(t(if p.sides.iter().any(|sd| sd.is_back) { "sum_duplex" } else { "sum_simplex" }));
         }
         parts.push(tf("card_bleed", &[("mm", &num(f.bleed as f64))]));
+        let run = self.update_run(ui);
+        if let Some(r) = &run {
+            parts.push(r.clone());
+        }
         let mut st = ui.get_st();
         st.job_title = ss(title);
         st.job_sub = ss(if self.src.is_some() { parts.join(sep) } else { t("card_no_file") });
         ui.set_st(st);
+    }
+
+    /// Print run and paper: how many copies of the imposed PDF and how many sheets to
+    /// prepare (run + set-up sheets + a percentage). Returns the short line for the card.
+    fn update_run(&self, ui: &AppWindow) -> Option<String> {
+        let qty = ui.get_run_qty().max(0.0).round() as u64;
+        let setup = ui.get_run_setup().max(0.0).round() as u64;
+        let pct = ui.get_run_pct().max(0.0) as f64;
+        let s = self.read_settings(ui);
+        let mode = s.mode.as_str();
+        let numbered = imprimo_core::plan::numbered(&s);
+        let note = |k: &str| ui.set_run_note(ss(t(k)));
+        let Some(p) = self.plan.as_ref().filter(|_| qty > 0) else {
+            ui.set_run_total(ss(""));
+            ui.set_run_lines(model(vec![]));
+            ui.set_run_summary(ss(t("run_none")));
+            note("run_hint");
+            return None;
+        };
+        // what one copy of the imposed PDF gives: in repeat mode every page k times,
+        // otherwise one set (one booklet, one of each page, all numbered tickets)
+        let per_copy = if mode == "repeat" && !numbered { p.sides.first().map(|sd| sd.items.len()).unwrap_or(1).max(1) as u64 } else { 1 };
+        let copies = qty.div_ceil(per_copy);
+        let run_sheets = copies * p.n_sheets as u64;
+        let extra = (run_sheets as f64 * pct / 100.0).ceil() as u64;
+        let total = run_sheets + setup + extra;
+        let duplex = p.sides.iter().any(|sd| sd.is_back);
+        let sheet = {
+            let k = self.sheet_key(ui);
+            match k.as_str() {
+                "custom" | "fit" => format!("{} × {} mm", num((to_mm(p.sheet_w)).round()), num((to_mm(p.sheet_h)).round())),
+                k => k.split(" (").next().unwrap_or(k).to_string(),
+            }
+        };
+        ui.set_run_total(ss(tf("run_total", &[("n", &total), ("sheet", &sheet)])));
+        let mut lines = vec![];
+        let mut push = |a: String, b: String| {
+            lines.push(ss(a));
+            lines.push(ss(b));
+        };
+        if per_copy > 1 && p.n_sheets > 1 {
+            // several designs, each on its own sheet: copies × sheets, pieces of each design
+            push(t("run_for_run"), tf("run_for_run_multi", &[("c", &copies), ("h", &p.n_sheets), ("s", &run_sheets)]));
+            push(t("run_each"), tf("run_each_v", &[("c", &copies), ("k", &per_copy), ("n", &(copies * per_copy))]));
+        } else if per_copy > 1 {
+            push(t("run_for_run"), tf("run_for_run_v", &[("s", &run_sheets), ("k", &per_copy), ("n", &(copies * per_copy))]));
+        } else {
+            push(t("run_for_run"), tf("run_copies_v", &[("c", &copies), ("s", &run_sheets)]));
+        }
+        push(t("run_waste"), tf("run_waste_v", &[("a", &setup), ("b", &extra)]));
+        push(t("run_clicks"), tf(if duplex { "run_clicks_duplex" } else { "run_clicks_simplex" }, &[("n", &(total * if duplex { 2 } else { 1 }))]));
+        if per_copy > 1 && copies * per_copy > qty {
+            push(t("run_spare"), tf("run_spare_v", &[("n", &(copies * per_copy - qty))]));
+        }
+        ui.set_run_lines(model(lines));
+        ui.set_run_summary(ss(tf("run_summary", &[("q", &qty), ("n", &total)])));
+        note(if numbered {
+            "run_hint_numbered"
+        } else if mode == "booklet" || mode == "signatures" {
+            "run_hint_booklet"
+        } else if per_copy > 1 && p.n_sheets > 1 {
+            "run_hint_pages"
+        } else {
+            "run_hint_ok"
+        });
+        Some(tf("run_summary", &[("q", &qty), ("n", &total)]))
+    }
+
+    pub fn run_changed(&mut self, ui: &AppWindow) {
+        self.store.set("run/setup", ui.get_run_setup() as f64);
+        self.store.set("run/pct", ui.get_run_pct() as f64);
+        self.update_job_card(ui);
+        self.set_dirty(ui, true);
     }
 
     pub fn job_chosen(&mut self, ui: &AppWindow, index: i32) {
@@ -940,6 +1018,7 @@ impl App {
         let mut form = ui.get_form();
         form.range = ss("");
         ui.set_form(form);
+        ui.set_run_qty(0.0);
         self.describe_source(ui);
         self.rebuild_layer_rows(ui);
         self.refresh(ui);
@@ -2525,6 +2604,7 @@ impl App {
             "sheet_key": self.sheet_key(ui),
             "layers": layers,
             "jobs": jobs,
+            "run": { "qty": ui.get_run_qty() },
         }))
     }
 
@@ -2741,6 +2821,9 @@ impl App {
                 }
             }
             self.rebuild_job_rows(ui);
+        }
+        if let Some(q) = v.get("run").and_then(|r| r.get("qty")).and_then(|q| q.as_f64()) {
+            ui.set_run_qty(q as f32);
         }
         self.refresh(ui);
         self.project = Some(PathBuf::from(path));
@@ -3827,6 +3910,15 @@ impl App {
         g.set_folder(ss(&folder));
         g.set_sheets(ss(&sheets));
         g.set_standard(ss(&standard));
+        let run_lines = ui.get_run_lines();
+        let run = if ui.get_run_total().is_empty() {
+            String::new()
+        } else {
+            let label = t("run_waste");
+            let waste = (0..run_lines.row_count()).step_by(2).find(|&i| run_lines.row_data(i).is_some_and(|v| v.as_str() == label)).and_then(|i| run_lines.row_data(i + 1)).map(|v| v.to_string()).unwrap_or_default();
+            tf("sum_run_v", &[("total", &ui.get_run_total().to_string()), ("qty", &(ui.get_run_qty().round() as i64)), ("waste", &waste)])
+        };
+        g.set_run(ss(&run));
         g.set_ink(ss(&ink));
         g.set_ink_warn(ink_warn);
         g.set_errors(errors);
@@ -4015,8 +4107,8 @@ impl App {
     }
 }
 
-pub const SECTION_KEYS: [&str; 16] =
-    ["file", "mode", "gang", "booklet", "signatures", "tile", "sheet", "layout", "duplex", "bleed", "marks", "crease", "layers", "export", "numbering", "separations"];
+pub const SECTION_KEYS: [&str; 17] =
+    ["file", "mode", "gang", "booklet", "signatures", "tile", "sheet", "layout", "duplex", "bleed", "marks", "crease", "layers", "export", "numbering", "separations", "run"];
 
 thread_local! {
     pub static APP: RefCell<Option<Shared>> = const { RefCell::new(None) };

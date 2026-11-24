@@ -289,6 +289,7 @@ fn main() -> Result<(), slint::PlatformError> {
     on!(on_view_mode, |ui, a, all: bool| a.set_view_mode(&ui, all));
     on!(on_step, |ui, a, d: i32| a.step(&ui, d));
     on!(on_side_face, |ui, a, back: bool| a.side_face(&ui, back));
+    on!(on_run_changed, |ui, a| a.run_changed(&ui));
     on!(on_view_measure, |ui, a, kind: i32, x: f32, y: f32| a.measure(&ui, kind, x as f64, y as f64));
     on!(on_zoom, |ui, a, f: f32| a.zoom_by(&ui, f as f64, None));
     on!(on_zoom_fit, |ui, a| a.zoom_fit(&ui));
@@ -596,6 +597,8 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.set_updates_auto(a.store.bool("updates/auto", true));
         ui.set_show_tool_labels(a.store.bool("tool_labels", true));
         ui.set_save_summary(a.store.bool("save_summary", true));
+        ui.set_run_setup(a.store.get("run/setup").and_then(|v| v.as_f64()).unwrap_or(10.0) as f32);
+        ui.set_run_pct(a.store.get("run/pct").and_then(|v| v.as_f64()).unwrap_or(3.0) as f32);
         ui.set_novice(a.store.str("level", "") == "novice");
         ui.set_level_known(!a.store.str("level", "").is_empty());
         ui.set_wizard_at_start(a.store.bool("wizard_at_start", true));
@@ -767,6 +770,15 @@ fn main() -> Result<(), slint::PlatformError> {
                 "welcome" => ui.global::<WelcomeDlg>().set_open(true),
                 "hot" => ui.global::<HotDlg>().set_open(true),
                 "seps" => ui.invoke_set_seps(true),
+                "run" | "runsave" => {
+                    ui.set_run_qty(500.0);
+                    with_app(|a| {
+                        a.run_changed(&ui);
+                        if which == "runsave" {
+                            a.save(&ui);
+                        }
+                    });
+                }
                 "measure" => {
                     with_app(|a| a.debug_measure(&ui));
                 }

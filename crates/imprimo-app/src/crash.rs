@@ -9,7 +9,18 @@ static LAST: Mutex<Option<String>> = Mutex::new(None);
 
 /// The log file: next to settings.json (…/sk.Imprimo.Imprimo/imprimo-error.log).
 pub fn log_path() -> Option<std::path::PathBuf> {
-    directories::ProjectDirs::from("sk", "Imprimo", "Imprimo").map(|d| d.config_dir().join("imprimo-error.log"))
+    config_dir().map(|d| d.join("imprimo-error.log"))
+}
+
+/// Settings and log folder. Debug builds take IMPRIMO_CONFIG_DIR, so test runs and
+/// screenshots never touch the user's own settings.
+pub fn config_dir() -> Option<std::path::PathBuf> {
+    if cfg!(debug_assertions) {
+        if let Some(d) = std::env::var_os("IMPRIMO_CONFIG_DIR") {
+            return Some(std::path::PathBuf::from(d));
+        }
+    }
+    directories::ProjectDirs::from("sk", "Imprimo", "Imprimo").map(|d| d.config_dir().to_path_buf())
 }
 
 /// The last error of this session (for Help → Report a problem…).

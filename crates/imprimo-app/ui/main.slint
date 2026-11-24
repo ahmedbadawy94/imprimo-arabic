@@ -356,6 +356,16 @@ export component AppWindow inherits Window {
     in-out property <bool> sec13: true;
     in-out property <bool> sec14: true;
     in-out property <bool> sec15: true;
+    in-out property <bool> sec16: true;
+    // print run and paper: inputs and the computed lines (empty when no run is entered)
+    in-out property <float> run-qty;
+    in-out property <float> run-setup: 10;
+    in-out property <float> run-pct: 3;
+    in property <string> run-total;
+    in property <[string]> run-lines;   // label, value, label, value, …
+    in property <string> run-note;
+    in property <string> run-summary;
+    callback run-changed();
     // toolbar labels: the user's choice, hidden by themselves in a narrow window
     in-out property <bool> show-tool-labels: true;
     out property <bool> tool-labels: root.show-tool-labels && root.width >= 1440px;
@@ -2099,6 +2109,94 @@ export component AppWindow inherits Window {
                             enabled: root.can-save;
                             clicked => { root.show-best-sheet(); }
                         }
+                    }
+                    Section {
+                        title: T.t("run_group");
+                        summary: root.run-summary;
+                        open: root.sec16;
+                        toggled(o) => { root.sec16 = o; root.section-toggled(16, o); }
+                        Row {
+                            label: T.t("run_qty");
+                            label-width: 130px;
+                            IntField {
+                                value <=> root.run-qty;
+                                minimum: 0;
+                                maximum: 9999999;
+                                min-width: 100px;
+                                edited => { root.run-changed(); }
+                            }
+                            Text {
+                                text: T.t("run_pcs");
+                                color: Theme.text-dim;
+                                vertical-alignment: center;
+                            }
+                        }
+                        Row {
+                            label: T.t("run_setup");
+                            label-width: 130px;
+                            IntField {
+                                value <=> root.run-setup;
+                                minimum: 0;
+                                maximum: 9999;
+                                min-width: 100px;
+                                edited => { root.run-changed(); }
+                            }
+                            Text {
+                                text: T.t("run_sheets_unit");
+                                color: Theme.text-dim;
+                                vertical-alignment: center;
+                            }
+                        }
+                        Row {
+                            label: T.t("run_pct");
+                            label-width: 130px;
+                            NumField {
+                                value <=> root.run-pct;
+                                minimum: 0;
+                                maximum: 100;
+                                decimals: 1;
+                                step: 1;
+                                suffix: " %";
+                                min-width: 100px;
+                                edited => { root.run-changed(); }
+                            }
+                        }
+                        if root.run-total != "": Rectangle {
+                            border-radius: 8px;
+                            background: Theme.control;
+                            VerticalLayout {
+                                padding: 10px;
+                                spacing: 3px;
+                                Text {
+                                    text: T.t("run_prepare");
+                                    color: Theme.text-faint;
+                                    font-size: Theme.font-small;
+                                }
+                                Text {
+                                    text: root.run-total;
+                                    color: Theme.text;
+                                    font-size: 18px;
+                                    font-weight: 600;
+                                    wrap: word-wrap;
+                                }
+                                for k in root.run-lines.length / 2: HorizontalLayout {
+                                    spacing: 8px;
+                                    Text {
+                                        text: root.run-lines[k * 2];
+                                        color: Theme.text-dim;
+                                        horizontal-stretch: 1;
+                                        wrap: word-wrap;
+                                    }
+                                    Text {
+                                        text: root.run-lines[k * 2 + 1];
+                                        color: Theme.text;
+                                        font-weight: 600;
+                                        horizontal-alignment: right;
+                                    }
+                                }
+                            }
+                        }
+                        Hint { text: root.run-note; }
                     }
                     if root.form.mode != 3 && root.form.mode != 4 && root.form.mode != 5: Section {
                         title: T.t("layout_group");

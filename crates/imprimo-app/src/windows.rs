@@ -84,12 +84,12 @@ pub fn cover(ui: &AppWindow) {
         let d = ui.global::<CoverDlg>();
         let (w, h, s) = (d.get_w() as f64, d.get_h() as f64, spine(&d));
         let name = tf("cover_tpl_file", &[("w", &num_txt(w)), ("h", &num_txt(h)), ("s", &num_txt(s))]);
-        let Some(p) = rfd::FileDialog::new()
+        let Some(p) = crate::dialogs::file(|| rfd::FileDialog::new()
             .set_title(t("cover_save_tpl").trim_end_matches('…'))
             .set_directory(&dir)
             .set_file_name(&name)
             .add_filter("PDF", &["pdf"])
-            .save_file()
+            .save_file())
         else {
             return;
         };
@@ -169,12 +169,12 @@ pub fn spots(last_dir: &str) {
     });
     let dir = last_dir.to_string();
     d.on_save_ase(move || {
-        let Some(p) = rfd::FileDialog::new()
+        let Some(p) = crate::dialogs::file(|| rfd::FileDialog::new()
             .set_title(t("spots_save"))
             .set_directory(&dir)
             .set_file_name("Imprimo-spot-colors.ase")
             .add_filter("Adobe Swatch Exchange", &["ase"])
-            .save_file()
+            .save_file())
         else {
             return;
         };

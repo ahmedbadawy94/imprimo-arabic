@@ -47,22 +47,46 @@ pub fn three(text: &str, a: &str, b: &str, c: &str) -> i32 {
 }
 
 pub fn open_pdf(title: &str, dir: &str) -> Option<String> {
-    rfd::FileDialog::new()
+    crate::dialogs::file(|| rfd::FileDialog::new()
         .set_title(title)
         .set_directory(dir)
         .add_filter(t("pdf_open_filter").split('(').next().unwrap_or("PDF").trim(), &["pdf", "PDF"])
-        .pick_file()
+        .pick_file())
         .map(|p| p.to_string_lossy().into_owned())
 }
 
 pub fn open_pdfs(title: &str, dir: &str) -> Vec<String> {
-    rfd::FileDialog::new()
+    crate::dialogs::file(|| rfd::FileDialog::new()
         .set_title(title)
         .set_directory(dir)
         .add_filter("PDF", &["pdf", "PDF"])
-        .pick_files()
+        .pick_files())
         .unwrap_or_default()
         .into_iter()
         .map(|p| p.to_string_lossy().into_owned())
         .collect()
+}
+
+thread_local! {
+    static FILE_DIALOG_OPEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Every open/save/folder dialog goes through here: one at a time (a second click while
+/// one is open does nothing), and a failure inside the system dialog (macOS once returned
+/// no panel) becomes a message instead of a crash.
+pub fn file<R>(f: impl FnOnce() -> Option<R>) -> Option<R> {
+    if FILE_DIALOG_OPEN.with(|o| o.replace(true)) {
+        return None;
+    }
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
+    FILE_DIALOG_OPEN.with(|o| o.set(false));
+    match r {
+        Ok(v) => v,
+        Err(_) => {
+            let _ = slint::invoke_from_event_loop(|| {
+                let _ = std::panic::catch_unwind(|| warn(&t("file_dialog_failed")));
+            });
+            None
+        }
+    }
 }

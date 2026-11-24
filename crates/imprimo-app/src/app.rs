@@ -2536,12 +2536,12 @@ impl App {
             (Some(p), false) => p.clone(),
             _ => {
                 let stem = self.path.as_deref().map(|p| Path::new(p).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()).unwrap_or_default();
-                let Some(p) = rfd::FileDialog::new()
+                let Some(p) = crate::dialogs::file(|| rfd::FileDialog::new()
                     .set_title(t("proj_save_as").trim_end_matches('…'))
                     .set_directory(&self.last_dir)
                     .set_file_name(format!("{stem}.imprimo"))
                     .add_filter(t("proj_filter"), &["imprimo"])
-                    .save_file()
+                    .save_file())
                 else {
                     return false;
                 };
@@ -2577,7 +2577,7 @@ impl App {
             crate::dialogs::info(&t("proj_no_file"));
             return;
         };
-        let Some(parent) = rfd::FileDialog::new().set_title(t("proj_pack_choose")).set_directory(&self.last_dir).pick_folder() else { return };
+        let Some(parent) = crate::dialogs::file(|| rfd::FileDialog::new().set_title(t("proj_pack_choose")).set_directory(&self.last_dir).pick_folder()) else { return };
         let stem = self
             .project
             .as_ref()
@@ -3649,7 +3649,7 @@ impl App {
 
     pub fn icc_chosen(&mut self, ui: &AppWindow, idx: i32) {
         if self.icc_values.get(idx as usize).map(|s| s.as_str()) == Some(CHOOSE) {
-            let path = rfd::FileDialog::new().set_title(t("icc_dialog")).set_directory(&self.last_dir).add_filter("ICC", &["icc", "icm"]).pick_file();
+            let path = crate::dialogs::file(|| rfd::FileDialog::new().set_title(t("icc_dialog")).set_directory(&self.last_dir).add_filter("ICC", &["icc", "icm"]).pick_file());
             let mut i = self.icc_prev;
             if let Some(p) = path {
                 let r = self.add_icc(ui, &p.to_string_lossy());
@@ -3769,12 +3769,12 @@ impl App {
         }
         let stem = Path::new(&src_path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         let dir = Path::new(&src_path).parent().map(|p| p.to_path_buf()).unwrap_or_default();
-        let Some(path) = rfd::FileDialog::new()
+        let Some(path) = crate::dialogs::file(|| rfd::FileDialog::new()
             .set_title(t("save_title"))
             .set_directory(&dir)
             .set_file_name(format!("{stem}{}.pdf", t("suffix")))
             .add_filter("PDF", &["pdf"])
-            .save_file()
+            .save_file())
         else {
             return;
         };

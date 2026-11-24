@@ -566,6 +566,13 @@ export component AboutPanel inherits Modal {
             text: T.t("about_commercial");
             wrap: word-wrap;
         }
+        // no warranty, in plain words (the GPL says it in sections 15 and 16)
+        Text {
+            text: T.t("about_disclaimer");
+            wrap: word-wrap;
+            color: Theme.text-dim;
+            font-size: Theme.font-small;
+        }
         HorizontalLayout {
             spacing: 8px;
             Button {
@@ -1944,6 +1951,20 @@ export component SavePanel inherits Modal {
                     horizontal-stretch: 1;
                     min-width: 0px;
                 }
+            }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            VerticalLayout {
+                alignment: start;
+                padding-top: 1px;
+                Icon { source: @image-url("icons/info.svg"); width: 14px; height: 14px; tint: Theme.text-dim; }
+            }
+            Text {
+                text: T.t("sum_proof");
+                color: Theme.text-dim;
+                wrap: word-wrap;
+                horizontal-stretch: 1;
             }
         }
         Rectangle { height: 1px; background: Theme.divider; }

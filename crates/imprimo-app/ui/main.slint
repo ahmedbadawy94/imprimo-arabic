@@ -3,9 +3,9 @@
 import { Palette } from "std-widgets.slint";
 import { T, Tip, Theme, Icon, Hint, Label, StepHeader, Section, Row, Button, IconButton, ToolItem, ToolGroup, CheckBox, Switch, ComboBox, LineEdit, NumField, IntField, ToolBtn, Segmented, SegItem, Tabs, ScrollView, CheckItem, CheckList, IssueItem } from "widgets.slint";
 
-import { InputDlg, InputPanel, PresetsDlg, PresetsPanel, CoverDlg, CoverPanel, SpotsDlg, SpotsPanel, SpotRow, ExamplesDlg, ExamplesPanel, Lesson, AboutDlg, AboutPanel, TextDlg, TextPanel, SettingsDlg, SettingsPanel, WelcomeDlg, WelcomePanel, WizardDlg, WizardPanel, FoldDlg, FoldPanel, SigFoldDlg, SigFoldPanel, SigInfo, HotDlg, HotPanel, BatchDlg, BatchPanel, BatchRow, SheetDlg, SheetPanel, SheetRow } from "dialogs.slint";
+import { InputDlg, InputPanel, PresetsDlg, PresetsPanel, CoverDlg, CoverPanel, SpotsDlg, SpotsPanel, SpotRow, ExamplesDlg, ExamplesPanel, Lesson, AboutDlg, AboutPanel, TextDlg, TextPanel, SettingsDlg, SettingsPanel, WelcomeDlg, WelcomePanel, WizardDlg, WizardPanel, FoldDlg, FoldPanel, SigFoldDlg, SigFoldPanel, SigInfo, HotDlg, HotPanel, BatchDlg, BatchPanel, BatchRow, SheetDlg, SheetPanel, SheetRow, SaveDlg, SavePanel } from "dialogs.slint";
 
-export { T, Theme, CheckItem, IssueItem, SegItem, InputDlg, PresetsDlg, CoverDlg, SpotsDlg, SpotRow, ExamplesDlg, Lesson, AboutDlg, TextDlg, SettingsDlg, WelcomeDlg, WizardDlg, FoldDlg, SigFoldDlg, SigInfo, HotDlg, BatchDlg, BatchRow, SheetDlg, SheetRow, Palette }
+export { SaveDlg, T, Theme, CheckItem, IssueItem, SegItem, InputDlg, PresetsDlg, CoverDlg, SpotsDlg, SpotRow, ExamplesDlg, Lesson, AboutDlg, TextDlg, SettingsDlg, WelcomeDlg, WizardDlg, FoldDlg, SigFoldDlg, SigInfo, HotDlg, BatchDlg, BatchRow, SheetDlg, SheetRow, Palette }
 
 // Every value of the panel; Rust turns it into imprimo_core::Settings.
 export struct Form {
@@ -351,6 +351,8 @@ export component AppWindow inherits Window {
     in-out property <bool> show-tool-labels: true;
     out property <bool> tool-labels: root.show-tool-labels && root.width >= 1440px;
     callback tool-labels-changed(bool);
+    in-out property <bool> save-summary: true;   // summary before saving
+    callback save-summary-changed(bool);
     // first-start tips: 0 = none, 1 tool, 2 check, 3 save
     in-out property <int> tip-step;
     callback tips-done();
@@ -2921,6 +2923,15 @@ export component AppWindow inherits Window {
             }
         }
     }
+    if SaveDlg.open: SavePanel {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        issues: root.issues;
+        page(i) => { root.page-clicked(i); }
+        settings => { root.tab = 2; }
+    }
     if ExamplesDlg.open: ExamplesPanel { x: 0; y: 0; width: root.width; height: root.height; }
     if AboutDlg.open: AboutPanel { x: 0; y: 0; width: root.width; height: root.height; }
     if TextDlg.open: TextPanel { x: 0; y: 0; width: root.width; height: root.height; }
@@ -2934,6 +2945,7 @@ export component AppWindow inherits Window {
         theme-index: root.theme-index;
         updates-auto: root.updates-auto;
         tool-labels: root.show-tool-labels;
+        save-summary: root.save-summary;
         novice: root.novice;
         level(n) => {
             root.novice = n;
@@ -2952,6 +2964,10 @@ export component AppWindow inherits Window {
         tool-labels-changed(on) => {
             root.show-tool-labels = on;
             root.tool-labels-changed(on);
+        }
+        save-summary-changed(on) => {
+            root.save-summary = on;
+            root.save-summary-changed(on);
         }
     }
     if WelcomeDlg.open: WelcomePanel {

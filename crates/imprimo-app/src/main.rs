@@ -537,6 +537,18 @@ fn main() -> Result<(), slint::PlatformError> {
         let _ = &ui;
         a.store.set("tips_done", true);
     });
+    {
+        let w = ui.as_weak();
+        ui.global::<SaveDlg>().on_confirm(move || {
+            if let Some(ui) = w.upgrade() {
+                with_app(|a| a.save_now(&ui, true));
+            }
+        });
+    }
+    on!(on_save_summary_changed, |ui, a, on: bool| {
+        let _ = &ui;
+        a.store.set("save_summary", on);
+    });
     on!(on_tool_labels_changed, |ui, a, on: bool| {
         let _ = &ui;
         a.store.set("tool_labels", on);
@@ -580,6 +592,7 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.set_theme_index(i as i32);
         ui.set_updates_auto(a.store.bool("updates/auto", true));
         ui.set_show_tool_labels(a.store.bool("tool_labels", true));
+        ui.set_save_summary(a.store.bool("save_summary", true));
         ui.set_novice(a.store.str("level", "") == "novice");
         ui.set_level_known(!a.store.str("level", "").is_empty());
         ui.set_wizard_at_start(a.store.bool("wizard_at_start", true));
@@ -751,6 +764,9 @@ fn main() -> Result<(), slint::PlatformError> {
                 "welcome" => ui.global::<WelcomeDlg>().set_open(true),
                 "hot" => ui.global::<HotDlg>().set_open(true),
                 "seps" => ui.invoke_set_seps(true),
+                "save" => {
+                    with_app(|a| a.save(&ui));
+                }
                 w if w.starts_with("tip") => ui.set_tip_step(w[3..].parse().unwrap_or(1)),
                 // IMPRIMO_DEBUG_ALIGN="0:1,0:4": number 0 to the middle across, then up/down
                 "align" => {

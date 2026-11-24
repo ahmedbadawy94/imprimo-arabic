@@ -3,7 +3,7 @@
 // Each one has a global with its state (Rust sets it) and `open`.
 
 import { Palette } from "std-widgets.slint";
-import { T, Hint, NumField, IntField, Row, Theme, Button, IconButton, LineEdit, ComboBox, CheckBox, Switch, ScrollView, ListBox, TextArea, Icon } from "widgets.slint";
+import { T, Hint, NumField, IntField, Row, Theme, Button, IconButton, LineEdit, ComboBox, CheckBox, Switch, ScrollView, ListBox, TextArea, Icon, IssueItem } from "widgets.slint";
 
 // The host of every panel: dims the window, swallows clicks and the wheel behind the card,
 // Escape or × closes. Only one level deep per panel; later panels are drawn on top.
@@ -662,6 +662,7 @@ export component SettingsPanel inherits Modal {
     in property <int> theme-index;
     in property <bool> updates-auto;
     in property <bool> tool-labels;
+    in property <bool> save-summary;
     in property <bool> novice;
     callback level(bool);
     callback wizard();
@@ -669,6 +670,7 @@ export component SettingsPanel inherits Modal {
     callback theme(int);
     callback updates-auto-changed(bool);
     callback tool-labels-changed(bool);
+    callback save-summary-changed(bool);
     title: T.t("settings_title");
     card-width: 460px;
     close => { SettingsDlg.open = false; }
@@ -715,6 +717,11 @@ export component SettingsPanel inherits Modal {
             text: T.t("set_tool_labels");
             checked: root.tool-labels;
             toggled => { root.tool-labels-changed(self.checked); }
+        }
+        CheckBox {
+            text: T.t("set_save_summary");
+            checked: root.save-summary;
+            toggled => { root.save-summary-changed(self.checked); }
         }
         CheckBox {
             text: T.t("upd_auto");
@@ -1800,6 +1807,150 @@ export component SheetPanel inherits Modal {
                 text: T.t("close");
                 primary: true;
                 clicked => { SheetDlg.open = false; }
+            }
+        }
+    }
+}
+
+// Summary before saving: what files come out, the sheets, the standard and the checks.
+export global SaveDlg {
+    in-out property <bool> open;
+    in-out property <[string]> files;
+    in-out property <string> sheets;
+    in-out property <string> standard;
+    in-out property <string> folder;
+    in-out property <string> ink;
+    in-out property <bool> ink-warn;
+    in-out property <bool> errors;
+    callback confirm();
+}
+
+export component SavePanel inherits Modal {
+    in property <[IssueItem]> issues;
+    callback page(int);
+    callback settings();
+    title: T.t("sum_title");
+    card-width: 560px;
+    close => { SaveDlg.open = false; }
+    VerticalLayout {
+        padding: 16px;
+        padding-top: 8px;
+        spacing: 9px;
+        Row {
+            label: T.t("sum_files");
+            label-width: 110px;
+            VerticalLayout {
+                spacing: 2px;
+                for f in SaveDlg.files: Text {
+                    text: f;
+                    color: Theme.text;
+                    font-family: "Menlo";
+                    font-size: 11px;
+                    overflow: elide;
+                }
+            }
+        }
+        Row {
+            label: T.t("sum_folder");
+            label-width: 110px;
+            Text { text: SaveDlg.folder; color: Theme.text-dim; overflow: elide; vertical-alignment: center; }
+        }
+        Row {
+            label: T.t("sum_sheets");
+            label-width: 110px;
+            Text { text: SaveDlg.sheets; color: Theme.text; wrap: word-wrap; vertical-alignment: center; }
+        }
+        Row {
+            label: T.t("sum_standard");
+            label-width: 110px;
+            Text { text: SaveDlg.standard; color: Theme.text; wrap: word-wrap; vertical-alignment: center; }
+        }
+        Row {
+            label: T.t("sum_check");
+            label-width: 110px;
+            VerticalLayout {
+                spacing: 2px;
+                if root.issues.length == 0: HorizontalLayout {
+                    spacing: 6px;
+                    Icon { source: @image-url("icons/circle-check.svg"); tint: Theme.ok; width: 14px; height: 14px; }
+                    Text { text: T.t("sum_no_issues"); color: Theme.text; }
+                }
+                for it in root.issues: Rectangle {
+                    border-radius: 4px;
+                    background: ita.has-hover && it.page >= 0 ? Theme.control-hover : transparent;
+                    HorizontalLayout {
+                        padding: 3px;
+                        spacing: 6px;
+                        VerticalLayout {
+                            alignment: start;
+                            padding-top: 1px;
+                            Icon {
+                                source: it.level == "error" ? @image-url("icons/circle-x.svg") : @image-url("icons/triangle-alert.svg");
+                                tint: it.level == "error" ? Theme.error : Theme.warn;
+                                width: 14px;
+                                height: 14px;
+                            }
+                        }
+                        Text {
+                            text: it.text;
+                            color: Theme.text;
+                            wrap: word-wrap;
+                            horizontal-stretch: 1;
+                            min-width: 0px;
+                        }
+                    }
+                    ita := TouchArea {
+                        mouse-cursor: it.page >= 0 ? pointer : default;
+                        clicked => {
+                            if it.page >= 0 {
+                                SaveDlg.open = false;
+                                root.page(it.page);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Row {
+            label: T.t("sum_ink");
+            label-width: 110px;
+            HorizontalLayout {
+                spacing: 6px;
+                if SaveDlg.ink-warn: VerticalLayout {
+                    alignment: start;
+                    padding-top: 1px;
+                    Icon { source: @image-url("icons/triangle-alert.svg"); tint: Theme.warn; width: 14px; height: 14px; }
+                }
+                Text {
+                    text: SaveDlg.ink;
+                    color: SaveDlg.ink-warn ? Theme.text : Theme.text-dim;
+                    wrap: word-wrap;
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                }
+            }
+        }
+        Rectangle { height: 1px; background: Theme.divider; }
+        HorizontalLayout {
+            spacing: 8px;
+            Hint {
+                text: T.t("sum_hint");
+                vertical-alignment: center;
+            }
+            Button {
+                text: T.t("sum_settings");
+                clicked => {
+                    SaveDlg.open = false;
+                    root.settings();
+                }
+            }
+            Button {
+                text: SaveDlg.errors ? T.t("save_anyway") : T.t("sum_save");
+                primary: true;
+                clicked => {
+                    SaveDlg.open = false;
+                    SaveDlg.confirm();
+                }
             }
         }
     }

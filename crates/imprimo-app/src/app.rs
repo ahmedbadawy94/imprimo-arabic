@@ -138,6 +138,7 @@ pub struct App {
     sep_names: Vec<String>,
     sep_rgb: Vec<[f32; 3]>,
     sep_cov: Vec<f32>,
+    sep_max_v: f64,
     sep_hidden: Vec<String>,
     sep_single: Option<String>,
     num_fields: Vec<imprimo_core::settings::NumberField>,
@@ -215,6 +216,7 @@ impl App {
             sep_names: vec![],
             sep_rgb: vec![],
             sep_cov: vec![],
+            sep_max_v: 0.0,
             sep_hidden: vec![],
             sep_single: None,
             num_fields: vec![Default::default()],
@@ -2038,6 +2040,7 @@ impl App {
                 self.sep_names = names;
                 self.sep_rgb = rgb;
                 self.sep_cov = coverage;
+                self.sep_max_v = max as f64;
                 // the page under the highest ink
                 let page = self.plan.as_ref().and_then(|p| {
                     p.sides.get(self.side_idx)?.items.iter().find(|it| at.0 >= it.trim[0] && at.0 <= it.trim[2] && at.1 >= it.trim[1] && at.1 <= it.trim[3]).and_then(|it| it.page)
@@ -3518,7 +3521,90 @@ impl App {
 
     // ------------------------------------------------------------ saving
 
+    /// Save button / Cmd+E: the summary first (unless switched off in Settings).
     pub fn save(&mut self, ui: &AppWindow) {
+        if self.store.bool("save_summary", true) {
+            self.save_summary(ui);
+        } else {
+            self.save_now(ui, false);
+        }
+    }
+
+    /// What will be saved: file names, sheets, standard, checks, ink.
+    fn save_summary(&mut self, ui: &AppWindow) {
+        let (Some(plan), Some(src_path)) = (self.plan.clone(), self.path.clone()) else { return };
+        let s = self.read_settings(ui);
+        let printed: Vec<&LayerEntry> = self.layers.iter().filter(|e| e.layer.kind != "crease").collect();
+        let has_layers = !printed.is_empty() && !self.gang_active;
+        let want = ExportWants {
+            print: s.export_print || !has_layers,
+            layers: has_layers && s.export_layers,
+            combined: has_layers && s.export_combined,
+            dummy: s.export_dummy && (s.mode == "booklet" || s.mode == "signatures"),
+        };
+        if !(want.print || want.layers || want.combined) {
+            crate::dialogs::warn(&t("out_none"));
+            return;
+        }
+        let stem = Path::new(&src_path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let dir = Path::new(&src_path).parent().map(|p| p.to_path_buf()).unwrap_or_default();
+        let main = dir.join(format!("{stem}{}.pdf", t("suffix"))).to_string_lossy().into_owned();
+        let lys: Vec<&Layer> = printed.iter().map(|e| &e.layer).collect();
+        let paths = output_paths(&main, &lys);
+        let mut files = vec![];
+        if want.print {
+            files.push(basename(&paths.print));
+        }
+        if want.layers {
+            files.extend(paths.layers.iter().map(|p| basename(p)));
+        }
+        if want.combined {
+            files.push(basename(&paths.combined));
+        }
+        if want.dummy {
+            files.push(basename(&paths.dummy));
+        }
+        let home = std::env::var("HOME").unwrap_or_default();
+        let mut folder = std::fs::canonicalize(&dir).unwrap_or(dir.clone()).to_string_lossy().into_owned();
+        if !home.is_empty() && folder.starts_with(&home) {
+            folder = format!("~{}", &folder[home.len()..]);
+        }
+        let duplex = plan.sides.iter().any(|sd| sd.is_back);
+        let sheets = tf(
+            "sum_sheets_text",
+            &[
+                ("n", &plan.n_sheets),
+                ("size", &ui.get_stat_size().to_string()),
+                ("sides", &t(if duplex { "sum_duplex" } else { "sum_simplex" })),
+                ("usage", &ui.get_stat_usage().to_string()),
+            ],
+        );
+        let (standard, errors) = match self.check(ui, &s) {
+            Some((ex, items)) => (ex.label.clone().unwrap_or_else(|| t("std_none")), items.iter().any(|(l, ..)| *l == Level::Error)),
+            None => (t("std_none"), false),
+        };
+        // ink is measured only by the separations view, for the sheet side on screen
+        let max = ui.get_sep_max().to_string();
+        let (ink, ink_warn) = if ui.get_sep_mode() && !max.is_empty() {
+            let over = ui.get_sep_tac_on() && self.sep_max_v > ui.get_sep_tac() as f64;
+            (tf("sum_ink_seen", &[("max", &max), ("tac", &(ui.get_sep_tac().round() as i64))]), over)
+        } else {
+            (t("sum_ink_unchecked"), false)
+        };
+        let g = ui.global::<crate::SaveDlg>();
+        g.set_files(model(files.into_iter().map(|f| ss(&f)).collect()));
+        g.set_folder(ss(&folder));
+        g.set_sheets(ss(&sheets));
+        g.set_standard(ss(&standard));
+        g.set_ink(ss(&ink));
+        g.set_ink_warn(ink_warn);
+        g.set_errors(errors);
+        g.set_open(true);
+    }
+
+    /// Ask for the file name and write the outputs; `summary_seen` skips the error question
+    /// (the summary already showed the errors and the user chose "Save anyway").
+    pub fn save_now(&mut self, ui: &AppWindow, summary_seen: bool) {
         let (Some(plan), Some(src_path)) = (self.plan.clone(), self.path.clone()) else { return };
         let s = self.read_settings(ui);
         let printed: Vec<&LayerEntry> = self.layers.iter().filter(|e| e.layer.kind != "crease").collect();
@@ -3575,7 +3661,7 @@ impl App {
         if !exists.is_empty() && !crate::dialogs::ask(&tf("overwrite", &[("files", &exists.join("\n"))])) {
             return;
         }
-        if let Some((ex, items)) = self.check(ui, &s) {
+        if let (false, Some((ex, items))) = (summary_seen, self.check(ui, &s)) {
             let errors: Vec<String> = items.iter().filter(|(l, ..)| *l == Level::Error).map(|(_, t, _)| format!("• {}", strip_tags(t))).collect();
             if let (Some(label), false) = (&ex.label, errors.is_empty()) {
                 let q = tf("save_confirm", &[("std", label), ("errors", &errors.join("\n"))]);

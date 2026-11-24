@@ -223,12 +223,7 @@ fn number_ops(side: &Side, s: &Settings, spot: bool) -> Vec<String> {
         let txt = encode_str(&plain);
         for f in &fields {
             let size = f.size.max(4.0);
-            let (ax, ay) = (mm(f.x), it.h - mm(f.y));
-            let local: Matrix = if f.rot == 90 {
-                [0.0, 1.0, -1.0, 0.0, ax + size * 0.72, ay - crate::fonts::text_width(&plain, size)]
-            } else {
-                [1.0, 0.0, 0.0, 1.0, ax, ay - size * 0.72]
-            };
+            let local: Matrix = f.text_matrix(crate::fonts::text_width(&plain, size), it.h);
             let fill = match f.color.as_str() {
                 "white" => "0 0 0 0 k".to_string(),
                 "cmyk" => format!("{} {} {} {} k", n(f.cmyk[0] / 100.0), n(f.cmyk[1] / 100.0), n(f.cmyk[2] / 100.0), n(f.cmyk[3] / 100.0)),

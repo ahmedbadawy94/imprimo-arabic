@@ -93,11 +93,30 @@ pub struct NumberField {
     pub rot: i64,      // 0 | 90
     pub color: String, // black | white | cmyk | spot
     pub cmyk: [f64; 4], // 0–100 for "cmyk"
+    pub halign: i64,   // the point is the number's 0 start | 1 middle | 2 end
+    pub valign: i64,   // … 0 top | 1 middle | 2 bottom
+}
+
+impl NumberField {
+    /// Text → card: the number's text space (baseline at y = 0, `width` long, cap height
+    /// `cap`) placed so the alignment point sits at (x, y) of a piece `piece_h` tall.
+    pub fn text_matrix(&self, width: f64, piece_h: f64) -> [f64; 6] {
+        let size = self.size.max(4.0);
+        let cap = size * 0.72;
+        let (ax, ay) = (self.x * 72.0 / 25.4, piece_h - self.y * 72.0 / 25.4);
+        let (u, v) = (width * self.halign.clamp(0, 2) as f64 / 2.0, cap * (1.0 - self.valign.clamp(0, 2) as f64 / 2.0));
+        if self.rot == 90 {
+            // reads bottom to top: text u → card +y, text v → card −x
+            [0.0, 1.0, -1.0, 0.0, ax + v, ay - u]
+        } else {
+            [1.0, 0.0, 0.0, 1.0, ax - u, ay - v]
+        }
+    }
 }
 
 impl Default for NumberField {
     fn default() -> Self {
-        NumberField { x: 5.0, y: 5.0, size: 10.0, rot: 0, color: "black".into(), cmyk: [0.0, 100.0, 100.0, 10.0] }
+        NumberField { x: 5.0, y: 5.0, size: 10.0, rot: 0, color: "black".into(), cmyk: [0.0, 100.0, 100.0, 10.0], halign: 0, valign: 0 }
     }
 }
 

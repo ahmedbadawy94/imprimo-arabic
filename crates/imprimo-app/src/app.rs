@@ -2985,7 +2985,7 @@ impl App {
         s.num_format = "Nº {00000}".into();
         s.num_fields = vec![
             NumberField { x: 60.0, y: 36.0, size: 11.0, ..Default::default() },
-            NumberField { x: 116.0, y: 10.0, size: 12.0, rot: 90, color: "white".into(), ..Default::default() },
+            NumberField { x: 120.0, y: 25.0, size: 12.0, rot: 90, color: "white".into(), halign: 1, valign: 1, ..Default::default() },
         ];
         let key = self.sheet_key(ui);
         self.apply_settings(ui, &s, Some(&key));
@@ -3007,6 +3007,8 @@ impl App {
                 m: f.cmyk[1] as f32,
                 yy: f.cmyk[2] as f32,
                 k: f.cmyk[3] as f32,
+                halign: f.halign as i32,
+                valign: f.valign as i32,
             })
             .collect();
         ui.set_num_fields(model(rows));
@@ -3024,6 +3026,8 @@ impl App {
             "m" => f.cmyk[1] = v.clamp(0.0, 100.0),
             "yy" => f.cmyk[2] = v.clamp(0.0, 100.0),
             "k" => f.cmyk[3] = v.clamp(0.0, 100.0),
+            "halign" => f.halign = (v as i64).clamp(0, 2),
+            "valign" => f.valign = (v as i64).clamp(0, 2),
             _ => return,
         }
         self.show_num_fields(ui);
@@ -3061,11 +3065,9 @@ impl App {
                 continue;
             }
             let Some(f) = self.num_fields.get_mut(idx) else { return false };
-            let size = f.size.max(4.0);
-            // the click is the middle of the number's left edge
-            let top = cy + size * 0.5;
+            // the click is the alignment point (e.g. the middle of the stub with ⊕ ⊕)
             f.x = ((to_mm(cx) * 2.0).round() / 2.0).max(0.0);
-            f.y = ((to_mm(it.h - top) * 2.0).round() / 2.0).max(0.0);
+            f.y = ((to_mm(it.h - cy) * 2.0).round() / 2.0).max(0.0);
             ui.set_num_place_index(-1);
             self.show_num_fields(ui);
             self.changed(ui);
@@ -3114,10 +3116,14 @@ impl App {
             for (fi, f) in self.num_fields.iter().enumerate() {
                 let size = f.size.max(4.0);
                 let w = imprimo_core::fonts::text_width(&sample, size);
-                let (ax, ay) = (mm(f.x), it.h - mm(f.y));
-                let (bw, bh) = if f.rot == 90 { (size, w) } else { (w, size) };
+                // the press in the number's text space
+                let m = f.text_matrix(w, it.h);
+                let det = m[0] * m[3] - m[1] * m[2];
+                let (dx, dy) = (cx - m[4], cy - m[5]);
+                let (u, v) = ((m[3] * dx - m[2] * dy) / det, (-m[1] * dx + m[0] * dy) / det);
                 let pad = 3.0;
-                if cx >= ax - pad && cx <= ax + bw + pad && cy <= ay + pad && cy >= ay - bh - pad {
+                if u >= -pad && u <= w + pad && v >= -pad && v <= size * 0.72 + pad {
+                    let (ax, ay) = (mm(f.x), it.h - mm(f.y));
                     self.view.num_drag = Some((i, fi, cx - ax, cy - ay));
                     return true;
                 }

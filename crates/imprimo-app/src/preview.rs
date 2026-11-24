@@ -877,11 +877,11 @@ fn draw_number_boxes(pix: &mut Pixmap, frame: &Frame, side: usize, s2w: &Matrix)
         for f in &fields {
             let size = f.size.max(4.0);
             let w = imprimo_core::fonts::text_width(&txt, size);
-            let (ax, ay) = (imprimo_core::geom::mm(f.x), it.h - imprimo_core::geom::mm(f.y));
             let pad = 1.5;
-            // the box in card space (y up): x0, y0, x1, y1
-            let r = if f.rot == 90 { [ax - pad, ay - w - pad, ax + size + pad, ay + pad] } else { [ax - pad, ay - size - pad, ax + w + pad, ay + pad] };
-            let m = compose(&it.matrix, s2w);
+            let cap = size * 0.72;
+            // the box in the number's text space (baseline y = 0), then to the device
+            let r = [-pad, -pad, w + pad, cap + pad];
+            let m = compose(&compose(&f.text_matrix(w, it.h), &it.matrix), s2w);
             let p = |x: f64, y: f64| ((m[0] * x + m[2] * y + m[4]) as f32, (m[1] * x + m[3] * y + m[5]) as f32);
             let mut pb = PathBuilder::new();
             let c = [p(r[0], r[1]), p(r[2], r[1]), p(r[2], r[3]), p(r[0], r[3])];

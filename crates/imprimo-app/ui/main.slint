@@ -169,6 +169,8 @@ export struct NumFieldUi {
     m: float,
     yy: float,
     k: float,
+    halign: int,
+    valign: int,
 }
 
 export struct FileLine {
@@ -2058,6 +2060,23 @@ export component AppWindow inherits Window {
                                             selected => { root.num-field-edit(i, "rot", self.current-index); }
                                         }
                                     }
+                                    // alignment around the point, like Align in a drawing program
+                                    HorizontalLayout {
+                                        spacing: 2px;
+                                        for a[ai] in [
+                                            { icon: @image-url("icons/align-start-vertical.svg"), tip: T.t("num_al_l"), key: "halign", v: 0 },
+                                            { icon: @image-url("icons/align-center-vertical.svg"), tip: T.t("num_al_c"), key: "halign", v: 1 },
+                                            { icon: @image-url("icons/align-end-vertical.svg"), tip: T.t("num_al_r"), key: "halign", v: 2 },
+                                            { icon: @image-url("icons/align-start-horizontal.svg"), tip: T.t("num_al_t"), key: "valign", v: 0 },
+                                            { icon: @image-url("icons/align-center-horizontal.svg"), tip: T.t("num_al_m"), key: "valign", v: 1 },
+                                            { icon: @image-url("icons/align-end-horizontal.svg"), tip: T.t("num_al_b"), key: "valign", v: 2 },
+                                        ]: IconButton {
+                                            icon: a.icon;
+                                            tip: a.tip;
+                                            checked: a.key == "halign" ? f.halign == a.v : f.valign == a.v;
+                                            clicked => { root.num-field-edit(i, a.key, a.v); }
+                                        }
+                                    }
                                     ComboBox {
                                         model: [T.t("num_black"), T.t("num_white"), T.t("num_cmyk"), T.t("num_spot")];
                                         current-index: f.color;
@@ -2090,6 +2109,7 @@ export component AppWindow inherits Window {
                                     vertical-alignment: center;
                                 }
                             }
+                            Hint { text: T.t("num_al_hint"); }
                             Hint { text: T.t("num_tip"); }
                         }
                     }

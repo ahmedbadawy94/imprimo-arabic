@@ -360,9 +360,22 @@ export component AppWindow inherits Window {
     in-out property <bool> show-tool-labels: true;
     out property <bool> tool-labels: root.show-tool-labels && root.width >= 1440px;
     callback tool-labels-changed(bool);
+    // left panel: scroll a page / sheet side thumbnail into view (token changes = do it)
+    in property <int> reveal-page: -1;
+    in property <int> reveal-page-token;
+    in property <int> reveal-side: -1;
+    in property <int> reveal-side-token;
     in property <bool> side-back;          // the sheet side on screen is the back
     in property <bool> sheet-has-back;     // this sheet is printed on both sides
     callback side-face(bool);
+    // measuring (Shift + drag): the line in view coordinates and its label
+    callback view-measure(int, length, length);   // 0 press, 1 move, 2 release, 3 clear
+    in property <bool> measure-on;
+    in property <length> measure-x1;
+    in property <length> measure-y1;
+    in property <length> measure-x2;
+    in property <length> measure-y2;
+    in property <string> measure-label;
     // pieces of the selected pages, the piece under the cursor and its label
     in property <[Box4]> piece-marks;
     in property <Box4> piece-hover;
@@ -595,6 +608,7 @@ export component AppWindow inherits Window {
                 }
             }
             if e.text == Key.Escape && root.num-place-index >= 0 { root.num-place-index = -1; return accept; }
+            if e.text == Key.Escape && root.measure-on { root.view-measure(3, 0, 0); return accept; }
             if e.text == "v" || e.text == "V" { root.tool = 1; return accept; }
             if e.text == "h" || e.text == "H" { root.tool = 0; return accept; }
             if e.text == " " { root.space-hand = true; return accept; }
@@ -906,9 +920,27 @@ export component AppWindow inherits Window {
                         height: 1px;
                         background: Theme.divider;
                     }
+                    // what this tab is for, next to the toolbar's "All" (the check of the whole job)
+                    if root.side-tab == 1: VerticalLayout {
+                        padding: 12px;
+                        padding-bottom: 8px;
+                        Hint { text: T.t("sheets_tab_hint"); }
+                    }
                     if root.side-tab == 1: Flickable {
                         vertical-stretch: 1;
                         content-height: root.sides-height;
+                        // scroll so that the requested thumbnail is visible
+                        property <int> reveal: root.reveal-side-token;
+                        changed reveal => {
+                            if root.reveal-side >= 0 && root.reveal-side < root.sides.length {
+                                let p = root.sides[root.reveal-side];
+                                if p.y + self.content-y < 0 {
+                                    self.content-y = min(0px, -(p.y - 10px));
+                                } else if p.y + p.h + 28px + self.content-y > self.height {
+                                    self.content-y = max(-(self.content-height - self.height), -(p.y + p.h + 28px - self.height));
+                                }
+                            }
+                        }
                         for p[i] in root.sides: Rectangle {
                             x: p.x;
                             y: p.y;
@@ -959,6 +991,18 @@ export component AppWindow inherits Window {
                     if root.side-tab == 0: Flickable {
                         vertical-stretch: 1;
                         content-height: root.pages-height;
+                        // scroll so that the requested thumbnail is visible
+                        property <int> reveal: root.reveal-page-token;
+                        changed reveal => {
+                            if root.reveal-page >= 0 && root.reveal-page < root.pages.length {
+                                let p = root.pages[root.reveal-page];
+                                if p.y + self.content-y < 0 {
+                                    self.content-y = min(0px, -(p.y - 10px));
+                                } else if p.y + p.h + 28px + self.content-y > self.height {
+                                    self.content-y = max(-(self.content-height - self.height), -(p.y + p.h + 28px - self.height));
+                                }
+                            }
+                        }
                         for p[i] in root.pages: Rectangle {
                             x: p.x;
                             y: p.y;
@@ -1388,20 +1432,73 @@ export component AppWindow inherits Window {
                                 font-size: 11px;
                             }
                         }
+                        // measuring line
+                        if !root.overview-mode && root.measure-on: Path {
+                            x: 0;
+                            y: 0;
+                            width: parent.width;
+                            height: parent.height;
+                            viewbox-width: self.width / 1px;
+                            viewbox-height: self.height / 1px;
+                            stroke: Theme.accent;
+                            stroke-width: 2px;
+                            MoveTo { x: root.measure-x1 / 1px; y: root.measure-y1 / 1px; }
+                            LineTo { x: root.measure-x2 / 1px; y: root.measure-y2 / 1px; }
+                        }
+                        for pt in (root.measure-on && !root.overview-mode) ? [{ x: root.measure-x1, y: root.measure-y1 }, { x: root.measure-x2, y: root.measure-y2 }] : []: Rectangle {
+                            x: pt.x - 4px;
+                            y: pt.y - 4px;
+                            width: 8px;
+                            height: 8px;
+                            border-radius: 4px;
+                            background: white;
+                            border-width: 2px;
+                            border-color: Theme.accent;
+                        }
+                        if !root.overview-mode && root.measure-on: Rectangle {
+                            x: max(4px, min((root.measure-x1 + root.measure-x2) / 2 - self.width / 2, parent.width - self.width - 4px));
+                            y: max(4px, min((root.measure-y1 + root.measure-y2) / 2 - self.height - 10px, parent.height - self.height - 4px));
+                            width: mlt.preferred-width + 14px;
+                            height: mlt.preferred-height + 8px;
+                            border-radius: 5px;
+                            background: Theme.accent;
+                            mlt := Text {
+                                text: root.measure-label;
+                                color: white;
+                                font-size: 11px;
+                                font-weight: 600;
+                            }
+                        }
                         if !root.overview-mode: TouchArea {
                             mouse-cursor: root.num-place-index >= 0 ? crosshair
                                 : (root.tool == 1 && !root.space-hand) ? (self.pressed ? move : default)
                                 : self.pressed ? grabbing : grab;
+                            // Shift + drag measures; a plain press clears the measurement
+                            property <bool> measuring;
                             pointer-event(e) => {
                                 if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
-                                    root.view-pointer(0, self.mouse-x, self.mouse-y);
                                     fs.focus();
+                                    if e.modifiers.shift {
+                                        self.measuring = true;
+                                        root.view-measure(0, self.mouse-x, self.mouse-y);
+                                    } else {
+                                        if root.measure-on { root.view-measure(3, 0, 0); }
+                                        root.view-pointer(0, self.mouse-x, self.mouse-y);
+                                    }
                                 } else if e.kind == PointerEventKind.up {
-                                    root.view-pointer(2, self.mouse-x, self.mouse-y);
+                                    if self.measuring {
+                                        self.measuring = false;
+                                        root.view-measure(2, self.mouse-x, self.mouse-y);
+                                    } else {
+                                        root.view-pointer(2, self.mouse-x, self.mouse-y);
+                                    }
                                 }
                             }
                             moved => {
-                                if self.pressed { root.view-pointer(1, self.mouse-x, self.mouse-y); }
+                                if self.pressed {
+                                    if self.measuring { root.view-measure(1, self.mouse-x, self.mouse-y); }
+                                    else { root.view-pointer(1, self.mouse-x, self.mouse-y); }
+                                }
                             }
                             changed mouse-x => { if !self.pressed { root.view-hover(self.mouse-x, self.mouse-y); } }
                             changed mouse-y => { if !self.pressed { root.view-hover(self.mouse-x, self.mouse-y); } }

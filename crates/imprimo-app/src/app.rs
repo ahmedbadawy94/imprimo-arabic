@@ -94,6 +94,7 @@ pub struct View {
     pub fit: bool,
     drag: Option<(f64, f64, f64, f64)>, // start x, y, cx, cy
     num_drag: Option<(usize, usize, f64, f64)>, // item, number field, pointer − anchor (card pt)
+    measure: Option<([f64; 2], [f64; 2])>,      // Shift + drag: from, to (sheet pt)
 }
 
 pub struct App {
@@ -201,7 +202,7 @@ impl App {
             crease_key: None,
             plan: None,
             side_idx: 0,
-            view: View { zoom: 1.0, cx: 0.0, cy: 0.0, fit: true, drag: None, num_drag: None },
+            view: View { zoom: 1.0, cx: 0.0, cy: 0.0, fit: true, drag: None, num_drag: None, measure: None },
             overview: false,
             thumbs: vec![],
             sent: vec![],
@@ -2059,6 +2060,7 @@ impl App {
             self.update_rulers(ui, &s2w, dpr);
             self.update_piece_marks(ui, &s2w, dpr);
             ui.set_piece_label(ss("")); // the view moved: the hover box is out of place
+            self.show_measure(ui, &s2w, dpr);
             let c = ui.global::<crate::Theme>().get_workspace();
             let bg = [c.red(), c.green(), c.blue()];
             // the spinner only when rendering takes longer (no flicker while zooming)
@@ -2795,6 +2797,17 @@ impl App {
         self.update_piece_marks(ui, &s2w, dpr);
     }
 
+    /// Debug: measure from the top-left corner of piece 1 to the bottom-right one of piece 4.
+    pub fn debug_measure(&mut self, ui: &AppWindow) {
+        let dpr = ui.window().scale_factor() as f64;
+        let s2w = self.s2w(ui, dpr);
+        let Some(sd) = self.plan.as_ref().and_then(|p| p.sides.get(self.side_idx)).cloned() else { return };
+        let (Some(a), Some(b)) = (sd.items.first(), sd.items.get(3.min(sd.items.len() - 1))) else { return };
+        let (ba, bb) = (view_box(&a.trim, &s2w, dpr), view_box(&b.trim, &s2w, dpr));
+        self.measure(ui, 0, ba.x as f64 + 3.0, ba.y as f64 + 3.0);
+        self.measure(ui, 2, (bb.x + bb.w) as f64 - 3.0, (bb.y + bb.h) as f64 - 3.0);
+    }
+
     /// Debug: select page 2 and hover the fifth piece (screenshots without input).
     pub fn debug_piece(&mut self, ui: &AppWindow) {
         self.page_select(ui, 1, false, false);
@@ -2806,6 +2819,69 @@ impl App {
         }
     }
 
+    /// Shift + drag on the sheet: measure (0 press, 1 move, 2 release, 3 clear). The ends
+    /// snap to piece corners and edges and to the sheet edges within a few pixels.
+    pub fn measure(&mut self, ui: &AppWindow, kind: i32, x: f64, y: f64) {
+        let dpr = ui.window().scale_factor() as f64;
+        let m = self.s2w(ui, dpr);
+        if kind == 3 {
+            self.view.measure = None;
+            self.show_measure(ui, &m, dpr);
+            return;
+        }
+        let det = m[0] * m[3] - m[1] * m[2];
+        if det.abs() < 1e-12 {
+            return;
+        }
+        let (dx, dy) = (x * dpr - m[4], y * dpr - m[5]);
+        let (mut sx, mut sy) = ((m[3] * dx - m[2] * dy) / det, (-m[1] * dx + m[0] * dy) / det);
+        // snapping: corners first, then single edges
+        let tol = 8.0 * dpr / m[0].abs().max(1e-9); // 8 px in sheet points
+        if let Some(p) = &self.plan {
+            let mut xs = vec![0.0, p.sheet_w];
+            let mut ys = vec![0.0, p.sheet_h];
+            if let Some(sd) = p.sides.get(self.side_idx) {
+                for it in &sd.items {
+                    xs.extend([it.trim[0], it.trim[2]]);
+                    ys.extend([it.trim[1], it.trim[3]]);
+                }
+            }
+            let near = |v: f64, list: &[f64]| list.iter().copied().filter(|c| (c - v).abs() <= tol).min_by(|a, b| (a - v).abs().total_cmp(&(b - v).abs()));
+            if let Some(nx) = near(sx, &xs) {
+                sx = nx;
+            }
+            if let Some(ny) = near(sy, &ys) {
+                sy = ny;
+            }
+        }
+        match kind {
+            0 => self.view.measure = Some(([sx, sy], [sx, sy])),
+            _ => {
+                if let Some((a, _)) = self.view.measure {
+                    self.view.measure = Some((a, [sx, sy]));
+                }
+            }
+        }
+        self.show_measure(ui, &m, dpr);
+    }
+
+    fn show_measure(&self, ui: &AppWindow, m: &Matrix, dpr: f64) {
+        let Some((a, b)) = self.view.measure else {
+            ui.set_measure_on(false);
+            return;
+        };
+        let v = |p: [f64; 2]| ((m[0] * p[0] + m[2] * p[1] + m[4]) / dpr, (m[1] * p[0] + m[3] * p[1] + m[5]) / dpr);
+        let (p1, p2) = (v(a), v(b));
+        ui.set_measure_x1(p1.0 as f32);
+        ui.set_measure_y1(p1.1 as f32);
+        ui.set_measure_x2(p2.0 as f32);
+        ui.set_measure_y2(p2.1 as f32);
+        let (w, h) = (to_mm((b[0] - a[0]).abs()), to_mm((b[1] - a[1]).abs()));
+        let r = |v: f64| num((v * 10.0).round() / 10.0);
+        ui.set_measure_label(ss(tf("measure_label", &[("d", &r(w.hypot(h))), ("x", &r(w)), ("y", &r(h))])));
+        ui.set_measure_on(true);
+    }
+
     /// Pointer click on a piece: select its page in the left panel (the sheet stays);
     /// a click beside the pieces clears the selection.
     fn select_piece(&mut self, ui: &AppWindow, x: f64, y: f64) {
@@ -2814,6 +2890,10 @@ impl App {
         self.page_sel = pdf.into_iter().collect();
         ui.set_page_sel_count(self.page_sel.len() as i32);
         self.mark_selected();
+        if let Some(i) = page {
+            ui.set_reveal_page(i as i32);
+            ui.set_reveal_page_token(ui.get_reveal_page_token() + 1);
+        }
         let dpr = ui.window().scale_factor() as f64;
         let s2w = self.s2w(ui, dpr);
         self.update_piece_marks(ui, &s2w, dpr);
@@ -3615,6 +3695,9 @@ impl App {
                     }
                 }
                 self.mark_selected();
+                self.view.measure = None;
+                ui.set_reveal_side(self.side_idx as i32);
+                ui.set_reveal_side_token(ui.get_reveal_side_token() + 1);
                 for (i, th) in self.sides.iter_mut().enumerate() {
                     let cur = i == self.side_idx;
                     if th.current != cur {

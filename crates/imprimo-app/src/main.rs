@@ -289,6 +289,7 @@ fn main() -> Result<(), slint::PlatformError> {
     on!(on_view_mode, |ui, a, all: bool| a.set_view_mode(&ui, all));
     on!(on_step, |ui, a, d: i32| a.step(&ui, d));
     on!(on_side_face, |ui, a, back: bool| a.side_face(&ui, back));
+    on!(on_view_measure, |ui, a, kind: i32, x: f32, y: f32| a.measure(&ui, kind, x as f64, y as f64));
     on!(on_zoom, |ui, a, f: f32| a.zoom_by(&ui, f as f64, None));
     on!(on_zoom_fit, |ui, a| a.zoom_fit(&ui));
     on!(on_zoom_actual, |ui, a| a.zoom_actual(&ui));
@@ -766,6 +767,9 @@ fn main() -> Result<(), slint::PlatformError> {
                 "welcome" => ui.global::<WelcomeDlg>().set_open(true),
                 "hot" => ui.global::<HotDlg>().set_open(true),
                 "seps" => ui.invoke_set_seps(true),
+                "measure" => {
+                    with_app(|a| a.debug_measure(&ui));
+                }
                 "piece" => {
                     with_app(|a| a.debug_piece(&ui));
                 }

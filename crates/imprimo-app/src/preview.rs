@@ -654,6 +654,7 @@ impl Worker {
         let t1 = std::time::Instant::now();
         self.overlay(frame, side, &mut pix, s2w)?;
         draw_problems(&mut pix, frame, side, &corr);
+        draw_number_boxes(&mut pix, frame, side, &corr);
         let t2 = std::time::Instant::now();
         if timing() {
             let st = &self.stats;
@@ -845,6 +846,53 @@ fn draw_problems(pix: &mut Pixmap, frame: &Frame, side: usize, s2w: &Matrix) {
             under.anti_alias = true;
             pix.stroke_path(&path, &under, &Stroke { width: w + 2.0, ..Default::default() }, Transform::identity(), None);
             pix.stroke_path(&path, &line, &stroke, Transform::identity(), None);
+        }
+    }
+}
+
+/// Numbered tickets: a thin dashed frame around every number (preview only), so it's
+/// clear what the pointer tool can move.
+fn draw_number_boxes(pix: &mut Pixmap, frame: &Frame, side: usize, s2w: &Matrix) {
+    use tiny_skia::{PathBuilder, Stroke, StrokeDash};
+    let s = &frame.settings;
+    if !imprimo_core::plan::numbered(s) {
+        return;
+    }
+    let Some(sd) = frame.plan.sides.get(side) else { return };
+    if sd.is_back {
+        return;
+    }
+    let fields = s.number_fields();
+    let mut under = Paint::default();
+    under.set_color_rgba8(255, 255, 255, 170);
+    under.anti_alias = true;
+    let mut line = Paint::default();
+    line.set_color_rgba8(60, 64, 72, 200);
+    line.anti_alias = true;
+    let dash = Stroke { width: 1.0, dash: StrokeDash::new(vec![3.0, 2.0], 0.0), ..Default::default() };
+    for it in &sd.items {
+        let (Some(k), Some(_)) = (it.no, it.page) else { continue };
+        let txt = imprimo_core::render::format_number(&s.num_format, s.num_start + k as i64);
+        for f in &fields {
+            let size = f.size.max(4.0);
+            let w = imprimo_core::fonts::text_width(&txt, size);
+            let (ax, ay) = (imprimo_core::geom::mm(f.x), it.h - imprimo_core::geom::mm(f.y));
+            let pad = 1.5;
+            // the box in card space (y up): x0, y0, x1, y1
+            let r = if f.rot == 90 { [ax - pad, ay - w - pad, ax + size + pad, ay + pad] } else { [ax - pad, ay - size - pad, ax + w + pad, ay + pad] };
+            let m = compose(&it.matrix, s2w);
+            let p = |x: f64, y: f64| ((m[0] * x + m[2] * y + m[4]) as f32, (m[1] * x + m[3] * y + m[5]) as f32);
+            let mut pb = PathBuilder::new();
+            let c = [p(r[0], r[1]), p(r[2], r[1]), p(r[2], r[3]), p(r[0], r[3])];
+            pb.move_to(c[0].0, c[0].1);
+            for q in &c[1..] {
+                pb.line_to(q.0, q.1);
+            }
+            pb.close();
+            if let Some(path) = pb.finish() {
+                pix.stroke_path(&path, &under, &Stroke { width: 2.0, ..Default::default() }, Transform::identity(), None);
+                pix.stroke_path(&path, &line, &dash, Transform::identity(), None);
+            }
         }
     }
 }

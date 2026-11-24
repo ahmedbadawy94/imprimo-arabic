@@ -3149,9 +3149,18 @@ impl App {
             }
             return;
         }
-        if kind == 0 && self.num_grab(ui, x, y) {
+        // the pointer tool moves numbers and never the sheet; the hand only moves the sheet
+        if ui.get_tool() == 1 && !ui.get_space_hand() {
+            if kind == 0 {
+                self.num_grab(ui, x, y);
+            }
             return;
         }
+        self.pan(ui, kind, x, y);
+    }
+
+    /// Moving the sheet (hand tool, middle mouse button).
+    pub fn pan(&mut self, ui: &AppWindow, kind: i32, x: f64, y: f64) {
         match kind {
             0 => self.view.drag = Some((x, y, self.view.cx, self.view.cy)),
             1 => {

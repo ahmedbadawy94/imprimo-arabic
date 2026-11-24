@@ -628,7 +628,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     if middle.get() {
                         let (vx, vy) = (ui.get_view_x() as f64, ui.get_view_y() as f64);
                         let (x, y) = cursor.get();
-                        with_app(|a| a.pointer(&ui, 1, x - vx, y - vy));
+                        with_app(|a| a.pan(&ui, 1, x - vx, y - vy));
                     }
                 }
                 WindowEvent::PinchGesture { delta, .. } if delta.is_finite() => {
@@ -664,11 +664,11 @@ fn main() -> Result<(), slint::PlatformError> {
                     if *state == ElementState::Pressed {
                         if let Some((x, y)) = in_view(cursor.get()) {
                             middle.set(true);
-                            with_app(|a| a.pointer(&ui, 0, x, y));
+                            with_app(|a| a.pan(&ui, 0, x, y));
                         }
                     } else if middle.get() {
                         middle.set(false);
-                        with_app(|a| a.pointer(&ui, 2, 0.0, 0.0));
+                        with_app(|a| a.pan(&ui, 2, 0.0, 0.0));
                     }
                 }
                 _ => {}

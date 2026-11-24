@@ -409,6 +409,8 @@ export component AppWindow inherits Window {
     callback level-chosen(bool);
     in property <[NumFieldUi]> num-fields;
     in-out property <int> num-place-index: -1;
+    in-out property <int> tool: 0;          // 0 hand, 1 pointer
+    in-out property <bool> space-hand;      // Space held: the hand for a moment
     callback num-field-edit(int, string, float);
     callback num-field-add();
     callback num-field-remove(int);
@@ -497,8 +499,15 @@ export component AppWindow inherits Window {
 
     // ← → move between sheets (when no field has the keyboard)
     fs := FocusScope {
+        key-released(e) => {
+            if e.text == " " { root.space-hand = false; return accept; }
+            return reject;
+        }
         key-pressed(e) => {
             if e.text == Key.Escape && root.num-place-index >= 0 { root.num-place-index = -1; return accept; }
+            if e.text == "v" || e.text == "V" { root.tool = 1; return accept; }
+            if e.text == "h" || e.text == "H" { root.tool = 0; return accept; }
+            if e.text == " " { root.space-hand = true; return accept; }
             if e.text == Key.LeftArrow { root.step(-1); return accept; }
             if e.text == Key.RightArrow { root.step(1); return accept; }
             return reject;
@@ -1012,6 +1021,22 @@ export component AppWindow inherits Window {
                                     clicked => { root.view-mode(true); }
                                 }
                                 Rectangle { width: 10px; }
+                                // tools: the pointer moves things on the sheet, the hand moves the sheet
+                                IconButton {
+                                    icon: @image-url("icons/mouse-pointer-2.svg");
+                                    tip: T.t("tool_pointer");
+                                    checked: root.tool == 1 && !root.space-hand;
+                                    enabled: !root.overview-mode;
+                                    clicked => { root.tool = 1; }
+                                }
+                                IconButton {
+                                    icon: @image-url("icons/hand.svg");
+                                    tip: T.t("tool_hand");
+                                    checked: root.tool == 0 || root.space-hand;
+                                    enabled: !root.overview-mode;
+                                    clicked => { root.tool = 0; }
+                                }
+                                Rectangle { width: 10px; }
                                 IconButton {
                                     icon: @image-url("icons/chevron-left.svg");
                                     tip: T.t("tip_prev");
@@ -1157,7 +1182,9 @@ export component AppWindow inherits Window {
                             image-fit: fill;
                         }
                         if !root.overview-mode: TouchArea {
-                            mouse-cursor: root.num-place-index >= 0 ? crosshair : self.pressed ? grabbing : grab;
+                            mouse-cursor: root.num-place-index >= 0 ? crosshair
+                                : (root.tool == 1 && !root.space-hand) ? (self.pressed ? move : default)
+                                : self.pressed ? grabbing : grab;
                             pointer-event(e) => {
                                 if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
                                     root.view-pointer(0, self.mouse-x, self.mouse-y);

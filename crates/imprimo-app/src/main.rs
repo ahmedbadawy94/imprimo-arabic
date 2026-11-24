@@ -764,6 +764,9 @@ fn main() -> Result<(), slint::PlatformError> {
                 "welcome" => ui.global::<WelcomeDlg>().set_open(true),
                 "hot" => ui.global::<HotDlg>().set_open(true),
                 "seps" => ui.invoke_set_seps(true),
+                "piece" => {
+                    with_app(|a| a.debug_piece(&ui));
+                }
                 "save" => {
                     with_app(|a| a.save(&ui));
                 }

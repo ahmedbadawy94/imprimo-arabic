@@ -187,6 +187,13 @@ export struct FileLine {
     gray: bool,
 }
 
+export struct Box4 {
+    x: length,
+    y: length,
+    w: length,
+    h: length,
+}
+
 export struct Tick {
     pos: length,
     major: bool,
@@ -351,6 +358,12 @@ export component AppWindow inherits Window {
     in-out property <bool> show-tool-labels: true;
     out property <bool> tool-labels: root.show-tool-labels && root.width >= 1440px;
     callback tool-labels-changed(bool);
+    // pieces of the selected pages, the piece under the cursor and its label
+    in property <[Box4]> piece-marks;
+    in property <Box4> piece-hover;
+    in property <string> piece-label;
+    in property <length> piece-label-x;
+    in property <length> piece-label-y;
     in-out property <bool> save-summary: true;   // summary before saving
     callback save-summary-changed(bool);
     // first-start tips: 0 = none, 1 tool, 2 check, 3 save
@@ -1281,6 +1294,40 @@ export component AppWindow inherits Window {
                             source: root.preview;
                             image-fit: fill;
                         }
+                        // pieces of the selected pages
+                        if !root.overview-mode: Rectangle {
+                            for b in root.piece-marks: Rectangle {
+                                x: b.x;
+                                y: b.y;
+                                width: b.w;
+                                height: b.h;
+                                background: Theme.accent.with-alpha(0.12);
+                                border-width: 2px;
+                                border-color: Theme.accent;
+                            }
+                        }
+                        // the piece under the cursor
+                        if !root.overview-mode && root.piece-label != "": Rectangle {
+                            x: root.piece-hover.x;
+                            y: root.piece-hover.y;
+                            width: root.piece-hover.w;
+                            height: root.piece-hover.h;
+                            border-width: 1.5px;
+                            border-color: Theme.accent;
+                        }
+                        if !root.overview-mode && root.piece-label != "": Rectangle {
+                            x: min(root.piece-label-x + 14px, parent.width - self.width - 8px);
+                            y: min(root.piece-label-y + 18px, parent.height - self.height - 8px);
+                            width: plt.preferred-width + 14px;
+                            height: plt.preferred-height + 8px;
+                            border-radius: 5px;
+                            background: #1e1e1ee0;
+                            plt := Text {
+                                text: root.piece-label;
+                                color: white;
+                                font-size: 11px;
+                            }
+                        }
                         if !root.overview-mode: TouchArea {
                             mouse-cursor: root.num-place-index >= 0 ? crosshair
                                 : (root.tool == 1 && !root.space-hand) ? (self.pressed ? move : default)
@@ -1296,8 +1343,9 @@ export component AppWindow inherits Window {
                             moved => {
                                 if self.pressed { root.view-pointer(1, self.mouse-x, self.mouse-y); }
                             }
-                            changed mouse-x => { if root.sep-mode { root.view-hover(self.mouse-x, self.mouse-y); } }
-                            changed mouse-y => { if root.sep-mode { root.view-hover(self.mouse-x, self.mouse-y); } }
+                            changed mouse-x => { if !self.pressed { root.view-hover(self.mouse-x, self.mouse-y); } }
+                            changed mouse-y => { if !self.pressed { root.view-hover(self.mouse-x, self.mouse-y); } }
+                            changed has-hover => { if !self.has-hover { root.view-hover(-1px, -1px); } }
                             double-clicked => { root.view-double(self.mouse-x, self.mouse-y); }
                             scroll-event(e) => {
                                 root.view-scroll(e.delta-x, e.delta-y, e.modifiers.control || e.modifiers.meta || e.modifiers.alt, e.modifiers.shift, self.mouse-x, self.mouse-y);

@@ -1839,9 +1839,72 @@ impl App {
     }
 
     /// The values of all plates under the cursor (separations mode).
+    /// Pieces of the selected pages on the sheet side on screen (outlined in the view).
+    fn update_piece_marks(&self, ui: &AppWindow, s2w: &Matrix, dpr: f64) {
+        let mut out = vec![];
+        if let (Some(p), Some(infos)) = (&self.plan, &self.infos) {
+            if let Some(sd) = p.sides.get(self.side_idx) {
+                for it in &sd.items {
+                    let sel = it.page.and_then(|i| infos.get(i)).is_some_and(|inf| self.page_sel.contains(&inf.pdf_page));
+                    if sel {
+                        out.push(view_box(&it.trim, s2w, dpr));
+                    }
+                }
+            }
+        }
+        ui.set_piece_marks(model(out));
+    }
+
+    /// The piece under (x, y) in view coordinates: its index on the sheet side.
+    fn piece_at(&mut self, ui: &AppWindow, x: f64, y: f64) -> Option<usize> {
+        let dpr = ui.window().scale_factor() as f64;
+        let m = self.s2w(ui, dpr);
+        let det = m[0] * m[3] - m[1] * m[2];
+        if det.abs() < 1e-12 {
+            return None;
+        }
+        let (dx, dy) = (x * dpr - m[4], y * dpr - m[5]);
+        let (sx, sy) = ((m[3] * dx - m[2] * dy) / det, (-m[1] * dx + m[0] * dy) / det);
+        let sd = self.plan.as_ref()?.sides.get(self.side_idx)?;
+        sd.items.iter().position(|it| sx >= it.trim[0] && sx <= it.trim[2] && sy >= it.trim[1] && sy <= it.trim[3])
+    }
+
+    /// Mouse over the sheet: separations read the ink, otherwise the piece under the
+    /// cursor is outlined with its page, size and position on the sheet.
     pub fn view_hover(&mut self, ui: &AppWindow, x: f64, y: f64) {
+        if self.sep_plates.is_none() || !ui.get_sep_mode() {
+            let hit = if x < 0.0 { None } else { self.piece_at(ui, x, y) };
+            let dpr = ui.window().scale_factor() as f64;
+            let s2w = self.s2w(ui, dpr);
+            let info = hit.and_then(|i| {
+                let p = self.plan.as_ref()?;
+                let sd = p.sides.get(self.side_idx)?;
+                let it = sd.items.get(i)?;
+                let page = match it.page {
+                    Some(pg) => tf("piece_page", &[("p", &(pg + 1))]),
+                    None => t("piece_blank"),
+                };
+                let size = format!("{} × {} mm", fmt_mm(to_mm(it.w)), fmt_mm(to_mm(it.h)));
+                let label = tf("piece_label", &[("page", &page), ("size", &size), ("i", &(i + 1)), ("n", &sd.items.len())]);
+                Some((view_box(&it.trim, &s2w, dpr), label))
+            });
+            match info {
+                Some((b, label)) => {
+                    ui.set_piece_hover(b);
+                    ui.set_piece_label(ss(label));
+                    ui.set_piece_label_x(x as f32);
+                    ui.set_piece_label_y(y as f32);
+                }
+                None => ui.set_piece_label(ss("")),
+            }
+            return;
+        }
         let Some(p) = &self.sep_plates else { return };
         let dpr = ui.window().scale_factor() as f64;
+        if x < 0.0 {
+            ui.set_sep_readout(ss(""));
+            return;
+        }
         let Some(v) = p.at((x * dpr) as u32, (y * dpr) as u32) else {
             ui.set_sep_readout(ss(""));
             return;
@@ -1957,6 +2020,8 @@ impl App {
             }
             let s2w = self.s2w(ui, dpr);
             self.update_rulers(ui, &s2w, dpr);
+            self.update_piece_marks(ui, &s2w, dpr);
+            ui.set_piece_label(ss("")); // the view moved: the hover box is out of place
             let c = ui.global::<crate::Theme>().get_workspace();
             let bg = [c.red(), c.green(), c.blue()];
             // the spinner only when rendering takes longer (no flicker while zooming)
@@ -2688,6 +2753,33 @@ impl App {
         ui.set_page_sel_count(self.page_sel.len() as i32);
         self.mark_selected();
         self.page_clicked(ui, i);
+        let dpr = ui.window().scale_factor() as f64;
+        let s2w = self.s2w(ui, dpr);
+        self.update_piece_marks(ui, &s2w, dpr);
+    }
+
+    /// Debug: select page 2 and hover the fifth piece (screenshots without input).
+    pub fn debug_piece(&mut self, ui: &AppWindow) {
+        self.page_select(ui, 1, false, false);
+        let dpr = ui.window().scale_factor() as f64;
+        let s2w = self.s2w(ui, dpr);
+        let b = self.plan.as_ref().and_then(|p| p.sides.get(self.side_idx).and_then(|sd| sd.items.get(4.min(sd.items.len().saturating_sub(1)))).map(|it| view_box(&it.trim, &s2w, dpr)));
+        if let Some(b) = b {
+            self.view_hover(ui, (b.x + b.w / 2.0) as f64, (b.y + b.h / 2.0) as f64);
+        }
+    }
+
+    /// Pointer click on a piece: select its page in the left panel (the sheet stays);
+    /// a click beside the pieces clears the selection.
+    fn select_piece(&mut self, ui: &AppWindow, x: f64, y: f64) {
+        let page = self.piece_at(ui, x, y).and_then(|i| self.plan.as_ref()?.sides.get(self.side_idx)?.items.get(i)?.page);
+        let pdf = page.and_then(|i| self.infos.as_ref()?.get(i).map(|inf| inf.pdf_page));
+        self.page_sel = pdf.into_iter().collect();
+        ui.set_page_sel_count(self.page_sel.len() as i32);
+        self.mark_selected();
+        let dpr = ui.window().scale_factor() as f64;
+        let s2w = self.s2w(ui, dpr);
+        self.update_piece_marks(ui, &s2w, dpr);
     }
 
     /// Insert blank, duplicate, turn, move, delete the selected pages.
@@ -3291,6 +3383,9 @@ impl App {
     }
 
     pub fn pointer(&mut self, ui: &AppWindow, kind: i32, x: f64, y: f64) {
+        if kind == 0 {
+            ui.set_piece_label(ss(""));
+        }
         let place = ui.get_num_place_index();
         if kind == 0 && place >= 0 && self.num_place(ui, place as usize, x, y) {
             return;
@@ -3315,8 +3410,8 @@ impl App {
         }
         // the pointer tool moves numbers and never the sheet; the hand only moves the sheet
         if ui.get_tool() == 1 && !ui.get_space_hand() {
-            if kind == 0 {
-                self.num_grab(ui, x, y);
+            if kind == 0 && !self.num_grab(ui, x, y) {
+                self.select_piece(ui, x, y);
             }
             return;
         }
@@ -3928,4 +4023,17 @@ fn pathdiff(path: &Path, base: &Path) -> Option<String> {
         out.push(c.as_os_str());
     }
     Some(out.to_string_lossy().into_owned())
+}
+
+/// A rectangle in sheet points as a box in view coordinates (logical px).
+fn view_box(r: &imprimo_core::geom::Rect, m: &Matrix, dpr: f64) -> crate::Box4 {
+    let p = |x: f64, y: f64| ((m[0] * x + m[2] * y + m[4]) / dpr, (m[1] * x + m[3] * y + m[5]) / dpr);
+    let (a, b) = (p(r[0], r[1]), p(r[2], r[3]));
+    crate::Box4 { x: a.0.min(b.0) as f32, y: a.1.min(b.1) as f32, w: (a.0 - b.0).abs() as f32, h: (a.1 - b.1).abs() as f32 }
+}
+
+/// 90 or 90.5 (mm, no trailing zero).
+fn fmt_mm(v: f64) -> String {
+    let r = (v * 10.0).round() / 10.0;
+    if r.fract() == 0.0 { format!("{r:.0}") } else { format!("{r:.1}") }
 }

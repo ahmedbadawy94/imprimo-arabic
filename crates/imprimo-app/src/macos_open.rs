@@ -124,3 +124,28 @@ pub fn titlebar(ui: &crate::AppWindow) {
         }
     });
 }
+
+/// The Dock icon follows the accent colour: violet (as in the app bundle) or the white
+/// cross for blue. Only the running app's Dock icon changes; Finder keeps the bundle icon.
+pub fn dock_icon(blue: bool) {
+    static VIOLET: &[u8] = include_bytes!("../assets/dock-violet.png");
+    static WHITE: &[u8] = include_bytes!("../assets/dock-white.png");
+    let bytes = if blue { WHITE } else { VIOLET };
+    // SAFETY: main thread; NSData copies the bytes, NSImage keeps the data
+    unsafe {
+        let data: *mut AnyObject = msg_send![class!(NSData), dataWithBytes: bytes.as_ptr() as *const std::ffi::c_void, length: bytes.len()];
+        if data.is_null() {
+            return;
+        }
+        let img: *mut AnyObject = msg_send![class!(NSImage), alloc];
+        let img: *mut AnyObject = msg_send![img, initWithData: data];
+        if img.is_null() {
+            return;
+        }
+        let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+        if !app.is_null() {
+            let _: () = msg_send![&*app, setApplicationIconImage: img];
+        }
+        let _: () = msg_send![img, release];
+    }
+}

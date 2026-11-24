@@ -593,6 +593,8 @@ fn main() -> Result<(), slint::PlatformError> {
     on!(on_accent_changed, |ui, a, blue: bool| {
         let _ = &ui;
         a.store.set("accent", if blue { "blue" } else { "violet" });
+        #[cfg(target_os = "macos")]
+        macos_open::dock_icon(blue);
     });
     on!(on_save_summary_changed, |ui, a, on: bool| {
         let _ = &ui;
@@ -642,7 +644,13 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.set_updates_auto(a.store.bool("updates/auto", true));
         ui.set_show_tool_labels(a.store.bool("tool_labels", true));
         ui.set_save_summary(a.store.bool("save_summary", true));
-        ui.global::<Theme>().set_blue(a.store.str("accent", "violet") == "blue");
+        let blue = a.store.str("accent", "violet") == "blue";
+        ui.global::<Theme>().set_blue(blue);
+        #[cfg(target_os = "macos")]
+        if blue {
+            // after the event loop starts (NSApp exists then)
+            slint::Timer::single_shot(std::time::Duration::from_millis(0), || macos_open::dock_icon(true));
+        }
         ui.set_run_setup(a.store.get("run/setup").and_then(|v| v.as_f64()).unwrap_or(10.0) as f32);
         ui.set_run_pct(a.store.get("run/pct").and_then(|v| v.as_f64()).unwrap_or(3.0) as f32);
         ui.set_novice(a.store.str("level", "") == "novice");

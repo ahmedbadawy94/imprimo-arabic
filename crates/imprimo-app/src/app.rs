@@ -2888,8 +2888,8 @@ impl App {
         let Some(sd) = self.plan.as_ref().and_then(|p| p.sides.get(self.side_idx)).cloned() else { return };
         let (Some(a), Some(b)) = (sd.items.first(), sd.items.get(3.min(sd.items.len() - 1))) else { return };
         let (ba, bb) = (view_box(&a.trim, &s2w, dpr), view_box(&b.trim, &s2w, dpr));
-        self.measure(ui, 0, ba.x as f64 + 3.0, ba.y as f64 + 3.0);
-        self.measure(ui, 2, (bb.x + bb.w) as f64 - 3.0, (bb.y + bb.h) as f64 - 3.0);
+        self.measure(ui, 0, ba.x as f64 + 3.0, ba.y as f64 + 3.0, false);
+        self.measure(ui, 2, (bb.x + bb.w) as f64 - 3.0, (bb.y + bb.h) as f64 + 40.0, true);
     }
 
     /// Debug: select page 2 and hover the fifth piece (screenshots without input).
@@ -2905,7 +2905,7 @@ impl App {
 
     /// Shift + drag on the sheet: measure (0 press, 1 move, 2 release, 3 clear). The ends
     /// snap to piece corners and edges and to the sheet edges within a few pixels.
-    pub fn measure(&mut self, ui: &AppWindow, kind: i32, x: f64, y: f64) {
+    pub fn measure(&mut self, ui: &AppWindow, kind: i32, x: f64, y: f64, lock: bool) {
         let dpr = ui.window().scale_factor() as f64;
         let m = self.s2w(ui, dpr);
         if kind == 3 {
@@ -2919,7 +2919,26 @@ impl App {
         }
         let (dx, dy) = (x * dpr - m[4], y * dpr - m[5]);
         let (mut sx, mut sy) = ((m[3] * dx - m[2] * dy) / det, (-m[1] * dx + m[0] * dy) / det);
-        // snapping: corners first, then single edges
+        // Shift: the line keeps 0°, 45° or 90° from its start
+        let start = self.view.measure.map(|(a, _)| a).filter(|_| kind != 0);
+        let mut axis = 0; // 0 free, 1 horizontal, 2 vertical, 3 diagonal
+        if let (true, Some(a)) = (lock, start) {
+            let (dx, dy) = (sx - a[0], sy - a[1]);
+            let ang = dy.atan2(dx).to_degrees().rem_euclid(180.0);
+            if ang < 22.5 || ang >= 157.5 {
+                sy = a[1];
+                axis = 1;
+            } else if (67.5..112.5).contains(&ang) {
+                sx = a[0];
+                axis = 2;
+            } else {
+                let d = dx.abs().max(dy.abs());
+                sx = a[0] + d * dx.signum();
+                sy = a[1] + d * dy.signum();
+                axis = 3;
+            }
+        }
+        // snapping: corners first, then single edges (along the locked direction only)
         let tol = 8.0 * dpr / m[0].abs().max(1e-9); // 8 px in sheet points
         if let Some(p) = &self.plan {
             let mut xs = vec![0.0, p.sheet_w];
@@ -2931,11 +2950,15 @@ impl App {
                 }
             }
             let near = |v: f64, list: &[f64]| list.iter().copied().filter(|c| (c - v).abs() <= tol).min_by(|a, b| (a - v).abs().total_cmp(&(b - v).abs()));
-            if let Some(nx) = near(sx, &xs) {
-                sx = nx;
+            if axis == 0 || axis == 1 {
+                if let Some(nx) = near(sx, &xs) {
+                    sx = nx;
+                }
             }
-            if let Some(ny) = near(sy, &ys) {
-                sy = ny;
+            if axis == 0 || axis == 2 {
+                if let Some(ny) = near(sy, &ys) {
+                    sy = ny;
+                }
             }
         }
         match kind {

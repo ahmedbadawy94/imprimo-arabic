@@ -116,6 +116,30 @@ pub fn main_ui() -> Option<AppWindow> {
     MAIN_UI.with(|m| m.borrow().as_ref().and_then(|w| w.upgrade()))
 }
 
+/// The cursor of the current tool, set through winit right after Slint's own (Slint updates
+/// it only on pointer events and has no magnifier).
+fn tool_cursor(ui: &AppWindow, alt: bool) {
+    use slint::winit_030::{winit::window::CursorIcon, WinitWindowAccessor};
+    let w = ui.as_weak();
+    slint::Timer::single_shot(std::time::Duration::from_millis(1), move || {
+        let Some(ui) = w.upgrade() else { return };
+        let icon = if ui.get_num_place_index() >= 0 {
+            CursorIcon::Crosshair
+        } else if ui.get_space_hand() {
+            CursorIcon::Grab
+        } else {
+            match ui.get_tool() {
+                1 => CursorIcon::Default,
+                2 => CursorIcon::Crosshair,
+                3 if alt => CursorIcon::ZoomOut,
+                3 => CursorIcon::ZoomIn,
+                _ => CursorIcon::Grab,
+            }
+        };
+        ui.window().with_winit_window(|win| win.set_cursor(icon));
+    });
+}
+
 fn main() -> Result<(), slint::PlatformError> {
     if let Ok(spec) = std::env::var("IMPRIMO_PROXY_TEST") {
         preview::proxy_selftest(&spec);
@@ -291,7 +315,7 @@ fn main() -> Result<(), slint::PlatformError> {
     on!(on_side_face, |ui, a, back: bool| a.side_face(&ui, back));
     on!(on_run_changed, |ui, a| a.run_changed(&ui));
     on!(on_view_zoom_tool, |ui, a, kind: i32, x: f32, y: f32, alt: bool| a.zoom_tool(&ui, kind, x as f64, y as f64, alt));
-    on!(on_view_measure, |ui, a, kind: i32, x: f32, y: f32| a.measure(&ui, kind, x as f64, y as f64));
+    on!(on_view_measure, |ui, a, kind: i32, x: f32, y: f32, lock: bool| a.measure(&ui, kind, x as f64, y as f64, lock));
     on!(on_zoom, |ui, a, f: f32| a.zoom_by(&ui, f as f64, None));
     on!(on_zoom_fit, |ui, a| a.zoom_fit(&ui));
     on!(on_zoom_actual, |ui, a| a.zoom_actual(&ui));
@@ -645,6 +669,8 @@ fn main() -> Result<(), slint::PlatformError> {
         let cursor = std::rc::Rc::new(std::cell::Cell::new((0.0f64, 0.0f64)));
         let middle = std::rc::Rc::new(std::cell::Cell::new(false));
         let zoom_mods = std::rc::Rc::new(std::cell::Cell::new(false)); // Ctrl / Cmd / Alt held
+        let alt = std::rc::Rc::new(std::cell::Cell::new(false));
+        let over_view = std::rc::Rc::new(std::cell::Cell::new(false));
         ui.window().on_winit_window_event(move |win, ev| {
             use winit::event::{ElementState, MouseButton, WindowEvent};
             let Some(ui) = w.upgrade() else { return slint::winit_030::EventResult::Propagate };
@@ -671,24 +697,26 @@ fn main() -> Result<(), slint::PlatformError> {
                     _ => false,
                 };
                 if tool_key && in_view(cursor.get()).is_some() {
-                    let w = ui.as_weak();
-                    slint::Timer::single_shot(std::time::Duration::from_millis(1), move || {
-                        let Some(ui) = w.upgrade() else { return };
-                        use winit::window::CursorIcon;
-                        let icon = if ui.get_num_place_index() >= 0 {
-                            CursorIcon::Crosshair
-                        } else if ui.get_space_hand() {
-                            CursorIcon::Grab
-                        } else {
-                            match ui.get_tool() {
-                                1 => CursorIcon::Default,
-                                2 => CursorIcon::Crosshair,
-                                3 => CursorIcon::ZoomIn,
-                                _ => CursorIcon::Grab,
-                            }
-                        };
-                        ui.window().with_winit_window(|win| win.set_cursor(icon));
-                    });
+                    tool_cursor(&ui, alt.get());
+                }
+            }
+            // the Zoom tool: Slint has no magnifier cursor, so set it when the pointer enters
+            // the sheet and when Alt changes (+ / −)
+            if let WindowEvent::CursorMoved { position, .. } = ev {
+                let sf = win.scale_factor() as f64;
+                let inside = in_view((position.x / sf, position.y / sf)).is_some();
+                if inside && !over_view.get() && ui.get_tool() == 3 {
+                    tool_cursor(&ui, alt.get());
+                }
+                over_view.set(inside);
+            }
+            if let WindowEvent::ModifiersChanged(m) = ev {
+                let a = m.state().alt_key();
+                if a != alt.get() {
+                    alt.set(a);
+                    if ui.get_tool() == 3 && in_view(cursor.get()).is_some() {
+                        tool_cursor(&ui, a);
+                    }
                 }
             }
             match ev {

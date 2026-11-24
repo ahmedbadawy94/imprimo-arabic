@@ -379,7 +379,7 @@ export component AppWindow inherits Window {
     in property <bool> sheet-has-back;     // this sheet is printed on both sides
     callback side-face(bool);
     // measuring (Shift + drag): the line in view coordinates and its label
-    callback view-measure(int, length, length);   // 0 press, 1 move, 2 release, 3 clear
+    callback view-measure(int, length, length, bool);   // 0 press, 1 move, 2 release, 3 clear; Shift = lock the angle
     in property <bool> measure-on;
     in property <length> measure-x1;
     in property <length> measure-y1;
@@ -621,7 +621,7 @@ export component AppWindow inherits Window {
                 }
             }
             if e.text == Key.Escape && root.num-place-index >= 0 { root.num-place-index = -1; return accept; }
-            if e.text == Key.Escape && root.measure-on { root.view-measure(3, 0, 0); return accept; }
+            if e.text == Key.Escape && root.measure-on { root.view-measure(3, 0, 0, false); return accept; }
             if e.text == "v" || e.text == "V" { root.tool = 1; return accept; }
             if e.text == "h" || e.text == "H" { root.tool = 0; return accept; }
             if e.text == "m" || e.text == "M" { root.tool = 2; return accept; }
@@ -1507,37 +1507,39 @@ export component AppWindow inherits Window {
                                 : root.tool == 2 ? crosshair
                                 : root.tool == 3 ? default
                                 : self.pressed ? grabbing : grab;
-                            // Measure tool or Shift + drag measures; the Zoom tool zooms (Alt = out,
+                            // the Measure tool measures (Shift locks the angle); the Zoom tool zooms (Alt = out,
                             // drag = to the area); a plain press elsewhere clears the measurement
                             property <int> mode;   // 0 normal, 1 measuring, 2 zooming
                             pointer-event(e) => {
                                 if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
                                     fs.focus();
-                                    if e.modifiers.shift || (root.tool == 2 && !root.space-hand) {
+                                    if root.tool == 2 && !root.space-hand {
                                         self.mode = 1;
-                                        root.view-measure(0, self.mouse-x, self.mouse-y);
+                                        root.view-measure(0, self.mouse-x, self.mouse-y, false);
                                     } else if root.tool == 3 && !root.space-hand {
                                         self.mode = 2;
                                         root.view-zoom-tool(0, self.mouse-x, self.mouse-y, e.modifiers.alt);
                                     } else {
                                         self.mode = 0;
-                                        if root.measure-on { root.view-measure(3, 0, 0); }
+                                        if root.measure-on { root.view-measure(3, 0, 0, false); }
                                         root.view-pointer(0, self.mouse-x, self.mouse-y);
                                     }
                                 } else if e.kind == PointerEventKind.up {
                                     if self.mode == 1 {
-                                        root.view-measure(2, self.mouse-x, self.mouse-y);
+                                        root.view-measure(2, self.mouse-x, self.mouse-y, e.modifiers.shift);
                                     } else if self.mode == 2 {
                                         root.view-zoom-tool(2, self.mouse-x, self.mouse-y, e.modifiers.alt);
                                     } else {
                                         root.view-pointer(2, self.mouse-x, self.mouse-y);
                                     }
                                     self.mode = 0;
+                                } else if e.kind == PointerEventKind.move && self.mode == 1 {
+                                    root.view-measure(1, self.mouse-x, self.mouse-y, e.modifiers.shift);
                                 }
                             }
                             moved => {
                                 if self.pressed {
-                                    if self.mode == 1 { root.view-measure(1, self.mouse-x, self.mouse-y); }
+                                    if self.mode == 1 { }
                                     else if self.mode == 2 { root.view-zoom-tool(1, self.mouse-x, self.mouse-y, false); }
                                     else { root.view-pointer(1, self.mouse-x, self.mouse-y); }
                                 }

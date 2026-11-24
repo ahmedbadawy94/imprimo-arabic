@@ -1,0 +1,281 @@
+<!doctype html>
+<html lang="sk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Imprimo – vyraďovanie PDF na tlač</title>
+<link rel="icon" href="img/icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@112,600;112,800&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root {
+  --bg: #0b0b0c;
+  --panel: #161618;
+  --line: #2a2a2e;
+  --text: #ececee;
+  --dim: #a6a6ab;
+  --faint: #6e6e74;
+  --accent: #7275f0;
+  --accent-soft: #25264f;
+  --accent-text: #a9abff;
+  --c: #00a3d9;
+  --m: #e0187a;
+  --y: #f2c200;
+  --violet: linear-gradient(160deg, #c9bbfa 0%, #7c7ff2 100%);
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  background: var(--bg);
+  color: var(--text);
+  font: 16px/1.6 "IBM Plex Sans", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+a { color: inherit; }
+
+/* top bar */
+.nav {
+  position: sticky; top: 0; z-index: 10;
+  display: flex; align-items: center; gap: 28px;
+  padding: 14px clamp(16px, 4vw, 48px);
+  background: rgba(11, 11, 12, 0.78);
+  backdrop-filter: blur(14px);
+  border-bottom: 1px solid #1c1c1f;
+}
+.brand { display: flex; align-items: center; gap: 10px; text-decoration: none; font-weight: 600; font-size: 17px; }
+.brand img { width: 30px; height: 30px; }
+.nav .links { display: flex; gap: 22px; font-size: 14px; color: var(--dim); }
+.nav .links a { text-decoration: none; }
+.nav .links a:hover { color: var(--text); }
+.nav .sp { flex: 1; }
+.lang { font-size: 13px; color: var(--dim); border: 1px solid var(--line); border-radius: 999px; padding: 3px 10px; }
+.btn {
+  display: inline-flex; align-items: center; gap: 8px;
+  border-radius: 999px; padding: 10px 18px; font-weight: 600; font-size: 14px;
+  text-decoration: none; border: 1px solid var(--line); color: var(--text);
+}
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.btn.primary:hover { background: #8285f4; }
+
+/* hero */
+.hero { text-align: center; padding: clamp(48px, 8vw, 96px) 16px 28px; }
+.eyebrow { display: inline-block; font-size: 13px; color: var(--accent-text); background: var(--accent-soft); border-radius: 999px; padding: 4px 12px; margin-bottom: 22px; }
+h1 {
+  font-family: "Archivo", sans-serif; font-stretch: 112%; font-weight: 800;
+  font-size: clamp(36px, 6.2vw, 76px); line-height: 1.02; letter-spacing: -0.02em;
+  margin: 0 auto 20px; max-width: 14ch;
+}
+h1 .grad { background: var(--violet); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.lead { color: var(--dim); font-size: clamp(16px, 1.6vw, 19px); max-width: 640px; margin: 0 auto 30px; }
+.cta { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
+.meta { margin-top: 14px; font-size: 13px; color: var(--faint); }
+
+/* the stage: slides like Affinity's, tab bar floating over the bottom edge */
+.stage-wrap { padding: 36px clamp(8px, 2.5vw, 40px) 90px; }
+.stage {
+  position: relative; overflow: hidden;
+  background: #000; border-radius: 34px; border: 1px solid #1c1c1f;
+  height: clamp(320px, 52vw, 720px);
+}
+.track { position: absolute; inset: 0; }
+.slide {
+  position: absolute; top: 5%; height: 84%;
+  width: 64%; left: 18%;
+  border-radius: 26px; overflow: hidden;
+  transition: transform .7s cubic-bezier(.2, .7, .2, 1), opacity .7s, filter .7s;
+  cursor: pointer;
+  display: flex; align-items: center; justify-content: center;
+}
+.slide img {
+  width: 88%; height: auto; max-height: 90%; object-fit: contain;
+  border-radius: 12px;
+  box-shadow: 0 30px 70px rgba(0, 0, 0, .55), 0 0 0 1px rgba(255, 255, 255, .06);
+}
+.slide.prev, .slide.next { opacity: .55; filter: saturate(.7) brightness(.65); }
+.slide.far { opacity: 0; pointer-events: none; }
+.bg-violet { background: var(--violet); }
+.bg-c { background: var(--c); }
+.bg-m { background: var(--m); }
+.bg-y { background: var(--y); }
+.bg-paper { background: #ece9e2; }
+
+.tabs {
+  position: absolute; left: 50%; bottom: -1px; transform: translate(-50%, 0);
+  display: flex; gap: 4px; padding: 7px;
+  background: #121214; border: 1px solid #262629; border-bottom: 0;
+  border-radius: 22px 22px 0 0;
+}
+.tab {
+  position: relative; overflow: hidden;
+  display: flex; align-items: center; gap: 9px;
+  padding: 11px 18px; border-radius: 15px; border: 0;
+  background: transparent; color: var(--dim);
+  font: 500 15px "IBM Plex Sans", sans-serif; cursor: pointer; white-space: nowrap;
+}
+.tab svg { width: 20px; height: 20px; flex: none; }
+.tab:hover { color: var(--text); }
+.tab.on { color: var(--ink, #fff); }
+.tab.on::before { content: ""; position: absolute; inset: 0; background: var(--tab-bg); z-index: -1; }
+.tab .bar { position: absolute; left: 0; bottom: 0; height: 3px; width: 0; background: rgba(255, 255, 255, .55); }
+.tab.on .bar { animation: fill var(--dur) linear forwards; }
+.paused .tab.on .bar { animation-play-state: paused; }
+@keyframes fill { to { width: 100%; } }
+.pause {
+  position: absolute; right: 18px; bottom: 18px;
+  width: 40px; height: 40px; border-radius: 50%;
+  background: rgba(20, 20, 22, .8); border: 1px solid #2a2a2e; color: #fff; cursor: pointer;
+  display: grid; place-items: center;
+}
+.pause svg { width: 16px; height: 16px; }
+
+.caption { text-align: center; margin-top: 26px; min-height: 64px; }
+.caption h3 { font: 600 20px "IBM Plex Sans", sans-serif; margin: 0 0 4px; }
+.caption p { color: var(--dim); margin: 0 auto; max-width: 620px; }
+
+@media (max-width: 760px) {
+  .nav .links { display: none; }
+  .slide { width: 84%; left: 8%; }
+  .tab span { display: none; }
+  .tab { padding: 11px 14px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .slide { transition: none; }
+  .tab.on .bar { animation: none; width: 100%; }
+}
+</style>
+</head>
+<body>
+
+<header class="nav">
+  <a class="brand" href="#"><img src="img/icon.png" alt="">Imprimo</a>
+  <nav class="links"><a href="#">Funkcie</a><a href="#">Pre koho</a><a href="#">Slovník</a><a href="#">Podpora</a></nav>
+  <span class="sp"></span>
+  <span class="lang">SK · EN</span>
+  <a class="btn primary" href="#">Stiahnuť</a>
+</header>
+
+<section class="hero">
+  <span class="eyebrow">Nové · Imprimo 0.9 beta</span>
+  <h1>Vyraďovanie PDF <span class="grad">pre tlač</span></h1>
+  <p class="lead">Vizitky, brožúry, vstupenky aj plagáty – rozmiestnené na tlačový hárok, skontrolované a pripravené ako PDF/X. Pre študentov aj tlačiarne.</p>
+  <div class="cta">
+    <a class="btn primary" href="#">Stiahnuť pre macOS</a>
+    <a class="btn" href="#">Windows</a>
+    <a class="btn" href="#">Linux</a>
+  </div>
+  <div class="meta">Zadarmo · otvorený kód (GPL) · slovensky a anglicky</div>
+</section>
+
+<section class="stage-wrap">
+  <div class="stage" id="stage">
+    <div class="track" id="track"></div>
+    <button class="pause" id="pause" aria-label="Pozastaviť"></button>
+    <div class="tabs" id="tabs" role="tablist"></div>
+  </div>
+  <div class="caption" id="caption" aria-live="polite"></div>
+</section>
+
+<script>
+const ICON = {
+  grid: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>',
+  book: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4h6a4 4 0 0 1 4 4v13a3 3 0 0 0-3-3H2z"/><path d="M22 4h-6a4 4 0 0 0-4 4v13a3 3 0 0 1 3-3h7z"/></svg>',
+  layers: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 2 10 5-10 5L2 7z"/><path d="m2 17 10 5 10-5"/><path d="m2 12 10 5 10-5"/></svg>',
+  sheets: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="14" height="14" rx="1"/><path d="M6 2h14a2 2 0 0 1 2 2v14"/></svg>',
+  save: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3v4a1 1 0 0 0 1 1h4"/><path d="M17 21H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7l5 5v11a2 2 0 0 1-2 2z"/><path d="m9 15 2 2 4-4"/></svg>',
+  pause: '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>',
+  play: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 4v16l13-8z"/></svg>',
+};
+const SLIDES = [
+  { tab: "Vyradenie", icon: "grid", img: "img/s1-impose.png", bg: "bg-violet", tabBg: "#7275f0",
+    title: "Najviac kusov na hárok, automaticky", text: "Vizitky, etikety, letáky – Imprimo spočíta, koľko sa zmestí, pridá spadávku a orezové značky." },
+  { tab: "Brožúry", icon: "book", img: "img/s2-booklet.png", bg: "bg-c", tabBg: "#00a3d9",
+    title: "Brožúry a zložky V2", text: "Poradie strán pre väzbu, posun pre hrubé brožúry, animácia skladania a obálka s chrbtom." },
+  { tab: "Kontrola farieb", icon: "layers", img: "img/s3-seps.png", bg: "bg-m", tabBg: "#e0187a",
+    title: "Separácie a nános pred tlačou", text: "Platne CMYK aj priame farby, pokrytie a miesta s príliš veľkým nánosom – ešte pred tlačou." },
+  { tab: "Všetky hárky", icon: "sheets", img: "img/s4-all.png", bg: "bg-y", tabBg: "#f2c200", ink: "#1a1600",
+    title: "Celá zákazka na jeden pohľad", text: "Líc aj rub každého hárku, čísla strán a varovania priamo na stranách." },
+  { tab: "Uloženie", icon: "save", img: "img/s5-save.png", bg: "bg-paper", tabBg: "#ece9e2", ink: "#1c1c1f",
+    title: "Súhrn pred uložením", text: "Aké súbory vzniknú, koľko hárkov pripraviť aj s makulatúrou a či je PDF v poriadku." },
+];
+const DUR = 6000;
+const track = document.getElementById("track");
+const tabs = document.getElementById("tabs");
+const stage = document.getElementById("stage");
+const caption = document.getElementById("caption");
+const pauseBtn = document.getElementById("pause");
+let cur = 0, timer = null, paused = false;
+
+SLIDES.forEach((s, i) => {
+  const el = document.createElement("div");
+  el.className = "slide " + s.bg;
+  el.innerHTML = `<img src="${s.img}" alt="${s.title}" loading="${i ? "lazy" : "eager"}">`;
+  el.onclick = () => go(i, true);
+  track.appendChild(el);
+  const t = document.createElement("button");
+  t.className = "tab";
+  t.setAttribute("role", "tab");
+  t.style.setProperty("--tab-bg", s.tabBg);
+  t.style.setProperty("--dur", DUR + "ms");
+  if (s.ink) t.style.setProperty("--ink", s.ink);
+  t.innerHTML = ICON[s.icon] + `<span>${s.tab}</span><i class="bar"></i>`;
+  t.onclick = () => go(i, true);
+  tabs.appendChild(t);
+});
+
+function layout() {
+  const n = SLIDES.length;
+  [...track.children].forEach((el, i) => {
+    let d = i - cur;
+    if (d > n / 2) d -= n;
+    if (d < -n / 2) d += n;
+    el.classList.toggle("prev", d === -1);
+    el.classList.toggle("next", d === 1);
+    el.classList.toggle("far", Math.abs(d) > 1);
+    el.style.transform = `translateX(${d * 104}%) scale(${d === 0 ? 1 : 0.92})`;
+    el.style.zIndex = 5 - Math.abs(d);
+  });
+  [...tabs.children].forEach((t, i) => {
+    t.classList.toggle("on", i === cur);
+    t.setAttribute("aria-selected", i === cur);
+    const bar = t.querySelector(".bar");
+    bar.style.animation = "none"; bar.offsetWidth; bar.style.animation = "";
+  });
+  const s = SLIDES[cur];
+  caption.innerHTML = `<h3>${s.title}</h3><p>${s.text}</p>`;
+}
+function go(i, user) {
+  cur = (i + SLIDES.length) % SLIDES.length;
+  layout();
+  schedule();
+}
+function schedule() {
+  clearTimeout(timer);
+  if (!paused) timer = setTimeout(() => go(cur + 1), DUR);
+}
+function setPaused(p) {
+  paused = p;
+  stage.classList.toggle("paused", p);
+  pauseBtn.innerHTML = p ? ICON.play : ICON.pause;
+  pauseBtn.setAttribute("aria-label", p ? "Spustiť" : "Pozastaviť");
+  schedule();
+}
+pauseBtn.onclick = () => setPaused(!paused);
+document.addEventListener("keydown", (e) => {
+  if (e.key === "ArrowRight") go(cur + 1, true);
+  if (e.key === "ArrowLeft") go(cur - 1, true);
+});
+let x0 = null;
+stage.addEventListener("touchstart", (e) => (x0 = e.touches[0].clientX), { passive: true });
+stage.addEventListener("touchend", (e) => {
+  if (x0 === null) return;
+  const dx = e.changedTouches[0].clientX - x0;
+  if (Math.abs(dx) > 40) go(cur + (dx < 0 ? 1 : -1), true);
+  x0 = null;
+});
+setPaused(window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+layout();
+</script>
+</body>
+</html>

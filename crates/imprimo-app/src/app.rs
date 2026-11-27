@@ -2265,7 +2265,10 @@ impl App {
             return;
         }
         self.pages_for = key;
-        let (col_w, gap, top) = (94.0f64, 14.0f64, 12.0f64);
+        // two columns between the panel's 12 px margins, edges in line with the buttons
+        // above (panel 220 px: 12 + 92 + 12 + 92 + 12)
+        let (pad, gap, top) = (12.0f64, 12.0f64, 12.0f64);
+        let col_w = (220.0 - 2.0 * pad - gap) / 2.0;
         let (mut y, mut row_h) = (top, 0.0f64);
         let mut out = vec![];
         for (i, info) in infos.iter().enumerate() {
@@ -2277,7 +2280,7 @@ impl App {
                 row_h = 0.0;
             }
             row_h = row_h.max(h);
-            let x = gap + c as f64 * (col_w + gap) + (col_w - w) / 2.0;
+            let x = pad + c as f64 * (col_w + gap) + (col_w - w) / 2.0;
             let label = if info.half.is_empty() {
                 (i + 1).to_string()
             } else {

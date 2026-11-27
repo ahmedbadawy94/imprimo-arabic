@@ -17,8 +17,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macOS runners cost ten times the minutes: only for tags or when asked
-        include: ${{ fromJSON((github.event_name == 'push' || inputs.macos) && '[{"os":"macos-latest","name":"macOS"},{"os":"windows-2022","name":"windows","pdfium":"win-x64"},{"os":"ubuntu-22.04","name":"linux-x86_64","pdfium":"linux-x64"}]' || '[{"os":"windows-2022","name":"windows","pdfium":"win-x64"},{"os":"ubuntu-22.04","name":"linux-x86_64","pdfium":"linux-x64"}]') }}
+        # macOS runners cost ten times the minutes: only when asked (the macOS package is
+        # built locally with tools/package_mac.sh, also for releases)
+        include: ${{ fromJSON(inputs.macos && '[{"os":"macos-latest","name":"macOS"},{"os":"windows-2022","name":"windows","pdfium":"win-x64"},{"os":"ubuntu-22.04","name":"linux-x86_64","pdfium":"linux-x64"}]' || '[{"os":"windows-2022","name":"windows","pdfium":"win-x64"},{"os":"ubuntu-22.04","name":"linux-x86_64","pdfium":"linux-x64"}]') }}
     runs-on: ${{ matrix.os }}
     defaults:
       run:

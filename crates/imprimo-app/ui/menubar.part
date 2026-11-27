@@ -4,24 +4,24 @@
             title: T.t("file_menu");
             MenuItem {
                 title: T.t("open_action");
-                icon: Theme.dark ? @image-url("icons/menu/folder-open-d.svg") : @image-url("icons/menu/folder-open-l.svg");
+                icon: @image-url("icons/menu/folder-open.svg");
                 shortcut: @keys(Control + O);
                 activated => { root.open-file(); }
             }
             MenuItem {
                 title: T.t("proj_open");
-                icon: Theme.dark ? @image-url("icons/menu/folder-d.svg") : @image-url("icons/menu/folder-l.svg");
+                icon: @image-url("icons/menu/folder.svg");
                 shortcut: @keys(Control + Shift + O);
                 activated => { root.open-project(); }
             }
             MenuItem {
                 title: T.t("wiz_action");
-                icon: Theme.dark ? @image-url("icons/menu/wand-sparkles-d.svg") : @image-url("icons/menu/wand-sparkles-l.svg");
+                icon: @image-url("icons/menu/wand-sparkles.svg");
                 activated => { root.open-wizard(); }
             }
             Menu {
                 title: T.t("recent_menu");
-                icon: Theme.dark ? @image-url("icons/menu/clock-d.svg") : @image-url("icons/menu/clock-l.svg");
+                icon: @image-url("icons/menu/clock.svg");
                 for f[i] in root.recent: MenuItem {
                     title: f;
                     activated => { root.open-recent(i); }
@@ -37,28 +37,28 @@
             MenuSeparator { }
             MenuItem {
                 title: T.t("proj_save");
-                icon: Theme.dark ? @image-url("icons/menu/save-d.svg") : @image-url("icons/menu/save-l.svg");
+                icon: @image-url("icons/menu/save.svg");
                 shortcut: @keys(Control + S);
                 enabled: root.file-lines.length > 0;
                 activated => { root.save-project(); }
             }
             MenuItem {
                 title: T.t("proj_save_as");
-                icon: Theme.dark ? @image-url("icons/menu/copy-d.svg") : @image-url("icons/menu/copy-l.svg");
+                icon: @image-url("icons/menu/copy.svg");
                 shortcut: @keys(Control + Shift + S);
                 enabled: root.file-lines.length > 0;
                 activated => { root.save-project-as(); }
             }
             MenuItem {
                 title: T.t("proj_pack");
-                icon: Theme.dark ? @image-url("icons/menu/package-d.svg") : @image-url("icons/menu/package-l.svg");
+                icon: @image-url("icons/menu/package.svg");
                 enabled: root.file-lines.length > 0;
                 activated => { root.package-project(); }
             }
             MenuSeparator { }
             MenuItem {
                 title: T.t("save_action");
-                icon: Theme.dark ? @image-url("icons/menu/file-output-d.svg") : @image-url("icons/menu/file-output-l.svg");
+                icon: @image-url("icons/menu/file-output.svg");
                 shortcut: @keys(Control + E);
                 enabled: root.can-save;
                 activated => { root.save(); }
@@ -66,7 +66,7 @@
             MenuSeparator { }
             MenuItem {
                 title: T.t("quit_action");
-                icon: Theme.dark ? @image-url("icons/menu/log-out-d.svg") : @image-url("icons/menu/log-out-l.svg");
+                icon: @image-url("icons/menu/log-out.svg");
                 role: quit;
                 shortcut: @keys(Control + Q);
                 activated => { root.quit-app(); }
@@ -76,23 +76,23 @@
             title: T.t("jobs_menu");
             MenuItem {
                 title: T.t("job_save_action");
-                icon: Theme.dark ? @image-url("icons/menu/save-d.svg") : @image-url("icons/menu/save-l.svg");
+                icon: @image-url("icons/menu/save.svg");
                 activated => { root.job-save(); }
             }
             MenuItem {
                 title: T.t("job_manage_action");
-                icon: Theme.dark ? @image-url("icons/menu/settings-2-d.svg") : @image-url("icons/menu/settings-2-l.svg");
+                icon: @image-url("icons/menu/settings-2.svg");
                 activated => { root.job-manage(); }
             }
             MenuSeparator { }
             MenuItem {
                 title: T.t("job_import_action");
-                icon: Theme.dark ? @image-url("icons/menu/download-d.svg") : @image-url("icons/menu/download-l.svg");
+                icon: @image-url("icons/menu/download.svg");
                 activated => { root.job-import(); }
             }
             MenuItem {
                 title: T.t("job_export_action");
-                icon: Theme.dark ? @image-url("icons/menu/upload-d.svg") : @image-url("icons/menu/upload-l.svg");
+                icon: @image-url("icons/menu/upload.svg");
                 activated => { root.job-export(); }
             }
         }
@@ -100,22 +100,22 @@
             title: T.t("tools_menu");
             MenuItem {
                 title: T.t("spots_action");
-                icon: Theme.dark ? @image-url("icons/menu/droplet-d.svg") : @image-url("icons/menu/droplet-l.svg");
+                icon: @image-url("icons/menu/droplet.svg");
                 activated => { root.spots(); }
             }
             MenuItem {
                 title: T.t("cover_action");
-                icon: Theme.dark ? @image-url("icons/menu/book-open-d.svg") : @image-url("icons/menu/book-open-l.svg");
+                icon: @image-url("icons/menu/book-open.svg");
                 activated => { root.cover(); }
             }
             MenuItem {
                 title: T.t("hot_action");
-                icon: Theme.dark ? @image-url("icons/menu/folder-down-d.svg") : @image-url("icons/menu/folder-down-l.svg");
+                icon: @image-url("icons/menu/folder-down.svg");
                 activated => { HotDlg.open = true; }
             }
             MenuItem {
                 title: T.t("batch_action");
-                icon: Theme.dark ? @image-url("icons/menu/files-d.svg") : @image-url("icons/menu/files-l.svg");
+                icon: @image-url("icons/menu/files.svg");
                 activated => { BatchDlg.open = true; }
             }
         }
@@ -123,36 +123,36 @@
             title: T.t("view_menu");
             MenuItem {
                 title: T.t("menu_view_sheet");
-                icon: Theme.dark ? @image-url("icons/menu/square-d.svg") : @image-url("icons/menu/square-l.svg");
+                icon: @image-url("icons/menu/square.svg");
                 activated => { root.view-mode(false); }
             }
             MenuItem {
                 title: T.t("menu_view_all");
-                icon: Theme.dark ? @image-url("icons/menu/layout-grid-d.svg") : @image-url("icons/menu/layout-grid-l.svg");
+                icon: @image-url("icons/menu/layout-grid.svg");
                 activated => { root.view-mode(true); }
             }
             MenuSeparator { }
             MenuItem {
                 title: T.t("zoom_in");
-                icon: Theme.dark ? @image-url("icons/menu/zoom-in-d.svg") : @image-url("icons/menu/zoom-in-l.svg");
+                icon: @image-url("icons/menu/zoom-in.svg");
                 shortcut: @keys(Control + Plus);
                 activated => { root.zoom(1.25); }
             }
             MenuItem {
                 title: T.t("zoom_out");
-                icon: Theme.dark ? @image-url("icons/menu/zoom-out-d.svg") : @image-url("icons/menu/zoom-out-l.svg");
+                icon: @image-url("icons/menu/zoom-out.svg");
                 shortcut: @keys(Control + "-");
                 activated => { root.zoom(0.8); }
             }
             MenuItem {
                 title: T.t("zoom_fit");
-                icon: Theme.dark ? @image-url("icons/menu/maximize-d.svg") : @image-url("icons/menu/maximize-l.svg");
+                icon: @image-url("icons/menu/maximize.svg");
                 shortcut: @keys(Control + Digit0);
                 activated => { root.zoom-fit(); }
             }
             MenuItem {
                 title: T.t("zoom_100");
-                icon: Theme.dark ? @image-url("icons/menu/scan-d.svg") : @image-url("icons/menu/scan-l.svg");
+                icon: @image-url("icons/menu/scan.svg");
                 shortcut: @keys(Control + Digit1);
                 activated => { root.zoom-actual(); }
             }
@@ -161,55 +161,55 @@
             title: T.t("help_menu");
             MenuItem {
                 title: T.t("ex_action");
-                icon: Theme.dark ? @image-url("icons/menu/file-text-d.svg") : @image-url("icons/menu/file-text-l.svg");
+                icon: @image-url("icons/menu/file-text.svg");
                 activated => { root.examples(); }
             }
             MenuItem {
                 title: T.t("tips_action");
-                icon: Theme.dark ? @image-url("icons/menu/lightbulb-d.svg") : @image-url("icons/menu/lightbulb-l.svg");
+                icon: @image-url("icons/menu/lightbulb.svg");
                 activated => { root.tip-step = 1; }
             }
             MenuItem {
                 title: T.t("shortcuts_action");
-                icon: Theme.dark ? @image-url("icons/menu/keyboard-d.svg") : @image-url("icons/menu/keyboard-l.svg");
+                icon: @image-url("icons/menu/keyboard.svg");
                 activated => { ShortcutsDlg.open = true; }
             }
             MenuSeparator { }
             MenuItem {
                 title: T.t("about_action");
-                icon: Theme.dark ? @image-url("icons/menu/info-d.svg") : @image-url("icons/menu/info-l.svg");
+                icon: @image-url("icons/menu/info.svg");
                 role: about;
                 activated => { root.show-about(); }
             }
             MenuItem {
                 title: T.t("settings_action");
-                icon: Theme.dark ? @image-url("icons/menu/settings-d.svg") : @image-url("icons/menu/settings-l.svg");
+                icon: @image-url("icons/menu/settings.svg");
                 role: preferences;
                 activated => { SettingsDlg.open = true; }
             }
             MenuItem {
                 title: T.t("about_show_license") + "…";
-                icon: Theme.dark ? @image-url("icons/menu/scroll-text-d.svg") : @image-url("icons/menu/scroll-text-l.svg");
+                icon: @image-url("icons/menu/scroll-text.svg");
                 activated => { root.license(); }
             }
             MenuItem {
                 title: T.t("upd_action");
-                icon: Theme.dark ? @image-url("icons/menu/refresh-cw-d.svg") : @image-url("icons/menu/refresh-cw-l.svg");
+                icon: @image-url("icons/menu/refresh-cw.svg");
                 activated => { root.check-updates(); }
             }
             MenuItem {
                 title: T.t("report_action");
-                icon: Theme.dark ? @image-url("icons/menu/bug-d.svg") : @image-url("icons/menu/bug-l.svg");
+                icon: @image-url("icons/menu/bug.svg");
                 activated => { root.report(); }
             }
             MenuItem {
                 title: T.t("github_action");
-                icon: Theme.dark ? @image-url("icons/menu/code-d.svg") : @image-url("icons/menu/code-l.svg");
+                icon: @image-url("icons/menu/code.svg");
                 activated => { root.github(); }
             }
             MenuItem {
                 title: T.t("support_action");
-                icon: Theme.dark ? @image-url("icons/menu/heart-d.svg") : @image-url("icons/menu/heart-l.svg");
+                icon: @image-url("icons/menu/heart.svg");
                 activated => { root.support(); }
             }
         }

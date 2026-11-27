@@ -1,7 +1,8 @@
 """Menu icons: Lucide SVGs from crates/imprimo-app/ui/icons drawn in a fixed gray at 36 px.
 
-macOS menus get the icon as a picture (muda, not a template image), so it does not follow
-light / dark by itself: the app picks the -l (dark lines, light menu) or -d variant.
+macOS: the app marks the menu images as templates, so the system colours them for a light
+or dark menu (and dimmed for disabled items) – one black variant is enough. The 24 px icon
+sits in a 30 px box (36 px image, shown at 18 pt), so it looks the size of system menu icons.
   python3 tools/make_menu_icons.py
 """
 import os
@@ -17,13 +18,15 @@ NAMES = [
     "square", "layout-grid", "zoom-in", "zoom-out", "maximize", "scan",
     "file-text", "lightbulb", "keyboard", "info", "settings", "scroll-text", "refresh-cw", "bug", "code", "heart",
 ]
-COLORS = {"l": "#3A3A3F", "d": "#DCDCE0"}
 os.makedirs(OUT, exist_ok=True)
+for f in os.listdir(OUT):
+    os.remove(os.path.join(OUT, f))
 for name in NAMES:
     svg = open(os.path.join(ICONS, name + ".svg")).read()
     svg = re.sub(r'width="24"', 'width="36"', svg, count=1)
     svg = re.sub(r'height="24"', 'height="36"', svg, count=1)
-    for suffix, col in COLORS.items():
-        out = svg.replace('stroke="currentColor"', f'stroke="{col}"').replace('fill="currentColor"', f'fill="{col}"')
-        open(os.path.join(OUT, f"{name}-{suffix}.svg"), "w").write(out)
+    svg = svg.replace('viewBox="0 0 24 24"', 'viewBox="-3 -3 30 30"', 1)
+    svg = svg.replace('stroke-width="2"', 'stroke-width="1.9"', 1)
+    out = svg.replace('stroke="currentColor"', 'stroke="#000000"').replace('fill="currentColor"', 'fill="#000000"')
+    open(os.path.join(OUT, f"{name}.svg"), "w").write(out)
 print(len(NAMES), "menu icons")

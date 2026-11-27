@@ -589,6 +589,10 @@ fn main() -> Result<(), slint::PlatformError> {
                 macos_open::titlebar(&ui);
             }
         });
+        // menu icons as templates (again whenever Slint rebuilds menu items)
+        let menu_timer = slint::Timer::default();
+        menu_timer.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(700), macos_open::template_menu_icons);
+        std::mem::forget(menu_timer);
         // the window exists only once the event loop runs
         let w = ui.as_weak();
         slint::Timer::single_shot(std::time::Duration::from_millis(0), move || {

@@ -154,3 +154,65 @@ pub fn dock_icon(blue: bool) {
         let _: () = msg_send![img, release];
     }
 }
+
+/// Menu icons as template images: the system draws them in the menu's own colour (light or
+/// dark menu, dimmed when disabled), like the icons of macOS's own menus. Slint hands them
+/// to the menu as plain pictures and rebuilds items when the menu changes, so this runs
+/// again from a timer; it only touches images that are not templates yet.
+pub fn template_menu_icons() {
+    unsafe fn walk(menu: *mut AnyObject) {
+        if menu.is_null() {
+            return;
+        }
+        let n: isize = msg_send![&*menu, numberOfItems];
+        for i in 0..n {
+            let item: *mut AnyObject = msg_send![&*menu, itemAtIndex: i];
+            if item.is_null() {
+                continue;
+            }
+            let img: *mut AnyObject = msg_send![&*item, image];
+            if !img.is_null() {
+                let t: objc2::runtime::Bool = msg_send![&*img, isTemplate];
+                if !t.as_bool() {
+                    let _: () = msg_send![&*img, setTemplate: objc2::runtime::Bool::YES];
+                    // re-set it, so an open menu redraws with the template colour
+                    let _: () = msg_send![&*item, setImage: img];
+                }
+            }
+            let sub: *mut AnyObject = msg_send![&*item, submenu];
+            walk(sub);
+        }
+    }
+    // SAFETY: main thread (Slint timer); NSApp and its menus are AppKit objects
+    unsafe {
+        let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+        if app.is_null() {
+            return;
+        }
+        let menu: *mut AnyObject = msg_send![&*app, mainMenu];
+        walk(menu);
+        if std::env::var_os("IMPRIMO_DEBUG_MENU").is_some() {
+            unsafe fn count(menu: *mut AnyObject, c: &mut (u32, u32)) {
+                if menu.is_null() {
+                    return;
+                }
+                let n: isize = msg_send![&*menu, numberOfItems];
+                for i in 0..n {
+                    let item: *mut AnyObject = msg_send![&*menu, itemAtIndex: i];
+                    let img: *mut AnyObject = msg_send![&*item, image];
+                    if !img.is_null() {
+                        c.0 += 1;
+                        let t: objc2::runtime::Bool = msg_send![&*img, isTemplate];
+                        if t.as_bool() {
+                            c.1 += 1;
+                        }
+                    }
+                    count(msg_send![&*item, submenu], c);
+                }
+            }
+            let mut c = (0, 0);
+            count(menu, &mut c);
+            eprintln!("menu images: {} templates: {}", c.0, c.1);
+        }
+    }
+}

@@ -115,6 +115,11 @@ pub fn titlebar(ui: &crate::AppWindow) {
                 let ap: *mut AnyObject = msg_send![class!(NSAppearance), appearanceNamed: ns];
                 if !ap.is_null() {
                     let _: () = msg_send![&*win, setAppearance: ap];
+                    // the menus too, so their icons (drawn for light or dark) match
+                    let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+                    if !app.is_null() {
+                        let _: () = msg_send![&*app, setAppearance: ap];
+                    }
                 }
             }
             let col: *mut AnyObject = msg_send![class!(NSColor), colorWithSRGBRed: r, green: g, blue: b, alpha: 1.0f64];

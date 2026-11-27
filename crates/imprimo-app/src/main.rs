@@ -478,6 +478,12 @@ fn main() -> Result<(), slint::PlatformError> {
                 open_path(&ui.global::<HotDlg>().get_dir());
             }
         });
+        let w = ui.as_weak();
+        g.on_clear_dir(move || {
+            if let Some(ui) = w.upgrade() {
+                with_app(|a| a.hot_forget(&ui, false));
+            }
+        });
         with_app(|a| {
             g.set_dir(a.store.str("hotfolder/dir", "").as_str().into());
             g.set_preset(a.store.get("hotfolder/preset").and_then(|v| v.as_i64()).unwrap_or(0) as i32);
@@ -565,6 +571,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let _ = &ui;
         a.store.set("tips_done", true);
     });
+    ui.global::<SettingsDlg>().set_version(imprimo_core::VERSION.into());
     ui.global::<ShortcutsDlg>().set_mod(if cfg!(target_os = "macos") { "⌘".into() } else { "Ctrl".into() });
     {
         let w = ui.as_weak();

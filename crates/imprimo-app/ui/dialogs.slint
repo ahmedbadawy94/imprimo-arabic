@@ -661,6 +661,121 @@ export component TextPanel inherits Modal {
 // Settings: language, appearance, update check (the gear in the top bar, app menu → Settings…).
 export global SettingsDlg {
     in-out property <bool> open;
+    in-out property <string> version;
+}
+
+// Settings, grouped like macOS System Settings: a coloured icon tile per row, switches for
+// on/off, segments for two or three choices.
+component SettingGroup inherits VerticalLayout {
+    in property <string> caption;
+    spacing: 6px;
+    Text {
+        text: root.caption;
+        color: Theme.text-faint;
+        font-size: Theme.font-small;
+        font-weight: 600;
+        x: 2px;
+    }
+    Rectangle {
+        background: Theme.control;
+        border-radius: 9px;
+        border-width: 1px;
+        border-color: Theme.border;
+        VerticalLayout {
+            @children
+        }
+    }
+}
+
+component SettingRow inherits Rectangle {
+    in property <image> icon;
+    in property <color> tile;
+    in property <string> title;
+    in property <string> sub;
+    in property <bool> first;
+    min-height: 44px;
+    // the line between rows
+    if !root.first: Rectangle {
+        x: 46px;
+        y: 0;
+        width: parent.width - 46px;
+        height: 1px;
+        background: Theme.border;
+    }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        padding-top: 7px;
+        padding-bottom: 7px;
+        spacing: 10px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 26px;
+                height: 26px;
+                border-radius: 7px;
+                background: root.tile;
+                Icon {
+                    source: root.icon;
+                    width: 15px;
+                    height: 15px;
+                    tint: white;
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            spacing: 1px;
+            Text {
+                text: root.title;
+                color: Theme.text;
+            }
+            if root.sub != "": Text {
+                text: root.sub;
+                color: Theme.text-faint;
+                font-size: Theme.font-small;
+                wrap: word-wrap;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            @children
+        }
+    }
+}
+
+// two or three choices side by side
+component SegPick inherits Rectangle {
+    in property <[string]> items;
+    in property <int> current;
+    callback picked(int);
+    border-radius: Theme.radius + 1px;
+    clip: true;
+    background: Theme.border;
+    height: 26px;
+    HorizontalLayout {
+        spacing: 1px;
+        for it[i] in root.items: Rectangle {
+            background: i == root.current ? Theme.selected : sa.has-hover ? Theme.control-hover : Theme.panel;
+            min-width: st.preferred-width + 20px;
+            st := Text {
+                text: it;
+                font-size: Theme.font-small;
+                color: i == root.current ? Theme.selected-text : Theme.text;
+            }
+            sa := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.picked(i); }
+            }
+        }
+    }
+    Rectangle {
+        border-width: 1px;
+        border-color: Theme.border;
+        border-radius: Theme.radius + 1px;
+        background: transparent;
+    }
 }
 
 export component SettingsPanel inherits Modal {
@@ -679,71 +794,130 @@ export component SettingsPanel inherits Modal {
     callback tool-labels-changed(bool);
     callback save-summary-changed(bool);
     callback accent(int);
+    callback check-updates();
     title: T.t("settings_title");
-    card-width: 460px;
+    card-width: 500px;
     close => { SettingsDlg.open = false; }
     VerticalLayout {
         padding: 16px;
-        padding-top: 8px;
-        spacing: 10px;
-        Row {
-            label: T.t("language");
-            label-width: 130px;
-            ComboBox {
-                model: root.languages;
-                current-index: root.language-index;
-                selected => { root.language(self.current-index); }
+        padding-top: 4px;
+        spacing: 14px;
+        SettingGroup {
+            caption: T.t("set_group_look");
+            SettingRow {
+                first: true;
+                icon: @image-url("icons/languages.svg");
+                tile: #3D8BF2;
+                title: T.t("language");
+                ComboBox {
+                    width: 150px;
+                    model: root.languages;
+                    current-index: root.language-index;
+                    selected => { root.language(self.current-index); }
+                }
+            }
+            SettingRow {
+                icon: @image-url("icons/sun.svg");
+                tile: #6E6E74;
+                title: T.t("appearance");
+                SegPick {
+                    items: [T.t("theme_system"), T.t("theme_light"), T.t("theme_dark")];
+                    current: root.theme-index;
+                    picked(i) => { root.theme(i); }
+                }
+            }
+            SettingRow {
+                icon: @image-url("icons/palette.svg");
+                tile: Theme.accent;
+                title: T.t("accent_label");
+                sub: T.t("accent_sub");
+                HorizontalLayout {
+                    spacing: 10px;
+                    for c[i] in [{ col: #7C7FF2, tip: T.t("accent_violet") }, { col: #3D8BF2, tip: T.t("accent_blue") }]: Rectangle {
+                        width: 24px;
+                        height: 24px;
+                        border-radius: 12px;
+                        border-width: (Theme.blue ? 1 : 0) == i ? 2px : 0px;
+                        border-color: Theme.selected-text;
+                        Rectangle {
+                            width: 16px;
+                            height: 16px;
+                            border-radius: 8px;
+                            background: c.col;
+                        }
+                        TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.accent(i); }
+                        }
+                    }
+                }
             }
         }
-        Row {
-            label: T.t("appearance");
-            label-width: 130px;
-            ComboBox {
-                model: [T.t("theme_system"), T.t("theme_light"), T.t("theme_dark")];
-                current-index: root.theme-index;
-                selected => { root.theme(self.current-index); }
+        SettingGroup {
+            caption: T.t("set_group_work");
+            SettingRow {
+                first: true;
+                icon: @image-url("icons/graduation-cap.svg");
+                tile: #2E9D55;
+                title: T.t("level");
+                sub: T.t("level_sub");
+                SegPick {
+                    items: [T.t("level_novice"), T.t("level_advanced")];
+                    current: root.novice ? 0 : 1;
+                    picked(i) => { root.level(i == 0); }
+                }
+            }
+            SettingRow {
+                icon: @image-url("icons/wand-sparkles.svg");
+                tile: #C27A00;
+                title: T.t("wiz_action");
+                Button {
+                    text: T.t("set_run");
+                    clicked => { root.wizard(); }
+                }
+            }
+            SettingRow {
+                icon: @image-url("icons/tag.svg");
+                tile: #6E6E74;
+                title: T.t("set_tool_labels_t");
+                sub: T.t("set_tool_labels_s");
+                Switch {
+                    checked: root.tool-labels;
+                    toggled => { root.tool-labels-changed(self.checked); }
+                }
+            }
+            SettingRow {
+                icon: @image-url("icons/file-check.svg");
+                tile: #E0187A;
+                title: T.t("set_save_summary_t");
+                Switch {
+                    checked: root.save-summary;
+                    toggled => { root.save-summary-changed(self.checked); }
+                }
             }
         }
-        Row {
-            label: T.t("accent_label");
-            label-width: 130px;
-            ComboBox {
-                model: [T.t("accent_violet"), T.t("accent_blue")];
-                current-index: Theme.blue ? 1 : 0;
-                selected => { root.accent(self.current-index); }
+        SettingGroup {
+            caption: T.t("set_group_updates");
+            SettingRow {
+                first: true;
+                icon: @image-url("icons/refresh-cw.svg");
+                tile: #00A3D9;
+                title: T.t("upd_auto_t");
+                sub: T.t("upd_auto_s");
+                Switch {
+                    checked: root.updates-auto;
+                    toggled => { root.updates-auto-changed(self.checked); }
+                }
             }
-        }
-        Row {
-            label: T.t("level");
-            label-width: 130px;
-            ComboBox {
-                model: [T.t("level_novice"), T.t("level_advanced")];
-                current-index: root.novice ? 0 : 1;
-                selected => { root.level(self.current-index == 0); }
+            SettingRow {
+                icon: @image-url("icons/info.svg");
+                tile: #6E6E74;
+                title: "Imprimo " + SettingsDlg.version;
+                Button {
+                    text: T.t("upd_now");
+                    clicked => { root.check-updates(); }
+                }
             }
-        }
-        HorizontalLayout {
-            padding-left: 138px; // under the fields (label 130 + spacing 8)
-            Button {
-                text: T.t("wiz_action");
-                clicked => { root.wizard(); }
-            }
-            Rectangle { horizontal-stretch: 1; }
-        }
-        CheckBox {
-            text: T.t("set_tool_labels");
-            checked: root.tool-labels;
-            toggled => { root.tool-labels-changed(self.checked); }
-        }
-        CheckBox {
-            text: T.t("set_save_summary");
-            checked: root.save-summary;
-            toggled => { root.save-summary-changed(self.checked); }
-        }
-        CheckBox {
-            text: T.t("upd_auto");
-            checked: root.updates-auto;
-            toggled => { root.updates-auto-changed(self.checked); }
         }
         HorizontalLayout {
             alignment: end;
@@ -1435,6 +1609,7 @@ export global HotDlg {
     in-out property <int> count;
     in-out property <[string]> log;
     callback choose-dir();
+    callback clear-dir();
     callback toggled(bool);
     callback preset-changed(int);
     callback open-dir();
@@ -1468,6 +1643,10 @@ export component HotPanel inherits Modal {
             Button {
                 text: T.t("hot_choose");
                 clicked => { HotDlg.choose-dir(); }
+            }
+            if HotDlg.dir != "": Button {
+                text: T.t("hot_clear");
+                clicked => { HotDlg.clear-dir(); }
             }
         }
         Row {

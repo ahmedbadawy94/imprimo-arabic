@@ -18,6 +18,7 @@ pub const ERRORS: &str = "Errors";
 pub enum Event {
     Done(String, String), // file, result file
     Failed(String, String),
+    Gone, // the folder was deleted or moved: watching stops
 }
 
 pub struct HotFolder {
@@ -73,6 +74,10 @@ fn watch(dir: PathBuf, stop: Arc<AtomicBool>, settings: Arc<Mutex<(Settings, Str
     // a file is taken once its size stayed the same for one round (copying has finished)
     let mut sizes: HashMap<PathBuf, u64> = HashMap::new();
     while !stop.load(Ordering::Relaxed) {
+        if !dir.is_dir() {
+            report(Event::Gone);
+            return;
+        }
         let mut seen = vec![];
         if let Ok(rd) = std::fs::read_dir(&dir) {
             for e in rd.flatten() {

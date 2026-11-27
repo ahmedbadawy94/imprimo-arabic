@@ -207,6 +207,7 @@ export struct MenuEntry {
     enabled: bool,
     checked: bool,
     separator: bool,
+    icon: image,
 }
 
 // A drop-down menu in the window (Windows, Linux; macOS uses the system menu bar).
@@ -253,11 +254,19 @@ component DropMenu inherits Rectangle {
                         padding-left: 8px;
                         padding-right: 8px;
                         spacing: 6px;
-                        Text {
-                            width: 12px;
-                            text: e.checked ? "✓" : "";
-                            color: Theme.accent;
-                            vertical-alignment: center;
+                        // a check mark when checked, else the item's icon
+                        Rectangle {
+                            width: 16px;
+                            if e.checked: Text {
+                                text: "✓";
+                                color: Theme.accent;
+                            }
+                            if !e.checked: Image {
+                                source: e.icon;
+                                width: 15px;
+                                height: 15px;
+                                colorize: e.enabled ? Theme.text-dim : Theme.text-faint;
+                            }
                         }
                         Text {
                             text: e.title;
@@ -672,19 +681,19 @@ export component AppWindow inherits Window {
                 DropMenu {
                     title: T.t("file_menu");
                     entries: [
-                    { title: T.t("open_action"), enabled: true, checked: false, separator: false },
-                    { title: T.t("proj_open"), enabled: true, checked: false, separator: false },
-                    { title: T.t("wiz_action"), enabled: true, checked: false, separator: false },
+                    { title: T.t("open_action"), icon: @image-url("icons/folder-open.svg"), enabled: true, checked: false, separator: false },
+                    { title: T.t("proj_open"), icon: @image-url("icons/folder.svg"), enabled: true, checked: false, separator: false },
+                    { title: T.t("wiz_action"), icon: @image-url("icons/wand-sparkles.svg"), enabled: true, checked: false, separator: false },
                     { title: "", enabled: false, checked: false, separator: true },
-                    { title: T.t("proj_save"), enabled: root.file-lines.length > 0, checked: false, separator: false },
-                    { title: T.t("proj_save_as"), enabled: root.file-lines.length > 0, checked: false, separator: false },
-                    { title: T.t("proj_pack"), enabled: root.file-lines.length > 0, checked: false, separator: false },
+                    { title: T.t("proj_save"), icon: @image-url("icons/save.svg"), enabled: root.file-lines.length > 0, checked: false, separator: false },
+                    { title: T.t("proj_save_as"), icon: @image-url("icons/copy.svg"), enabled: root.file-lines.length > 0, checked: false, separator: false },
+                    { title: T.t("proj_pack"), icon: @image-url("icons/package.svg"), enabled: root.file-lines.length > 0, checked: false, separator: false },
                     { title: "", enabled: false, checked: false, separator: true },
-                    { title: T.t("save_action"), enabled: root.can-save, checked: false, separator: false },
+                    { title: T.t("save_action"), icon: @image-url("icons/file-output.svg"), enabled: root.can-save, checked: false, separator: false },
                     { title: "", enabled: false, checked: false, separator: true },
-                    { title: T.t("recent_clear"), enabled: root.recent.length > 0, checked: false, separator: false },
+                    { title: T.t("recent_clear"), icon: @image-url("icons/clock.svg"), enabled: root.recent.length > 0, checked: false, separator: false },
                     { title: "", enabled: false, checked: false, separator: true },
-                    { title: T.t("quit_action"), enabled: true, checked: false, separator: false }
+                    { title: T.t("quit_action"), icon: @image-url("icons/log-out.svg"), enabled: true, checked: false, separator: false }
                     ];
                     activated(i) => {
                         if i == 0 { root.open-file(); }
@@ -701,11 +710,11 @@ export component AppWindow inherits Window {
                 DropMenu {
                     title: T.t("jobs_menu");
                     entries: [
-                    { title: T.t("job_save_action"), enabled: true, checked: false, separator: false },
-                    { title: T.t("job_manage_action"), enabled: true, checked: false, separator: false },
+                    { title: T.t("job_save_action"), icon: @image-url("icons/save.svg"), enabled: true, checked: false, separator: false },
+                    { title: T.t("job_manage_action"), icon: @image-url("icons/settings-2.svg"), enabled: true, checked: false, separator: false },
                     { title: "", enabled: false, checked: false, separator: true },
-                    { title: T.t("job_import_action"), enabled: true, checked: false, separator: false },
-                    { title: T.t("job_export_action"), enabled: true, checked: false, separator: false }
+                    { title: T.t("job_import_action"), icon: @image-url("icons/download.svg"), enabled: true, checked: false, separator: false },
+                    { title: T.t("job_export_action"), icon: @image-url("icons/upload.svg"), enabled: true, checked: false, separator: false }
                     ];
                     activated(i) => {
                         if i == 0 { root.job-save(); }
@@ -717,10 +726,10 @@ export component AppWindow inherits Window {
                 DropMenu {
                     title: T.t("tools_menu");
                     entries: [
-                    { title: T.t("spots_action"), enabled: true, checked: false, separator: false },
-                    { title: T.t("cover_action"), enabled: true, checked: false, separator: false },
-                    { title: T.t("hot_action"), enabled: true, checked: false, separator: false },
-                    { title: T.t("batch_action"), enabled: true, checked: false, separator: false }
+                    { title: T.t("spots_action"), icon: @image-url("icons/droplet.svg"), enabled: true, checked: false, separator: false },
+                    { title: T.t("cover_action"), icon: @image-url("icons/book-open.svg"), enabled: true, checked: false, separator: false },
+                    { title: T.t("hot_action"), icon: @image-url("icons/folder-down.svg"), enabled: true, checked: false, separator: false },
+                    { title: T.t("batch_action"), icon: @image-url("icons/files.svg"), enabled: true, checked: false, separator: false }
                     ];
                     activated(i) => {
                         if i == 0 { root.spots(); }
@@ -732,15 +741,15 @@ export component AppWindow inherits Window {
                 DropMenu {
                     title: T.t("view_menu");
                     entries: [
-                    { title: T.t("view_sheet"), enabled: true, checked: !root.overview-mode, separator: false },
-                    { title: T.t("view_overview"), enabled: true, checked: root.overview-mode, separator: false },
+                    { title: T.t("menu_view_sheet"), icon: @image-url("icons/square.svg"), enabled: true, checked: !root.overview-mode, separator: false },
+                    { title: T.t("menu_view_all"), icon: @image-url("icons/layout-grid.svg"), enabled: true, checked: root.overview-mode, separator: false },
                     { title: "", enabled: false, checked: false, separator: true },
-                    { title: T.t("zoom_in"), enabled: true, checked: false, separator: false },
-                    { title: T.t("zoom_out"), enabled: true, checked: false, separator: false },
-                    { title: T.t("zoom_fit"), enabled: true, checked: false, separator: false },
-                    { title: T.t("zoom_100"), enabled: true, checked: false, separator: false },
+                    { title: T.t("zoom_in"), icon: @image-url("icons/zoom-in.svg"), enabled: true, checked: false, separator: false },
+                    { title: T.t("zoom_out"), icon: @image-url("icons/zoom-out.svg"), enabled: true, checked: false, separator: false },
+                    { title: T.t("zoom_fit"), icon: @image-url("icons/maximize.svg"), enabled: true, checked: false, separator: false },
+                    { title: T.t("zoom_100"), icon: @image-url("icons/scan.svg"), enabled: true, checked: false, separator: false },
                     { title: "", enabled: false, checked: false, separator: true },
-                    { title: T.t("settings_action"), enabled: true, checked: false, separator: false }
+                    { title: T.t("settings_action"), icon: @image-url("icons/settings.svg"), enabled: true, checked: false, separator: false }
                     ];
                     activated(i) => {
                         if i == 0 { root.view-mode(false); }
@@ -755,16 +764,16 @@ export component AppWindow inherits Window {
                 DropMenu {
                     title: T.t("help_menu");
                     entries: [
-                    { title: T.t("ex_action"), enabled: true, checked: false, separator: false },
-                    { title: T.t("tips_action"), enabled: true, checked: false, separator: false },
-                    { title: T.t("shortcuts_action"), enabled: true, checked: false, separator: false },
+                    { title: T.t("ex_action"), icon: @image-url("icons/file-text.svg"), enabled: true, checked: false, separator: false },
+                    { title: T.t("tips_action"), icon: @image-url("icons/lightbulb.svg"), enabled: true, checked: false, separator: false },
+                    { title: T.t("shortcuts_action"), icon: @image-url("icons/keyboard.svg"), enabled: true, checked: false, separator: false },
                     { title: "", enabled: false, checked: false, separator: true },
-                    { title: T.t("about_action"), enabled: true, checked: false, separator: false },
-                    { title: T.t("about_show_license") + "…", enabled: true, checked: false, separator: false },
-                    { title: T.t("upd_action"), enabled: true, checked: false, separator: false },
-                    { title: T.t("report_action"), enabled: true, checked: false, separator: false },
-                    { title: T.t("github_action"), enabled: true, checked: false, separator: false },
-                    { title: T.t("support_action"), enabled: true, checked: false, separator: false }
+                    { title: T.t("about_action"), icon: @image-url("icons/info.svg"), enabled: true, checked: false, separator: false },
+                    { title: T.t("about_show_license") + "…", icon: @image-url("icons/scroll-text.svg"), enabled: true, checked: false, separator: false },
+                    { title: T.t("upd_action"), icon: @image-url("icons/refresh-cw.svg"), enabled: true, checked: false, separator: false },
+                    { title: T.t("report_action"), icon: @image-url("icons/bug.svg"), enabled: true, checked: false, separator: false },
+                    { title: T.t("github_action"), icon: @image-url("icons/code.svg"), enabled: true, checked: false, separator: false },
+                    { title: T.t("support_action"), icon: @image-url("icons/heart.svg"), enabled: true, checked: false, separator: false }
                     ];
                     activated(i) => {
                         if i == 0 { root.examples(); }
@@ -3434,6 +3443,7 @@ export component AppWindow inherits Window {
             Theme.blue = i == 1;
             root.accent-changed(i == 1);
         }
+        check-updates => { root.check-updates(); }
     }
     if WelcomeDlg.open: WelcomePanel {
         x: 0;

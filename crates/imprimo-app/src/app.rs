@@ -2309,6 +2309,24 @@ impl App {
         }
     }
 
+    /// Stops watching and forgets the folder (Clear in the panel, or the folder is gone).
+    pub fn hot_forget(&mut self, ui: &AppWindow, gone: bool) {
+        let g = ui.global::<crate::HotDlg>();
+        let dir = g.get_dir().to_string();
+        self.hot = None;
+        g.set_on(false);
+        g.set_dir(ss(""));
+        self.store.set("hotfolder/on", false);
+        self.store.set("hotfolder/dir", "");
+        if gone {
+            let msg = tf("hot_gone", &[("dir", &dir)]);
+            let mut log: Vec<SharedString> = g.get_log().iter().collect();
+            log.insert(0, ss(format!("✗ {msg}")));
+            g.set_log(model(log));
+            self.status(ui, &msg, 12);
+        }
+    }
+
     /// Starts or stops watching the chosen folder.
     pub fn hot_set(&mut self, ui: &AppWindow, on: bool) {
         let g = ui.global::<crate::HotDlg>();
@@ -2324,13 +2342,22 @@ impl App {
             self.store.set("hotfolder/on", false);
             return;
         }
+        if !Path::new(&dir).is_dir() {
+            self.hot_forget(ui, true);
+            return;
+        }
         let weak = ui.as_weak();
         let started = crate::hotfolder::HotFolder::start(PathBuf::from(&dir), self.hot_settings(ui), move |ev| {
             let weak = weak.clone();
             let _ = slint::invoke_from_event_loop(move || {
                 let Some(ui) = weak.upgrade() else { return };
                 let g = ui.global::<crate::HotDlg>();
+                if matches!(ev, crate::hotfolder::Event::Gone) {
+                    with_app(|a| a.hot_forget(&ui, true));
+                    return;
+                }
                 let line = match ev {
+                    crate::hotfolder::Event::Gone => String::new(),
                     crate::hotfolder::Event::Done(f, out) => {
                         g.set_count(g.get_count() + 1);
                         format!("✓ {f} → {out}")

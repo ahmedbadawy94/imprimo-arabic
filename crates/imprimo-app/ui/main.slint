@@ -1892,15 +1892,35 @@ export component AppWindow inherits Window {
                         summary: root.st.s-mode;
                         open: root.sec1;
                         toggled(o) => { root.sec1 = o; root.section-toggled(1, o); }
+                        // two groups: pieces on a sheet, binding and big formats (values = mode index)
+                        Text {
+                            text: T.t("mode_group_pieces");
+                            color: Theme.text-faint;
+                            font-size: 10px;
+                            font-weight: 600;
+                        }
                         Segmented {
                             items: [
-                                { icon: @image-url("icons/grid-3x3.svg"), label: T.t("mode_short_repeat"), tip: T.t("mode_repeat") },
-                                { icon: @image-url("icons/rows-3.svg"), label: T.t("mode_short_sequential"), tip: T.t("mode_sequential") },
-                                { icon: @image-url("icons/scissors.svg"), label: T.t("mode_short_cutstack"), tip: T.t("mode_cutstack") },
-                                { icon: @image-url("icons/book-open.svg"), label: T.t("mode_short_booklet"), tip: T.t("mode_booklet") },
-                                { icon: @image-url("icons/book-copy.svg"), label: T.t("mode_short_signatures"), tip: T.t("mode_signatures") },
-                                { icon: @image-url("icons/grid-2x2.svg"), label: T.t("mode_short_tile"), tip: T.t("mode_tile") },
-                                { icon: @image-url("icons/users.svg"), label: T.t("mode_short_gang"), tip: T.t("mode_gang") },
+                                { icon: @image-url("icons/grid-3x3.svg"), label: T.t("mode_short_repeat"), tip: T.t("mode_repeat"), value: 0 },
+                                { icon: @image-url("icons/rows-3.svg"), label: T.t("mode_short_sequential"), tip: T.t("mode_sequential"), value: 1 },
+                                { icon: @image-url("icons/scissors.svg"), label: T.t("mode_short_cutstack"), tip: T.t("mode_cutstack"), value: 2 },
+                                { icon: @image-url("icons/users.svg"), label: T.t("mode_short_gang"), tip: T.t("mode_gang"), value: 6 },
+                            ];
+                            current <=> root.form.mode;
+                            selected => { root.changed(); }
+                        }
+                        Text {
+                            text: T.t("mode_group_binding");
+                            color: Theme.text-faint;
+                            font-size: 10px;
+                            font-weight: 600;
+                        }
+                        Segmented {
+                            columns: 3;
+                            items: [
+                                { icon: @image-url("icons/book-open.svg"), label: T.t("mode_short_booklet"), tip: T.t("mode_booklet"), value: 3 },
+                                { icon: @image-url("icons/book-copy.svg"), label: T.t("mode_short_signatures"), tip: T.t("mode_signatures"), value: 4 },
+                                { icon: @image-url("icons/grid-2x2.svg"), label: T.t("mode_short_tile"), tip: T.t("mode_tile"), value: 5 },
                             ];
                             current <=> root.form.mode;
                             selected => { root.changed(); }

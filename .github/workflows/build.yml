@@ -19,7 +19,7 @@ jobs:
       matrix:
         # macOS runners cost ten times the minutes: only when asked (the macOS package is
         # built locally with tools/package_mac.sh, also for releases)
-        include: ${{ fromJSON(inputs.macos && '[{"os":"macos-latest","name":"macOS"},{"os":"windows-2022","name":"windows","pdfium":"win-x64"},{"os":"ubuntu-22.04","name":"linux-x86_64","pdfium":"linux-x64"}]' || '[{"os":"windows-2022","name":"windows","pdfium":"win-x64"},{"os":"ubuntu-22.04","name":"linux-x86_64","pdfium":"linux-x64"}]') }}
+        include: ${{ fromJSON(inputs.macos && '[{"os":"macos-latest","name":"macOS"},{"os":"windows-2022","name":"windows","pdfium":"win-x64"},{"os":"ubuntu-22.04","name":"linux-x86_64","pdfium":"linux-x64"},{"os":"ubuntu-22.04-arm","name":"linux-arm64","pdfium":"linux-arm64"}]' || '[{"os":"windows-2022","name":"windows","pdfium":"win-x64"},{"os":"ubuntu-22.04","name":"linux-x86_64","pdfium":"linux-x64"},{"os":"ubuntu-22.04-arm","name":"linux-arm64","pdfium":"linux-arm64"}]') }}
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -52,6 +52,8 @@ jobs:
           cargo build --release -p imprimo-app -p imprimo-cli
           D="dist/Imprimo-$V"
           mkdir -p "$D/examples"
+          # Linux ARM64 (Raspberry Pi 5, ARM laptops, VMs on Apple Silicon): its own folder name
+          [ "${{ matrix.name }}" = "linux-arm64" ] && D="dist/Imprimo-$V-arm64" && mkdir -p "$D/examples"
           if [ "$RUNNER_OS" = "Windows" ]; then
             cp target/release/imprimo.exe "$D/Imprimo.exe"
             cp target/release/imprimo-cli.exe "$D/"
@@ -59,7 +61,7 @@ jobs:
           else
             cp target/release/imprimo "$D/imprimo"
             cp target/release/imprimo-cli "$D/"
-            cp vendor/pdfium/linux-x64/lib/libpdfium.so "$D/"
+            cp vendor/pdfium/${{ matrix.pdfium }}/lib/libpdfium.so "$D/"
           fi
           cp LICENSE "$D/LICENSE.txt"
           cp THIRD-PARTY-NOTICES.txt crates/imprimo-core/assets/LICENSE-DejaVu.txt packaging/LICENSE-MuPDF.txt "$D/"

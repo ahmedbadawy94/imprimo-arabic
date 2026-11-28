@@ -216,3 +216,121 @@ pub fn template_menu_icons() {
         }
     }
 }
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Pt {
+    x: f64,
+    y: f64,
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Sz {
+    w: f64,
+    h: f64,
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Rect {
+    o: Pt,
+    s: Sz,
+}
+// SAFETY: the same layout as CGPoint / CGSize / CGRect (64-bit)
+unsafe impl objc2::encode::Encode for Pt {
+    const ENCODING: objc2::encode::Encoding = objc2::encode::Encoding::Struct("CGPoint", &[f64::ENCODING, f64::ENCODING]);
+}
+unsafe impl objc2::encode::Encode for Sz {
+    const ENCODING: objc2::encode::Encoding = objc2::encode::Encoding::Struct("CGSize", &[f64::ENCODING, f64::ENCODING]);
+}
+unsafe impl objc2::encode::Encode for Rect {
+    const ENCODING: objc2::encode::Encoding = objc2::encode::Encoding::Struct("CGRect", &[Pt::ENCODING, Sz::ENCODING]);
+}
+
+
+/// Room the top bar keeps free for the traffic lights (logo starts here).
+pub const LIGHTS_INSET: f32 = 84.0;
+/// Height of Imprimo's top bar (main.slint), the traffic lights are centered on it.
+const BAR: f64 = 46.0;
+
+fn ns_window(ui: &crate::AppWindow) -> Option<*mut AnyObject> {
+    use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use slint::winit_030::WinitWindowAccessor;
+    use slint::ComponentHandle;
+    ui.window()
+        .with_winit_window(|w| {
+            let h = w.window_handle().ok()?;
+            let RawWindowHandle::AppKit(a) = h.as_raw() else { return None };
+            let view = a.ns_view.as_ptr() as *mut AnyObject;
+            // SAFETY: main thread, the NSView winit gave us
+            let win: *mut AnyObject = unsafe { msg_send![&*view, window] };
+            (!win.is_null()).then_some(win)
+        })
+        .flatten()
+}
+
+/// The system's traffic lights centered on Imprimo's top bar, 16 pt from the left
+/// (AppKit puts them back at the top of its 28 pt title bar whenever it lays it out,
+/// so this runs before every frame and only changes frames that moved).
+pub fn place_lights(ui: &crate::AppWindow) {
+    let Some(win) = ns_window(ui) else { return };
+    // SAFETY: main thread; the standard buttons and their title bar views belong to the window
+    unsafe {
+        let close: *mut AnyObject = msg_send![&*win, standardWindowButton: 0usize];
+        if close.is_null() {
+            return;
+        }
+        let bar: *mut AnyObject = msg_send![&*close, superview];
+        if bar.is_null() {
+            return;
+        }
+        let container: *mut AnyObject = msg_send![&*bar, superview];
+        if container.is_null() {
+            return;
+        }
+        let wf: Rect = msg_send![&*win, frame];
+        let cf: Rect = msg_send![&*container, frame];
+        let want = Rect { o: Pt { x: cf.o.x, y: wf.s.h - BAR }, s: Sz { w: cf.s.w, h: BAR } };
+        if (cf.s.h - BAR).abs() > 0.5 || (cf.o.y - want.o.y).abs() > 0.5 {
+            let _: () = msg_send![&*container, setFrame: want];
+        }
+        let bf: Rect = msg_send![&*bar, frame];
+        if (bf.s.h - BAR).abs() > 0.5 || bf.o.y.abs() > 0.5 {
+            let r = Rect { o: Pt { x: bf.o.x, y: 0.0 }, s: Sz { w: bf.s.w, h: BAR } };
+            let _: () = msg_send![&*bar, setFrame: r];
+        }
+        for i in 0..3usize {
+            let b: *mut AnyObject = msg_send![&*win, standardWindowButton: i];
+            if b.is_null() {
+                continue;
+            }
+            let f: Rect = msg_send![&*b, frame];
+            let p = Pt { x: 16.0 + 20.0 * i as f64, y: ((BAR - f.s.h) / 2.0).round() };
+            if (f.o.x - p.x).abs() > 0.5 || (f.o.y - p.y).abs() > 0.5 {
+                let _: () = msg_send![&*b, setFrameOrigin: p];
+            }
+        }
+    }
+}
+
+/// System Settings → Desktop & Dock → “Double-click a window's title bar to”.
+pub fn double_click_action() -> &'static str {
+    // SAFETY: main thread; NSUserDefaults reads the global domain too
+    unsafe {
+        let d: *mut AnyObject = msg_send![class!(NSUserDefaults), standardUserDefaults];
+        if d.is_null() {
+            return "toggle-maximize";
+        }
+        let key: *mut AnyObject = msg_send![class!(NSString), stringWithUTF8String: c"AppleActionOnDoubleClick".as_ptr()];
+        let v: *mut AnyObject = msg_send![&*d, stringForKey: key];
+        if v.is_null() {
+            return "toggle-maximize";
+        }
+        let c: *const c_char = msg_send![&*v, UTF8String];
+        match CStr::from_ptr(c).to_str().unwrap_or("") {
+            "Minimize" => "minimize",
+            "None" => "none",
+            _ => "toggle-maximize", // Maximize (zoom), Fill
+        }
+    }
+}
+

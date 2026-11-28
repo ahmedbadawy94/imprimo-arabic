@@ -126,3 +126,53 @@ pub fn no_ping(ui: &crate::AppWindow) -> bool {
         })
         .is_some()
 }
+
+/// A GNOME window-manager setting (org.gnome.desktop.wm.preferences), without the quotes;
+/// None when gsettings or the key is missing (other desktops).
+pub fn gsetting(key: &str) -> Option<String> {
+    let out = std::process::Command::new("gsettings")
+        .args(["get", "org.gnome.desktop.wm.preferences", key])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&out.stdout).trim().trim_matches('\'').to_string())
+}
+
+/// The window buttons left and right of the title bar as the desktop has them
+/// ("appmenu:minimize,maximize,close"): 0 minimize, 1 maximize, 2 close.
+pub fn button_layout() -> (Vec<i32>, Vec<i32>) {
+    parse_button_layout(gsetting("button-layout").as_deref().unwrap_or(":minimize,maximize,close"))
+}
+
+fn parse_button_layout(s: &str) -> (Vec<i32>, Vec<i32>) {
+    let side = |p: &str| -> Vec<i32> {
+        p.split(',')
+            .filter_map(|b| match b.trim() {
+                "minimize" => Some(0),
+                "maximize" => Some(1),
+                "close" => Some(2),
+                _ => None, // appmenu, icon, menu, spacer
+            })
+            .collect()
+    };
+    let (l, r) = s.split_once(':').unwrap_or(("", s));
+    let (l, r) = (side(l), side(r));
+    if l.is_empty() && r.is_empty() {
+        return (vec![], vec![0, 1, 2]);
+    }
+    (l, r)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn button_layout() {
+        use super::parse_button_layout as p;
+        assert_eq!(p("appmenu:minimize,maximize,close"), (vec![], vec![0, 1, 2]));
+        assert_eq!(p("close,minimize,maximize:"), (vec![2, 0, 1], vec![]));
+        assert_eq!(p("appmenu:close"), (vec![], vec![2]));
+        assert_eq!(p(""), (vec![], vec![0, 1, 2]));
+    }
+}

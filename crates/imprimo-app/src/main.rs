@@ -180,6 +180,104 @@ fn tool_cursor(ui: &AppWindow, alt: bool) {
     });
 }
 
+#[cfg(unix)]
+/// Imprimo's top bar as the window header: dragging, double click and the window buttons
+/// follow the system's settings (macOS: “Double-click a window's title bar”, GNOME:
+/// button-layout and action-double-click-titlebar).
+fn own_header(ui: &AppWindow) {
+    use slint::winit_030::WinitWindowAccessor;
+    ui.set_csd(true);
+    #[cfg(target_os = "macos")]
+    {
+        ui.set_native_buttons(true);
+        ui.set_win_right(slint::ModelRc::default());
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let (l, r) = linux::button_layout();
+        ui.set_win_left(slint::ModelRc::new(slint::VecModel::from(l)));
+        ui.set_win_right(slint::ModelRc::new(slint::VecModel::from(r)));
+    }
+    let w = ui.as_weak();
+    ui.on_win_drag(move || {
+        if let Some(ui) = w.upgrade() {
+            ui.window().with_winit_window(|win| {
+                let _ = win.drag_window();
+            });
+        }
+    });
+    let w = ui.as_weak();
+    ui.on_win_button(move |k| {
+        if let Some(ui) = w.upgrade() {
+            win_action(&ui, match k {
+                0 => "minimize",
+                1 => "toggle-maximize",
+                _ => "close",
+            });
+        }
+    });
+    let w = ui.as_weak();
+    ui.on_win_double_click(move || {
+        if let Some(ui) = w.upgrade() {
+            #[cfg(target_os = "macos")]
+            let act = macos_open::double_click_action();
+            #[cfg(not(target_os = "macos"))]
+            let act = linux_double_click_action();
+            win_action(&ui, act);
+        }
+    });
+    // keep the header in step with the window (keyboard shortcuts, dragging to the top
+    // edge, full screen); on macOS AppKit lays the traffic lights out again on resize
+    let w = ui.as_weak();
+    let _ = ui.window().set_rendering_notifier(move |state, _| {
+        if let slint::RenderingState::BeforeRendering = state {
+            if let Some(ui) = w.upgrade() {
+                let st = ui.window().with_winit_window(|win| (win.is_maximized(), win.fullscreen().is_some()));
+                let Some((max, full)) = st else { return };
+                if ui.get_win_maximized() != (max || full) {
+                    ui.set_win_maximized(max || full);
+                }
+                #[cfg(target_os = "macos")]
+                {
+                    let inset = if full { 0.0 } else { macos_open::LIGHTS_INSET };
+                    if ui.get_lights_inset() != inset {
+                        ui.set_lights_inset(inset);
+                    }
+                    if !full {
+                        macos_open::place_lights(&ui);
+                    }
+                }
+            }
+        }
+    });
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn linux_double_click_action() -> &'static str {
+    match linux::gsetting("action-double-click-titlebar").as_deref() {
+        Some("minimize") => "minimize",
+        Some("none") | Some("lower") | Some("menu") => "none",
+        _ => "toggle-maximize",
+    }
+}
+#[cfg(unix)]
+fn win_action(ui: &AppWindow, act: &str) {
+    use slint::winit_030::WinitWindowAccessor;
+    match act {
+        "minimize" => {
+            ui.window().with_winit_window(|win| win.set_minimized(true));
+        }
+        "toggle-maximize" => {
+            ui.window().with_winit_window(|win| win.set_maximized(!win.is_maximized()));
+        }
+        "close" => {
+            // the same way as the system's close button (asks about an unsaved project)
+            let _ = ui.window().try_dispatch_event(slint::platform::WindowEvent::CloseRequested);
+        }
+        _ => {}
+    }
+}
+
 fn main() -> Result<(), slint::PlatformError> {
     if let Ok(spec) = std::env::var("IMPRIMO_PROXY_TEST") {
         preview::proxy_selftest(&spec);
@@ -193,52 +291,29 @@ fn main() -> Result<(), slint::PlatformError> {
             eprintln!("backend: {e}");
         }
     }
+    // macOS: content under a transparent title bar, so the traffic lights sit in the top bar
+    #[cfg(target_os = "macos")]
+    if let Err(e) = slint::BackendSelector::new()
+        .with_winit_window_attributes_hook(|a| {
+            use slint::winit_030::winit::platform::macos::WindowAttributesExtMacOS;
+            a.with_titlebar_transparent(true).with_title_hidden(true).with_fullsize_content_view(true)
+        })
+        .select()
+    {
+        eprintln!("backend: {e}");
+    }
     #[cfg(windows)]
     if let Err(e) = slint::BackendSelector::new().renderer_name("skia".into()).select() {
         eprintln!("backend: {e}");
     }
     let ui = AppWindow::new()?;
-    // debug builds: IMPRIMO_DEBUG_CSD shows the Linux header anywhere (screenshots)
-    if cfg!(debug_assertions) && std::env::var_os("IMPRIMO_DEBUG_CSD").is_some() {
-        ui.set_csd(true);
-    }
-    // Linux: our own header instead of the system frame (IMPRIMO_SYSTEM_FRAME keeps the frame)
+    // own window header: on Linux instead of the system frame (IMPRIMO_SYSTEM_FRAME keeps
+    // the frame), on macOS the system's traffic lights inside Imprimo's top bar
+    #[cfg(target_os = "macos")]
+    own_header(&ui);
     #[cfg(all(unix, not(target_os = "macos")))]
     if std::env::var_os("IMPRIMO_SYSTEM_FRAME").is_none() {
-        ui.set_csd(true);
-        use slint::winit_030::WinitWindowAccessor;
-        let w = ui.as_weak();
-        ui.on_win_drag(move || {
-            if let Some(ui) = w.upgrade() {
-                ui.window().with_winit_window(|win| {
-                    let _ = win.drag_window();
-                });
-            }
-        });
-        let w = ui.as_weak();
-        ui.on_win_minimize(move || {
-            if let Some(ui) = w.upgrade() {
-                ui.window().with_winit_window(|win| win.set_minimized(true));
-            }
-        });
-        let w = ui.as_weak();
-        ui.on_win_maximize(move || {
-            if let Some(ui) = w.upgrade() {
-                let max = ui.window().with_winit_window(|win| {
-                    let m = !win.is_maximized();
-                    win.set_maximized(m);
-                    m
-                });
-                ui.set_maximized(max.unwrap_or(false));
-            }
-        });
-        let w = ui.as_weak();
-        ui.on_win_close(move || {
-            if let Some(ui) = w.upgrade() {
-                // the same way as the system's close button (asks about an unsaved project)
-                let _ = ui.window().try_dispatch_event(slint::platform::WindowEvent::CloseRequested);
-            }
-        });
+        own_header(&ui);
     }
     // Linux: the window's class / app id = the .desktop file's name (dock name and icon);
     // Slint needs its context first, so after the window exists, before it is shown

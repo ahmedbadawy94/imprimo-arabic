@@ -325,6 +325,33 @@ component PillTab inherits Rectangle {
     }
 }
 
+// window buttons of our own header (Linux): round like in GNOME, kinds 0 minimize,
+// 1 maximize, 2 close – order and side as the desktop's button-layout setting says
+component WinButtons inherits HorizontalLayout {
+    in property <[int]> kinds;
+    in property <bool> maximized;
+    callback act(int);
+    spacing: 8px;
+    for k in root.kinds: VerticalLayout {
+        alignment: center;
+        Rectangle {
+            width: 24px;
+            height: 24px;
+            border-radius: 12px;
+            background: wbta.has-hover ? (k == 2 ? #E5484D : Theme.control-hover) : Theme.control;
+            Icon {
+                source: k == 0 ? @image-url("icons/minus.svg") : k == 1 ? (root.maximized ? @image-url("icons/copy.svg") : @image-url("icons/square.svg")) : @image-url("icons/x.svg");
+                width: 13px;
+                height: 13px;
+                tint: wbta.has-hover && k == 2 ? white : Theme.text-dim;
+            }
+            wbta := TouchArea {
+                clicked => { root.act(k); }
+            }
+        }
+    }
+}
+
 export component AppWindow inherits Window {
     // @MENUBAR@
     in property <string> app-title: "Imprimo";
@@ -332,13 +359,21 @@ export component AppWindow inherits Window {
     // Linux: our own header (the system frame follows the system's light / dark, not Imprimo's):
     // no frame, the top bar moves the window and holds its buttons, the edges resize it
     in property <bool> csd: false;
-    in property <bool> maximized: false;
+    in property <bool> win-maximized: false;
+    // macOS: the system's traffic lights sit in our top bar (no own buttons, no own frame)
+    in property <bool> native-buttons: false;
+    // room kept free for the traffic lights (0 in full screen)
+    in property <length> lights-inset: 0px;
+    // own buttons left and right of the top bar (Linux, from the desktop's button-layout)
+    in property <[int]> win-left: [];
+    in property <[int]> win-right: [0, 1, 2];
+    callback win-button(int);
+    // own frame: rounded corners like the system's windows, not when maximized
+    property <bool> round: root.csd && !root.native-buttons && !root.win-maximized;
     callback win-drag();
-    callback win-minimize();
-    callback win-maximize();
-    callback win-close();
-    no-frame: root.csd;
-    resize-border-width: root.csd ? 6px : 0px;
+    callback win-double-click();
+    no-frame: root.csd && !root.native-buttons;
+    resize-border-width: root.csd && !root.native-buttons ? 6px : 0px;
     preferred-width: 1440px;
     preferred-height: 900px;
     min-width: 1100px;
@@ -608,8 +643,16 @@ export component AppWindow inherits Window {
     in-out property <int> page-drag-i: -1;
     in-out property <length> page-drag-x;
     in-out property <length> page-drag-y;
-    background: Theme.workspace;
+    background: root.round ? transparent : Theme.workspace;
     default-font-size: 12px;
+
+    in property <string> std-keep-name;
+
+    // everything inside one rectangle, so an own frame can have rounded corners
+    Rectangle {
+    clip: root.round;
+    border-radius: root.round ? 10px : 0px;
+    background: Theme.workspace;
 
     // ← → move between sheets (when no field has the keyboard)
     fs := FocusScope {
@@ -670,12 +713,19 @@ export component AppWindow inherits Window {
                         root.win-drag();
                     }
                 }
-                double-clicked => { root.win-maximize(); }
+                double-clicked => { root.win-double-click(); }
             }
             HorizontalLayout {
                 padding-left: 12px;
                 padding-right: 12px;
                 spacing: 6px;
+                if root.lights-inset > 0: Rectangle { width: root.lights-inset - 18px; }
+                if root.csd && root.win-left.length > 0: WinButtons {
+                    kinds: root.win-left;
+                    maximized: root.win-maximized;
+                    act(k) => { root.win-button(k); }
+                }
+                if root.csd && root.win-left.length > 0: Rectangle { width: 6px; }
                 VerticalLayout {
                     alignment: center;
                     Image {
@@ -882,8 +932,8 @@ export component AppWindow inherits Window {
                             tip: T.t("settings_tip");
                             clicked => { SettingsDlg.open = true; }
                         }
-                        // window buttons of our own header (Linux), round like in GNOME
-                        if root.csd: Rectangle {
+                        // window buttons of our own header (Linux)
+                        if root.csd && root.win-right.length > 0: Rectangle {
                             width: 13px;
                             Rectangle {
                                 x: 6px;
@@ -892,34 +942,10 @@ export component AppWindow inherits Window {
                                 background: Theme.border;
                             }
                         }
-                        if root.csd: HorizontalLayout {
-                            spacing: 8px;
-                            for b[i] in [
-                                { icon: @image-url("icons/minus.svg"), tip: T.t("win_minimize") },
-                                { icon: root.maximized ? @image-url("icons/copy.svg") : @image-url("icons/square.svg"), tip: root.maximized ? T.t("win_restore") : T.t("win_maximize") },
-                                { icon: @image-url("icons/x.svg"), tip: T.t("win_close") },
-                            ]: VerticalLayout {
-                                alignment: center;
-                                Rectangle {
-                                    width: 24px;
-                                    height: 24px;
-                                    border-radius: 12px;
-                                    background: wbta.has-hover ? (i == 2 ? #E5484D : Theme.control-hover) : Theme.control;
-                                    Icon {
-                                        source: b.icon;
-                                        width: 13px;
-                                        height: 13px;
-                                        tint: wbta.has-hover && i == 2 ? white : Theme.text-dim;
-                                    }
-                                    wbta := TouchArea {
-                                        clicked => {
-                                            if i == 0 { root.win-minimize(); }
-                                            else if i == 1 { root.win-maximize(); }
-                                            else { root.win-close(); }
-                                        }
-                                    }
-                                }
-                            }
+                        if root.csd && root.win-right.length > 0: WinButtons {
+                            kinds: root.win-right;
+                            maximized: root.win-maximized;
+                            act(k) => { root.win-button(k); }
                         }
                     }
                 }
@@ -3395,7 +3421,6 @@ export component AppWindow inherits Window {
     }
     }
 
-    in property <string> std-keep-name;
 
     // panels over the window (dialogs.slint); later ones are drawn on top
     if PresetsDlg.open: PresetsPanel { x: 0; y: 0; width: root.width; height: root.height; }
@@ -3606,5 +3631,12 @@ export component AppWindow inherits Window {
             color: Theme.tooltip-text;
             font-size: 11px;
         }
+    }
+    // a thin edge for the own frame (the system draws it for its own windows)
+    if root.round: Rectangle {
+        border-radius: 10px;
+        border-width: 1px;
+        border-color: Theme.border;
+    }
     }
 }

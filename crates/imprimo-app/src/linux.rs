@@ -18,10 +18,30 @@ pub fn backend() -> slint::BackendSelector {
         b.with_x11();
         sel = sel.with_winit_event_loop_builder(b);
     }
-    sel.with_winit_window_attributes_hook(|a| {
+    // the frame's light / dark has to be there before the window appears: GNOME reads the GTK
+    // theme variant of an X11 window when it is mapped (later changes may not reach the frame)
+    let theme = stored_theme();
+    sel.with_winit_window_attributes_hook(move |a| {
         let a = winit::platform::x11::WindowAttributesExtX11::with_name(a, APP_ID, "imprimo");
-        winit::platform::wayland::WindowAttributesExtWayland::with_name(a, APP_ID, "imprimo")
+        let a = winit::platform::wayland::WindowAttributesExtWayland::with_name(a, APP_ID, "imprimo");
+        match theme {
+            Some(t) => a.with_theme(Some(t)),
+            None => a,
+        }
     })
+}
+
+/// "light" / "dark" chosen in Settings (None for "system": the frame follows the system then,
+/// like the app), read straight from settings.json – the store is not open yet.
+fn stored_theme() -> Option<slint::winit_030::winit::window::Theme> {
+    use slint::winit_030::winit::window::Theme;
+    let path = crate::crash::config_dir()?.join("settings.json");
+    let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()?;
+    match v.get("theme")?.as_str()? {
+        "dark" => Some(Theme::Dark),
+        "light" => Some(Theme::Light),
+        _ => None,
+    }
 }
 
 fn data_home() -> Option<PathBuf> {

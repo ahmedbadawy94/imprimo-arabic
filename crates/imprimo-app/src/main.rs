@@ -96,6 +96,24 @@ pub fn set_theme(ui: &AppWindow, mode: &str) {
     ui.window().with_winit_window(|w| w.set_theme(wt));
 }
 
+/// Windows / Linux: tells the window system the light / dark look Imprimo shows (Windows:
+/// the title bar; GNOME / X11: the GTK theme variant of the frame). Also for "system", so the
+/// frame matches what Slint resolved. Tries again until the native window exists.
+#[cfg(not(target_os = "macos"))]
+fn frame_theme(ui: &AppWindow) {
+    use slint::winit_030::{winit, WinitWindowAccessor};
+    let dark = ui.global::<Theme>().get_dark();
+    let t = if dark { winit::window::Theme::Dark } else { winit::window::Theme::Light };
+    if ui.window().with_winit_window(|w| w.set_theme(Some(t))).is_none() {
+        let w = ui.as_weak();
+        slint::Timer::single_shot(std::time::Duration::from_millis(50), move || {
+            if let Some(ui) = w.upgrade() {
+                frame_theme(&ui);
+            }
+        });
+    }
+}
+
 /// Open a file or folder in the system (Finder, Explorer, default PDF viewer).
 pub fn open_path(path: &str) {
     #[cfg(target_os = "macos")]
@@ -586,6 +604,23 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.global::<SaveDlg>().on_confirm(move || {
             if let Some(ui) = w.upgrade() {
                 with_app(|a| a.save_now(&ui, true));
+            }
+        });
+    }
+    // Windows / Linux: the window frame in the app's light / dark, once the window exists
+    // and whenever the theme changes
+    #[cfg(not(target_os = "macos"))]
+    {
+        let w = ui.as_weak();
+        ui.on_chrome_changed(move || {
+            if let Some(ui) = w.upgrade() {
+                frame_theme(&ui);
+            }
+        });
+        let w = ui.as_weak();
+        slint::Timer::single_shot(std::time::Duration::from_millis(0), move || {
+            if let Some(ui) = w.upgrade() {
+                frame_theme(&ui);
             }
         });
     }

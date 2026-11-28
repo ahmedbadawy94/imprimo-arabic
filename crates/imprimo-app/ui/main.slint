@@ -329,6 +329,16 @@ export component AppWindow inherits Window {
     // @MENUBAR@
     in property <string> app-title: "Imprimo";
     title: root.app-title;
+    // Linux: our own header (the system frame follows the system's light / dark, not Imprimo's):
+    // no frame, the top bar moves the window and holds its buttons, the edges resize it
+    in property <bool> csd: false;
+    in property <bool> maximized: false;
+    callback win-drag();
+    callback win-minimize();
+    callback win-maximize();
+    callback win-close();
+    no-frame: root.csd;
+    resize-border-width: root.csd ? 6px : 0px;
     preferred-width: 1440px;
     preferred-height: 900px;
     min-width: 1100px;
@@ -653,6 +663,15 @@ export component AppWindow inherits Window {
         Rectangle {
             height: 46px;
             background: Theme.panel;
+            // own header (Linux): empty space moves the window, a double click maximizes
+            if root.csd: TouchArea {
+                pointer-event(e) => {
+                    if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                        root.win-drag();
+                    }
+                }
+                double-clicked => { root.win-maximize(); }
+            }
             HorizontalLayout {
                 padding-left: 12px;
                 padding-right: 12px;
@@ -862,6 +881,45 @@ export component AppWindow inherits Window {
                             icon: @image-url("icons/settings.svg");
                             tip: T.t("settings_tip");
                             clicked => { SettingsDlg.open = true; }
+                        }
+                        // window buttons of our own header (Linux), round like in GNOME
+                        if root.csd: Rectangle {
+                            width: 13px;
+                            Rectangle {
+                                x: 6px;
+                                width: 1px;
+                                height: 22px;
+                                background: Theme.border;
+                            }
+                        }
+                        if root.csd: HorizontalLayout {
+                            spacing: 8px;
+                            for b[i] in [
+                                { icon: @image-url("icons/minus.svg"), tip: T.t("win_minimize") },
+                                { icon: root.maximized ? @image-url("icons/copy.svg") : @image-url("icons/square.svg"), tip: root.maximized ? T.t("win_restore") : T.t("win_maximize") },
+                                { icon: @image-url("icons/x.svg"), tip: T.t("win_close") },
+                            ]: VerticalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    width: 24px;
+                                    height: 24px;
+                                    border-radius: 12px;
+                                    background: wbta.has-hover ? (i == 2 ? #E5484D : Theme.control-hover) : Theme.control;
+                                    Icon {
+                                        source: b.icon;
+                                        width: 13px;
+                                        height: 13px;
+                                        tint: wbta.has-hover && i == 2 ? white : Theme.text-dim;
+                                    }
+                                    wbta := TouchArea {
+                                        clicked => {
+                                            if i == 0 { root.win-minimize(); }
+                                            else if i == 1 { root.win-maximize(); }
+                                            else { root.win-close(); }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }

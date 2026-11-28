@@ -120,7 +120,7 @@ fn frame_theme_at(ui: &AppWindow, remap: bool) {
         }
         w.set_theme(Some(t));
         // not for the palette settling at start, only for a change the user makes
-        if remap && cfg!(all(unix, not(target_os = "macos"))) && FRAME_READY.load(std::sync::atomic::Ordering::Relaxed) {
+        if remap && cfg!(all(unix, not(target_os = "macos"))) && !ui.get_csd() && FRAME_READY.load(std::sync::atomic::Ordering::Relaxed) {
             w.set_visible(false);
             w.set_visible(true);
             w.focus_window();
@@ -198,6 +198,48 @@ fn main() -> Result<(), slint::PlatformError> {
         eprintln!("backend: {e}");
     }
     let ui = AppWindow::new()?;
+    // debug builds: IMPRIMO_DEBUG_CSD shows the Linux header anywhere (screenshots)
+    if cfg!(debug_assertions) && std::env::var_os("IMPRIMO_DEBUG_CSD").is_some() {
+        ui.set_csd(true);
+    }
+    // Linux: our own header instead of the system frame (IMPRIMO_SYSTEM_FRAME keeps the frame)
+    #[cfg(all(unix, not(target_os = "macos")))]
+    if std::env::var_os("IMPRIMO_SYSTEM_FRAME").is_none() {
+        ui.set_csd(true);
+        use slint::winit_030::WinitWindowAccessor;
+        let w = ui.as_weak();
+        ui.on_win_drag(move || {
+            if let Some(ui) = w.upgrade() {
+                ui.window().with_winit_window(|win| {
+                    let _ = win.drag_window();
+                });
+            }
+        });
+        let w = ui.as_weak();
+        ui.on_win_minimize(move || {
+            if let Some(ui) = w.upgrade() {
+                ui.window().with_winit_window(|win| win.set_minimized(true));
+            }
+        });
+        let w = ui.as_weak();
+        ui.on_win_maximize(move || {
+            if let Some(ui) = w.upgrade() {
+                let max = ui.window().with_winit_window(|win| {
+                    let m = !win.is_maximized();
+                    win.set_maximized(m);
+                    m
+                });
+                ui.set_maximized(max.unwrap_or(false));
+            }
+        });
+        let w = ui.as_weak();
+        ui.on_win_close(move || {
+            if let Some(ui) = w.upgrade() {
+                // the same way as the system's close button (asks about an unsaved project)
+                let _ = ui.window().try_dispatch_event(slint::platform::WindowEvent::CloseRequested);
+            }
+        });
+    }
     // Linux: the window's class / app id = the .desktop file's name (dock name and icon);
     // Slint needs its context first, so after the window exists, before it is shown
     #[cfg(all(unix, not(target_os = "macos")))]

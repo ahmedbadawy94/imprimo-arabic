@@ -211,75 +211,117 @@ export struct MenuEntry {
 }
 
 // A drop-down menu in the window (Windows, Linux; macOS uses the system menu bar).
+// The in-window menu bar (Windows, Linux): which menu is open and what it shows. The open
+// menu is drawn by AppWindow above everything (no PopupWindow: a popup takes the mouse, so
+// moving over the next title could not switch menus like in every menu bar).
+global WinMenu {
+    in-out property <int> open: -1;
+    in-out property <length> x;
+    in-out property <length> y;
+    in-out property <[MenuEntry]> entries;
+    // the item picked in the open menu; its DropMenu runs it
+    in-out property <int> picked-menu: -1;
+    in-out property <int> picked: -1;
+}
+
 component DropMenu inherits Rectangle {
     in property <string> title;
     in property <[MenuEntry]> entries;
+    in property <int> index;
     callback activated(int);
+    property <bool> is-open: WinMenu.open == root.index;
+    property <bool> hov: ta.has-hover;
+    property <int> pick: WinMenu.picked-menu == root.index ? WinMenu.picked : -1;
     width: tt.preferred-width + 16px;
     height: 26px;
     border-radius: 4px;
-    background: ta.has-hover ? Theme.control-hover : transparent;
+    background: root.is-open || ta.has-hover ? Theme.control-hover : transparent;
+    function open-me() {
+        WinMenu.entries = root.entries;
+        WinMenu.x = root.absolute-position.x;
+        WinMenu.y = root.absolute-position.y + root.height + 4px;
+        WinMenu.open = root.index;
+    }
+    // another menu is open: moving over this title switches to this menu
+    changed hov => {
+        if root.hov && WinMenu.open >= 0 && !root.is-open { root.open-me(); }
+    }
+    changed pick => {
+        if root.pick >= 0 {
+            let i = root.pick;
+            WinMenu.picked-menu = -1;
+            WinMenu.picked = -1;
+            root.activated(i);
+        }
+    }
     tt := Text {
         text: root.title;
-        color: Theme.text-dim;
+        color: root.is-open ? Theme.text : Theme.text-dim;
         font-size: Theme.font;
         vertical-alignment: center;
     }
     ta := TouchArea {
-        clicked => { pop.show(); }
+        clicked => {
+            if root.is-open { WinMenu.open = -1; } else { root.open-me(); }
+        }
     }
-    pop := PopupWindow {
-        x: 0;
-        y: root.height + 4px;
-        width: 260px;
-        Rectangle {
-            background: Theme.panel;
-            border-radius: 6px;
-            border-width: 1px;
-            border-color: Theme.border;
-            drop-shadow-blur: 14px;
-            drop-shadow-color: Theme.shadow;
-            drop-shadow-offset-y: 4px;
-            VerticalLayout {
-                padding: 4px;
-                for e[i] in root.entries: Rectangle {
-                    height: e.separator ? 9px : 26px;
-                    border-radius: 4px;
-                    background: !e.separator && e.enabled && eta.has-hover ? Theme.selected : transparent;
-                    if e.separator: Rectangle {
-                        height: 1px;
-                        background: Theme.divider;
+}
+
+// The open menu of the in-window menu bar.
+component DropMenuPanel inherits Rectangle {
+    width: 260px;
+    height: lay.preferred-height;
+    background: Theme.panel;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: Theme.border;
+    drop-shadow-blur: 14px;
+    drop-shadow-color: Theme.shadow;
+    drop-shadow-offset-y: 4px;
+    // clicks between the items stay in the menu
+    TouchArea { }
+    lay := VerticalLayout {
+        padding: 4px;
+        for e[i] in WinMenu.entries: Rectangle {
+            height: e.separator ? 9px : 26px;
+            border-radius: 4px;
+            background: !e.separator && e.enabled && eta.has-hover ? Theme.selected : transparent;
+            if e.separator: Rectangle {
+                height: 1px;
+                background: Theme.divider;
+            }
+            if !e.separator: HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 8px;
+                spacing: 6px;
+                // a check mark when checked, else the item's icon
+                Rectangle {
+                    width: 16px;
+                    if e.checked: Text {
+                        text: "✓";
+                        color: Theme.accent;
                     }
-                    if !e.separator: HorizontalLayout {
-                        padding-left: 8px;
-                        padding-right: 8px;
-                        spacing: 6px;
-                        // a check mark when checked, else the item's icon
-                        Rectangle {
-                            width: 16px;
-                            if e.checked: Text {
-                                text: "✓";
-                                color: Theme.accent;
-                            }
-                            if !e.checked: Image {
-                                source: e.icon;
-                                width: 15px;
-                                height: 15px;
-                                colorize: e.enabled ? Theme.text-dim : Theme.text-faint;
-                            }
-                        }
-                        Text {
-                            text: e.title;
-                            color: e.enabled ? Theme.text : Theme.text-faint;
-                            font-size: Theme.font;
-                            vertical-alignment: center;
-                            overflow: elide;
-                        }
+                    if !e.checked: Image {
+                        source: e.icon;
+                        width: 15px;
+                        height: 15px;
+                        colorize: e.enabled ? Theme.text-dim : Theme.text-faint;
                     }
-                    eta := TouchArea {
-                        enabled: e.enabled && !e.separator;
-                        clicked => { root.activated(i); }
-                    }
+                }
+                Text {
+                    text: e.title;
+                    color: e.enabled ? Theme.text : Theme.text-faint;
+                    font-size: Theme.font;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+            eta := TouchArea {
+                enabled: e.enabled && !e.separator;
+                clicked => {
+                    WinMenu.picked-menu = WinMenu.open;
+                    WinMenu.picked = i;
+                    WinMenu.open = -1;
                 }
             }
         }
@@ -697,6 +739,7 @@ export component AppWindow inherits Window {
                     if e.text == "1" { root.zoom-actual(); return accept; }
                 }
             }
+            if e.text == Key.Escape && WinMenu.open >= 0 { WinMenu.open = -1; return accept; }
             if e.text == Key.Escape && root.num-place-index >= 0 { root.num-place-index = -1; return accept; }
             if e.text == Key.Escape && root.measure-on { root.view-measure(3, 0, 0, false); return accept; }
             if e.text == "v" || e.text == "V" { root.tool = 1; return accept; }
@@ -718,6 +761,7 @@ export component AppWindow inherits Window {
             if root.csd: TouchArea {
                 pointer-event(e) => {
                     if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                        WinMenu.open = -1;
                         root.win-drag();
                     }
                 }
@@ -758,6 +802,7 @@ export component AppWindow inherits Window {
                     spacing: 0px;
                     alignment: start;
                 DropMenu {
+                    index: 0;
                     title: T.t("file_menu");
                     entries: [
                     { title: T.t("open_action"), icon: @image-url("icons/folder-open.svg"), enabled: true, checked: false, separator: false },
@@ -787,6 +832,7 @@ export component AppWindow inherits Window {
                     }
                 }
                 DropMenu {
+                    index: 1;
                     title: T.t("jobs_menu");
                     entries: [
                     { title: T.t("job_save_action"), icon: @image-url("icons/save.svg"), enabled: true, checked: false, separator: false },
@@ -803,6 +849,7 @@ export component AppWindow inherits Window {
                     }
                 }
                 DropMenu {
+                    index: 2;
                     title: T.t("tools_menu");
                     entries: [
                     { title: T.t("spots_action"), icon: @image-url("icons/droplet.svg"), enabled: true, checked: false, separator: false },
@@ -818,6 +865,7 @@ export component AppWindow inherits Window {
                     }
                 }
                 DropMenu {
+                    index: 3;
                     title: T.t("view_menu");
                     entries: [
                     { title: T.t("menu_view_sheet"), icon: @image-url("icons/square.svg"), enabled: true, checked: !root.overview-mode, separator: false },
@@ -841,6 +889,7 @@ export component AppWindow inherits Window {
                     }
                 }
                 DropMenu {
+                    index: 4;
                     title: T.t("help_menu");
                     entries: [
                     { title: T.t("ex_action"), icon: @image-url("icons/file-text.svg"), enabled: true, checked: false, separator: false },
@@ -3641,6 +3690,17 @@ export component AppWindow inherits Window {
             color: Theme.tooltip-text;
             font-size: 11px;
         }
+    }
+    // the open menu of the in-window menu bar: a click outside the menus closes it, the
+    // top bar stays free so moving over another title switches menus
+    if WinMenu.open >= 0: TouchArea {
+        y: 46px;
+        height: root.height - 46px;
+        clicked => { WinMenu.open = -1; }
+    }
+    if WinMenu.open >= 0: DropMenuPanel {
+        x: WinMenu.x;
+        y: WinMenu.y;
     }
     // a thin edge for the own frame (the system draws it for its own windows)
     if root.round: Rectangle {

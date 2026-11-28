@@ -270,6 +270,10 @@ fn load_pdfium() -> Result<Box<dyn PdfiumLibraryBindings>, String> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vendor/pdfium").join(plat);
     dirs.push(root.join("lib"));
     dirs.push(root.join("bin"));
+    if cfg!(target_os = "macos") {
+        // the universal pdfium of the macOS package (tools/fetch_pdfium.sh mac-univ) works too
+        dirs.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vendor/pdfium/mac-univ/lib"));
+    }
     for d in &dirs {
         let p = d.join(&name);
         if p.exists() {

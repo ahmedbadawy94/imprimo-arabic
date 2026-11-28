@@ -271,6 +271,7 @@ impl App {
             a.overview = a.store.str("view_mode", "sheet") == "all";
             ui.set_overview_mode(a.overview);
             ui.set_numbers(a.store.bool("page_numbers", false));
+            ui.set_show_issues(a.store.bool("show_issues", true));
             let theme = a.store.str("theme", "system");
             crate::set_theme(ui, &theme);
             a.build_texts(ui);
@@ -1877,7 +1878,7 @@ impl App {
         for e in visible.iter().filter(|e| e.layer.position != "below") {
             sources.push(lsrc(e));
         }
-        let tags = ui.get_numbers().then(|| {
+        let tags = (ui.get_numbers() || ui.get_show_issues()).then(|| {
             let blank = t("pn_blank");
             let labels = (0..infos_len)
                 .map(|p| if self.gang_active { self.gang_job_of(p).map(gang_letter).unwrap_or((p + 1).to_string()) } else { (p + 1).to_string() })
@@ -1899,10 +1900,10 @@ impl App {
                         .collect()
                 })
                 .unwrap_or_default();
-            let issues = self.page_issues(ui, infos_len);
-            Tags { blank, labels, jobs, halves, issues, dpr: ui.window().scale_factor() as f64 }
+            let issues = if ui.get_show_issues() { self.page_issues(ui, infos_len) } else { vec![] };
+            Tags { blank, labels, jobs, halves, issues, show_labels: ui.get_numbers(), dpr: ui.window().scale_factor() as f64 }
         });
-        let problems = self.problem_rects(&plan, &s);
+        let problems = if ui.get_show_issues() { self.problem_rects(&plan, &s) } else { vec![] };
         let seps = (ui.get_sep_mode() && !self.gang_active).then(|| crate::seps::SepView {
             hidden: self.sep_hidden.clone(),
             single: self.sep_single.clone(),

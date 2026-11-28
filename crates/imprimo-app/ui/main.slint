@@ -556,6 +556,8 @@ export component AppWindow inherits Window {
     callback thumb-clicked(int);
     callback guides-toggled();
     callback numbers-toggled();
+    in-out property <bool> show-issues: true;   // "!" badges and problem outlines on the pages
+    callback issues-toggled();
 
     // new layout
     in property <bool> in-window-menu: false; // @IN_WINDOW_MENU@
@@ -1231,6 +1233,17 @@ export component AppWindow inherits Window {
                                     clicked => {
                                         root.numbers = !root.numbers;
                                         root.numbers-toggled();
+                                    }
+                                }
+                                ToolItem {
+                                    icon: @image-url("icons/circle-alert.svg");
+                                    text: T.t("tb_issues");
+                                    show-text: root.tool-labels;
+                                    tip: T.t("tb_issues_tip");
+                                    checked: root.show-issues;
+                                    clicked => {
+                                        root.show-issues = !root.show-issues;
+                                        root.issues-toggled();
                                     }
                                 }
                                 ToolItem {

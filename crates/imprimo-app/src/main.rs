@@ -351,6 +351,10 @@ fn main() -> Result<(), slint::PlatformError> {
     });
     on!(on_redo, |ui, a| a.undo_redo(&ui, 1));
     on!(on_guides_toggled, |ui, a| a.render_current(&ui));
+    on!(on_issues_toggled, |ui, a| {
+        a.store.set("show_issues", ui.get_show_issues());
+        a.render_current(&ui);
+    });
     on!(on_numbers_toggled, |ui, a| {
         a.store.set("page_numbers", ui.get_numbers());
         a.render_current(&ui);

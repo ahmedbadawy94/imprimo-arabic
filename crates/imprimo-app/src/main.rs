@@ -101,14 +101,36 @@ pub fn set_theme(ui: &AppWindow, mode: &str) {
 /// frame matches what Slint resolved. Tries again until the native window exists.
 #[cfg(not(target_os = "macos"))]
 fn frame_theme(ui: &AppWindow) {
+    frame_theme_at(ui, false);
+}
+
+#[cfg(not(target_os = "macos"))]
+static FRAME_READY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// `remap`: Linux reads the frame's light / dark only when the window is mapped, so after a
+/// change in Settings the window is hidden and shown again at once (a short blink).
+#[cfg(not(target_os = "macos"))]
+fn frame_theme_at(ui: &AppWindow, remap: bool) {
     use slint::winit_030::{winit, WinitWindowAccessor};
     let dark = ui.global::<Theme>().get_dark();
     let t = if dark { winit::window::Theme::Dark } else { winit::window::Theme::Light };
-    if ui.window().with_winit_window(|w| w.set_theme(Some(t))).is_none() {
+    let done = ui.window().with_winit_window(|w| {
+        if w.theme() == Some(t) && remap {
+            return;
+        }
+        w.set_theme(Some(t));
+        // not for the palette settling at start, only for a change the user makes
+        if remap && cfg!(all(unix, not(target_os = "macos"))) && FRAME_READY.load(std::sync::atomic::Ordering::Relaxed) {
+            w.set_visible(false);
+            w.set_visible(true);
+            w.focus_window();
+        }
+    });
+    if done.is_none() {
         let w = ui.as_weak();
         slint::Timer::single_shot(std::time::Duration::from_millis(50), move || {
             if let Some(ui) = w.upgrade() {
-                frame_theme(&ui);
+                frame_theme_at(&ui, remap);
             }
         });
     }
@@ -614,7 +636,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let w = ui.as_weak();
         ui.on_chrome_changed(move || {
             if let Some(ui) = w.upgrade() {
-                frame_theme(&ui);
+                frame_theme_at(&ui, true);
             }
         });
         let w = ui.as_weak();
@@ -622,6 +644,9 @@ fn main() -> Result<(), slint::PlatformError> {
             if let Some(ui) = w.upgrade() {
                 frame_theme(&ui);
             }
+        });
+        slint::Timer::single_shot(std::time::Duration::from_millis(2000), || {
+            FRAME_READY.store(true, std::sync::atomic::Ordering::Relaxed);
         });
         // Linux: no "not responding" from GNOME while a file dialog is open
         #[cfg(all(unix, not(target_os = "macos")))]

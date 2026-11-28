@@ -46,7 +46,7 @@ DejaVu Sans Condensed font – Bitstream Vera / DejaVu license
 FOGRA39L Coated ICC profile – "free of known copyright restrictions"
   (as stated in the profile), from the colorprofiles package on CTAN (Ross Moore).
 
-Icon (Imprimo RS, the "work in progress" icon) – by Maxim Darák, part of Imprimo (GPL-3.0-or-later).
+Icon (Imprimo 0.9, the violet cross) – by Maxim Darák, part of Imprimo (GPL-3.0-or-later).
 
 
 

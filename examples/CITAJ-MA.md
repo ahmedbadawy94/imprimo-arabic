@@ -25,7 +25,7 @@ Všetky farby sú CMYK alebo spotové, písmo je vložené – vzory prejdú pre
 | 09 | `09_plagat_A2.pdf` | plagát po dieloch na A4 / A3, prekryv, zväčšenie na A1 |
 | 10 | `10_vizitky_jana.pdf`, `…_peter.pdf`, `…_eva.pdf` | viac zákaziek na jednom hárku (gang run) |
 | 11 | `11_zbornik_A6_48_stran.pdf` + `…_obalka.pdf` | väzba V2: zložky, znášacie značky, obálka s chrbtom |
-| 12 | `12_vstupenka_na_cislovanie.pdf` | číslovanie lístkov priamo v Imprime (Imprimo RS 0.9) |
+| 12 | `12_vstupenka_na_cislovanie.pdf` | číslovanie lístkov priamo v Imprime (Imprimo 0.9) |
 
 ---
 
@@ -202,7 +202,7 @@ zborník a aké budú?
 
 Ďalšie lekcie pribudnú s ďalšími funkciami Imprima.
 
-## 12 – Vstupenka na číslovanie (Imprimo RS 0.9)
+## 12 – Vstupenka na číslovanie (Imprimo 0.9)
 
 **Súbor:** `12_vstupenka_na_cislovanie.pdf` – jeden návrh vstupenky 140 × 50 mm, na mieste čísla je voľné miesto.
 **Predvoľba:** ★ *Vstupenky – cut & stack* a zapnuté **Číslovanie**

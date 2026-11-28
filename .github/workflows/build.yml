@@ -50,7 +50,7 @@ jobs:
             export CFLAGS="$(for s in $SYMS; do printf -- '-D%s=mupdf_%s ' "$s" "$s"; done)"
           fi
           cargo build --release -p imprimo-app -p imprimo-cli
-          D="dist/Imprimo-rs-$V"
+          D="dist/Imprimo-$V"
           mkdir -p "$D/examples"
           if [ "$RUNNER_OS" = "Windows" ]; then
             cp target/release/imprimo.exe "$D/Imprimo.exe"
@@ -67,6 +67,6 @@ jobs:
           cp examples/*.pdf examples/*.md "$D/examples/" || true
       - uses: actions/upload-artifact@v4
         with:
-          name: Imprimo-rs-${{ matrix.name }}
+          name: Imprimo-${{ matrix.name }}
           path: dist/
           if-no-files-found: error

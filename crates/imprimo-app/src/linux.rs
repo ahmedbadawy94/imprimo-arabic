@@ -1,4 +1,4 @@
-//! Linux desktop integration: the window's app id (so the dock shows "Imprimo RS" with its
+//! Linux desktop integration: the window's app id (so the dock shows "Imprimo" with its
 //! icon instead of "Unknown"), a .desktop entry and the icons in the user's folders, and
 //! X11 by default – winit has no drag and drop of files on Wayland yet.
 
@@ -63,7 +63,7 @@ pub fn install_desktop_entry() {
     let hicolor = home.join("icons/hicolor");
     let icon = hicolor.join("256x256/apps").join(format!("{APP_ID}.png"));
     let entry = format!(
-        "[Desktop Entry]\nType=Application\nName=Imprimo RS\nGenericName=PDF imposition\nComment=Imposition of print-ready PDFs\n\
+        "[Desktop Entry]\nType=Application\nName=Imprimo\nGenericName=PDF imposition\nComment=Imposition of print-ready PDFs\n\
          Exec=\"{exe}\" %f\nIcon={}\nTerminal=false\nCategories=Graphics;Publishing;\nMimeType=application/pdf;\n\
          StartupWMClass={APP_ID}\nStartupNotify=true\n",
         icon.to_string_lossy()

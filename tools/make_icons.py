@@ -1,4 +1,4 @@
-"""Icons of Imprimo RS from the two 1024 px exports in packaging/icon (Icon Composer, by Maxim).
+"""Icons of Imprimo from the two 1024 px exports in packaging/icon (Icon Composer, by Maxim).
 
   ../imprimo/.venv/bin/python tools/make_icons.py      (needs Pillow; macOS for iconutil)
 

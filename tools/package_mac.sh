@@ -1,6 +1,6 @@
 #!/bin/sh
-# macOS package: universal "Imprimo RS.app" (arm64 + x86_64) with pdfium, zipped.
-#   tools/package_mac.sh            → dist/Imprimo-rs-<version>-macOS.zip
+# macOS package: universal "Imprimo.app" (arm64 + x86_64) with pdfium, zipped.
+#   tools/package_mac.sh            → dist/Imprimo-<version>-macOS.zip
 set -e
 cd "$(dirname "$0")/.."
 V=$(grep -m1 '^version' Cargo.toml | sed 's/.*"\(.*\)".*/\1/')
@@ -10,7 +10,7 @@ export MACOSX_DEPLOYMENT_TARGET=11.0
 cargo build --release -p imprimo-app --target aarch64-apple-darwin
 cargo build --release -p imprimo-app --target x86_64-apple-darwin
 
-APP="dist/Imprimo RS.app"
+APP="dist/Imprimo.app"
 rm -rf dist && mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Frameworks" "$APP/Contents/Resources"
 lipo -create -output "$APP/Contents/MacOS/imprimo" \
   target/aarch64-apple-darwin/release/imprimo target/x86_64-apple-darwin/release/imprimo
@@ -29,13 +29,13 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <dict>
   <key>CFBundleAllowMixedLocalizations</key><true/>
   <key>CFBundleDevelopmentRegion</key><string>en</string>
-  <key>CFBundleDisplayName</key><string>Imprimo RS</string>
+  <key>CFBundleDisplayName</key><string>Imprimo</string>
   <key>CFBundleExecutable</key><string>imprimo</string>
   <key>CFBundleIconFile</key><string>imprimo.icns</string>
   <key>CFBundleIdentifier</key><string>sk.darak.imprimo.rs</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
   <key>CFBundleLocalizations</key><array><string>en</string><string>sk</string></array>
-  <key>CFBundleName</key><string>Imprimo RS</string>
+  <key>CFBundleName</key><string>Imprimo</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$VN</string>
   <key>CFBundleVersion</key><string>$VN</string>
@@ -65,5 +65,5 @@ codesign --force --deep -s - "$APP"
 sed "s/{V}/$V/" packaging/mac-README.txt > dist/README.txt
 cp LICENSE dist/LICENSE.txt
 cp THIRD-PARTY-NOTICES.txt dist/
-(cd dist && zip -qry "Imprimo-rs-$V-macOS.zip" "Imprimo RS.app" README.txt LICENSE.txt THIRD-PARTY-NOTICES.txt)
+(cd dist && zip -qry "Imprimo-$V-macOS.zip" "Imprimo.app" README.txt LICENSE.txt THIRD-PARTY-NOTICES.txt)
 ls -la dist

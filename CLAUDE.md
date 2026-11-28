@@ -21,7 +21,7 @@ Slovak, technically precise and practical. Private notes (not in git): `CLAUDE.l
   `THIRD-PARTY-NOTICES.txt` (`tools/make_notices.py`); MuPDF is AGPL-3.0 (`packaging/LICENSE-MuPDF.txt`).
 - Exported file suffix: `_imposed` (layers: `_imposed_varnish`, …, `_imposed_layers`).
 - Releases: version in `Cargo.toml` (workspace), notes in `packaging/notes/X.Y.Z.md` (SK + EN), zips
-  `Imprimo-rs-X.Y.Z-macOS.zip` (local `tools/package_mac.sh`), `-windows.zip`, `-linux-x86_64.zip`
+  `Imprimo-X.Y.Z-macOS.zip` (local `tools/package_mac.sh`), `-windows.zip`, `-linux-x86_64.zip`
   (GitHub Actions; macOS in CI only with the `macos` input). `docs/latest.json` (read by the apps'
   update check, also by Python 0.8.1) changes only after the GitHub release exists – betas don't
   change it.

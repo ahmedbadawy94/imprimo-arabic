@@ -325,25 +325,28 @@ component PillTab inherits Rectangle {
     }
 }
 
-// window buttons of our own header (Linux): round like in GNOME, kinds 0 minimize,
-// 1 maximize, 2 close – order and side as the desktop's button-layout setting says
+// window buttons of our own header, kinds 0 minimize, 1 maximize, 2 close.
+// Linux: round like in GNOME, order and side as the desktop's button-layout says;
+// Windows (`windows`): flat 46 px buttons over the full height of the bar, in the corner
 component WinButtons inherits HorizontalLayout {
     in property <[int]> kinds;
     in property <bool> maximized;
+    in property <bool> windows;
     callback act(int);
-    spacing: 8px;
+    spacing: root.windows ? 0px : 8px;
     for k in root.kinds: VerticalLayout {
         alignment: center;
         Rectangle {
-            width: 24px;
-            height: 24px;
-            border-radius: 12px;
-            background: wbta.has-hover ? (k == 2 ? #E5484D : Theme.control-hover) : Theme.control;
+            width: root.windows ? 46px : 24px;
+            height: root.windows ? 46px : 24px;
+            border-radius: root.windows ? 0px : 12px;
+            background: wbta.has-hover ? (k == 2 ? (root.windows ? #C42B1C : #E5484D) : Theme.control-hover)
+                : (root.windows ? transparent : Theme.control);
             Icon {
                 source: k == 0 ? @image-url("icons/minus.svg") : k == 1 ? (root.maximized ? @image-url("icons/copy.svg") : @image-url("icons/square.svg")) : @image-url("icons/x.svg");
-                width: 13px;
-                height: 13px;
-                tint: wbta.has-hover && k == 2 ? white : Theme.text-dim;
+                width: root.windows ? 14px : 13px;
+                height: root.windows ? 14px : 13px;
+                tint: wbta.has-hover && k == 2 ? white : (root.windows ? Theme.text : Theme.text-dim);
             }
             wbta := TouchArea {
                 clicked => { root.act(k); }
@@ -369,7 +372,12 @@ export component AppWindow inherits Window {
     in property <[int]> win-right: [0, 1, 2];
     callback win-button(int);
     // own frame: rounded corners like the system's windows, not when maximized
-    property <bool> round: root.csd && !root.native-buttons && !root.win-maximized;
+    // Windows: the buttons sit in the corner like in every Windows app (rounded corners
+    // and the shadow come from Windows itself)
+    in property <bool> windows-buttons: false;
+    // Linux: rounded corners drawn by Imprimo (Windows and macOS round the window themselves)
+    in property <bool> round-frame: false;
+    property <bool> round: root.csd && root.round-frame && !root.win-maximized;
     callback win-drag();
     callback win-double-click();
     no-frame: root.csd && !root.native-buttons;
@@ -717,7 +725,7 @@ export component AppWindow inherits Window {
             }
             HorizontalLayout {
                 padding-left: 12px;
-                padding-right: 12px;
+                padding-right: root.csd && root.windows-buttons ? 0px : 12px;
                 spacing: 6px;
                 if root.lights-inset > 0: Rectangle { width: root.lights-inset - 18px; }
                 if root.csd && root.win-left.length > 0: WinButtons {
@@ -933,7 +941,7 @@ export component AppWindow inherits Window {
                             clicked => { SettingsDlg.open = true; }
                         }
                         // window buttons of our own header (Linux)
-                        if root.csd && root.win-right.length > 0: Rectangle {
+                        if root.csd && root.win-right.length > 0 && !root.windows-buttons: Rectangle {
                             width: 13px;
                             Rectangle {
                                 x: 6px;
@@ -942,8 +950,10 @@ export component AppWindow inherits Window {
                                 background: Theme.border;
                             }
                         }
+                        if root.csd && root.windows-buttons: Rectangle { width: 6px; }
                         if root.csd && root.win-right.length > 0: WinButtons {
                             kinds: root.win-right;
+                            windows: root.windows-buttons;
                             maximized: root.win-maximized;
                             act(k) => { root.win-button(k); }
                         }

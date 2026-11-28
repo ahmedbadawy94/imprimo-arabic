@@ -180,23 +180,40 @@ fn tool_cursor(ui: &AppWindow, alt: bool) {
     });
 }
 
-#[cfg(unix)]
+/// How the window buttons look: the system's own traffic lights (macOS), round GNOME
+/// buttons (Linux) or flat Windows 11 buttons in the corner.
+#[derive(Clone, Copy, PartialEq)]
+enum Header {
+    Mac,
+    Gnome,
+    Windows,
+}
+
 /// Imprimo's top bar as the window header: dragging, double click and the window buttons
 /// follow the system's settings (macOS: “Double-click a window's title bar”, GNOME:
 /// button-layout and action-double-click-titlebar).
-fn own_header(ui: &AppWindow) {
+fn own_header(ui: &AppWindow, style: Header) {
     use slint::winit_030::WinitWindowAccessor;
     ui.set_csd(true);
-    #[cfg(target_os = "macos")]
-    {
-        ui.set_native_buttons(true);
-        ui.set_win_right(slint::ModelRc::default());
+    match style {
+        Header::Mac => {
+            ui.set_native_buttons(true);
+            ui.set_win_right(slint::ModelRc::default());
+        }
+        Header::Gnome => {
+            ui.set_round_frame(true);
+            #[cfg(all(unix, not(target_os = "macos")))]
+            {
+                let (l, r) = linux::button_layout();
+                ui.set_win_left(slint::ModelRc::new(slint::VecModel::from(l)));
+                ui.set_win_right(slint::ModelRc::new(slint::VecModel::from(r)));
+            }
+        }
+        Header::Windows => ui.set_windows_buttons(true),
     }
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        let (l, r) = linux::button_layout();
-        ui.set_win_left(slint::ModelRc::new(slint::VecModel::from(l)));
-        ui.set_win_right(slint::ModelRc::new(slint::VecModel::from(r)));
+    // the debug look on a Mac keeps the Mac's frame (a frameless window would not show)
+    if cfg!(target_os = "macos") {
+        ui.set_native_buttons(true);
     }
     let w = ui.as_weak();
     ui.on_win_drag(move || {
@@ -219,10 +236,13 @@ fn own_header(ui: &AppWindow) {
     let w = ui.as_weak();
     ui.on_win_double_click(move || {
         if let Some(ui) = w.upgrade() {
-            #[cfg(target_os = "macos")]
-            let act = macos_open::double_click_action();
-            #[cfg(not(target_os = "macos"))]
-            let act = linux_double_click_action();
+            let act = match style {
+                #[cfg(target_os = "macos")]
+                Header::Mac => macos_open::double_click_action(),
+                #[cfg(all(unix, not(target_os = "macos")))]
+                Header::Gnome => linux_double_click_action(),
+                _ => "toggle-maximize",
+            };
             win_action(&ui, act);
         }
     });
@@ -238,7 +258,7 @@ fn own_header(ui: &AppWindow) {
                     ui.set_win_maximized(max || full);
                 }
                 #[cfg(target_os = "macos")]
-                {
+                if style == Header::Mac {
                     let inset = if full { 0.0 } else { macos_open::LIGHTS_INSET };
                     if ui.get_lights_inset() != inset {
                         ui.set_lights_inset(inset);
@@ -261,7 +281,6 @@ fn linux_double_click_action() -> &'static str {
         _ => "toggle-maximize",
     }
 }
-#[cfg(unix)]
 fn win_action(ui: &AppWindow, act: &str) {
     use slint::winit_030::WinitWindowAccessor;
     match act {
@@ -303,18 +322,35 @@ fn main() -> Result<(), slint::PlatformError> {
     {
         eprintln!("backend: {e}");
     }
+    // Windows: without the system frame (Imprimo's own header) the window keeps the
+    // shadow and the rounded corners of Windows 11
     #[cfg(windows)]
-    if let Err(e) = slint::BackendSelector::new().renderer_name("skia".into()).select() {
+    if let Err(e) = slint::BackendSelector::new()
+        .renderer_name("skia".into())
+        .with_winit_window_attributes_hook(|a| {
+            use slint::winit_030::winit::platform::windows::{CornerPreference, WindowAttributesExtWindows};
+            a.with_undecorated_shadow(true).with_corner_preference(CornerPreference::Round)
+        })
+        .select()
+    {
         eprintln!("backend: {e}");
     }
     let ui = AppWindow::new()?;
-    // own window header: on Linux instead of the system frame (IMPRIMO_SYSTEM_FRAME keeps
-    // the frame), on macOS the system's traffic lights inside Imprimo's top bar
-    #[cfg(target_os = "macos")]
-    own_header(&ui);
-    #[cfg(all(unix, not(target_os = "macos")))]
-    if std::env::var_os("IMPRIMO_SYSTEM_FRAME").is_none() {
-        own_header(&ui);
+    // own window header: on Windows and Linux instead of the system frame
+    // (IMPRIMO_SYSTEM_FRAME keeps the frame), on macOS the system's traffic lights inside
+    // Imprimo's top bar. Debug builds: IMPRIMO_DEBUG_HEADER=windows|gnome shows that look
+    // on any system (screenshots).
+    let debug_header = match std::env::var("IMPRIMO_DEBUG_HEADER").as_deref() {
+        Ok("windows") if cfg!(debug_assertions) => Some(Header::Windows),
+        Ok("gnome") if cfg!(debug_assertions) => Some(Header::Gnome),
+        _ => None,
+    };
+    if let Some(h) = debug_header {
+        own_header(&ui, h);
+    } else if cfg!(target_os = "macos") {
+        own_header(&ui, Header::Mac);
+    } else if std::env::var_os("IMPRIMO_SYSTEM_FRAME").is_none() {
+        own_header(&ui, if cfg!(windows) { Header::Windows } else { Header::Gnome });
     }
     // Linux: the window's class / app id = the .desktop file's name (dock name and icon);
     // Slint needs its context first, so after the window exists, before it is shown

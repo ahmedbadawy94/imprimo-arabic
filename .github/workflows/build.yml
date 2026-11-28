@@ -67,6 +67,10 @@ jobs:
           cp THIRD-PARTY-NOTICES.txt crates/imprimo-core/assets/LICENSE-DejaVu.txt packaging/LICENSE-MuPDF.txt "$D/"
           cp vendor/pdfium/${{ matrix.pdfium }}/LICENSE "$D/LICENSE-pdfium-binaries.txt"
           cp examples/*.pdf examples/*.md "$D/examples/" || true
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            sed "s/{V}/$V/" packaging/docs/linux-README.txt > "$D/README.txt"
+            sed "s/{V}/$V/" packaging/docs/linux-CITAJ-MA.txt > "$D/CITAJ-MA.txt"
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: Imprimo-${{ matrix.name }}

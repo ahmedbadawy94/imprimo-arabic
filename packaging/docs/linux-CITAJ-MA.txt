@@ -1,29 +1,30 @@
-IMPRIMO {V} pre Linux (x86_64) – skúšobná prenosná verzia
-=========================================================
+IMPRIMO {V} pre Linux
+=====================
 
 Spustenie
 ---------
-1. Rozbaľ ZIP (napr. do ~/Aplikacie alebo ~/Programy).
-2. Spusti „Imprimo“ (dvojklik alebo ./Imprimo v termináli).
-3. Pri prvom spustení Imprimo ponúkne pridanie do menu aplikácií –
-   tak bude mať ikonu v doku a v prehľade aplikácií a PDF pôjde otvárať
-   cez „Otvoriť v programe“. Ak priečinok neskôr presunieš, položka
-   v menu sa upraví sama.
+1. Rozbaľ ZIP (napr. do ~/Applications).
+2. Spusti ./imprimo (v termináli alebo dvojklikom).
+3. Pri prvom štarte sa Imprimo pridá do menu aplikácií (názov a ikona v docku aj v zozname
+   aplikácií). Ak priečinok presunieš, záznam sa upraví sám.
 
-Odstránenie z menu: ./uninstall-menu.sh, potom zmaž priečinok.
-(./install-menu.sh ju pridá znova ručne.)
+Správny balík: Imprimo-…-linux-x86_64.zip pre bežné počítače, Imprimo-…-linux-arm64.zip pre ARM
+(Raspberry Pi 5, ARM notebooky, virtuálky na Macu s Apple Silicon). „Exec format error“ = treba ten druhý.
 
-Ak sa súbory nedajú spustiť (stratili sa práva pri rozbaľovaní):
-    chmod +x Imprimo install-menu.sh uninstall-menu.sh runtime/bin/python3.12
+Knižnice
+--------
+Imprimo potrebuje bežné knižnice desktopu. Ak sa nespustí, doinštaluj ich:
+    Ubuntu / Debian:  sudo apt install libxkbcommon-x11-0 libx11-xcb1 libfontconfig1
+    Fedora:           sudo dnf install libxkbcommon-x11 libX11-xcb fontconfig
+Bez knižníc X11 beží Imprimo cez Wayland (vtedy nefunguje pretiahnutie PDF do okna).
 
 Ak sa nespustí
 --------------
-Spusti ./Imprimo v termináli – vypíše chybu. Záznam je aj v
-~/Imprimo/imprimo-chyba.log. Na čistých inštaláciách s X11 niekedy
-chýba knižnica xcb-cursor:  sudo dnf install xcb-util-cursor
+Spusti ./imprimo v termináli – vypíše chybu. Neočakávané chyby sa zapisujú aj do
+~/.config/imprimo/imprimo-error.log (Pomocník → Nahlásiť problém ho priloží).
 
 Licencia
 --------
-Imprimo je slobodný softvér pod licenciou GNU GPL v3.0 alebo novšou
-(LICENSE.txt). Pribalené knižnice a ich licencie: THIRD-PARTY-NOTICES.txt.
+Imprimo je slobodný softvér pod licenciou GNU GPL v3.0 alebo novšou (LICENSE.txt), poskytuje
+sa tak, ako je, bez záruky. Pribalené knižnice a ich licencie: THIRD-PARTY-NOTICES.txt.
 Zdrojový kód a nové verzie: https://github.com/imprimo-imposition/imprimo

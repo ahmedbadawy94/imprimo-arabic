@@ -12,7 +12,9 @@ const ICON: &[u8] = include_bytes!("../assets/icon.png");
 pub fn backend() -> slint::BackendSelector {
     use slint::winit_030::winit;
     let mut sel = slint::BackendSelector::new().renderer_name("skia".into());
-    if std::env::var_os("IMPRIMO_WAYLAND").is_none() {
+    // X11 needs libX11 and libxkbcommon-x11; a Wayland-only system (newer Ubuntu) may lack
+    // them – then Wayland, so Imprimo starts instead of failing (no file drag and drop there)
+    if std::env::var_os("IMPRIMO_WAYLAND").is_none() && x11_libs() {
         use winit::platform::x11::EventLoopBuilderExtX11;
         let mut b = winit::event_loop::EventLoop::<slint::winit_030::SlintEvent>::with_user_event();
         b.with_x11();
@@ -42,6 +44,19 @@ fn stored_theme() -> Option<slint::winit_030::winit::window::Theme> {
         "light" => Some(Theme::Light),
         _ => None,
     }
+}
+
+/// Can the X11 libraries winit needs be loaded?
+fn x11_libs() -> bool {
+    use std::ffi::{c_char, c_int, c_void};
+    extern "C" {
+        fn dlopen(filename: *const c_char, flag: c_int) -> *mut c_void;
+    }
+    const RTLD_LAZY: c_int = 1;
+    [c"libX11.so.6", c"libxkbcommon-x11.so.0", c"libX11-xcb.so.1"]
+        // SAFETY: dlopen with a valid C string; the handle is kept (the app loads them anyway)
+        .iter()
+        .all(|name| unsafe { !dlopen(name.as_ptr(), RTLD_LAZY).is_null() })
 }
 
 fn data_home() -> Option<PathBuf> {

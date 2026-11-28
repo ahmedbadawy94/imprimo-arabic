@@ -1,89 +1,83 @@
 # Imprimo – notes for Claude
 
-Imprimo imposes print-ready PDFs (business cards, labels, booklets, cut & stack) – like
-Imposition Wizard or Quite Imposing – with PDF/X export, preflight and extra layers
-(varnish, white, die-cut, foil). Python 3.12 + PySide6, runs on Windows, macOS, Linux.
-Feature overview: `README.md`. Packaging and releases: `packaging/README.md`.
+Imprimo imposes print-ready PDFs (business cards, labels, booklets, signatures, cut & stack,
+posters, gang runs) – like Imposition Wizard or Quite Imposing – with PDF/X export, preflight,
+separations and extra layers (varnish, white, die-cut, foil). Since 0.9 it is a native Rust app
+(Slint UI, lopdf, pdfium preview, MuPDF separations) for macOS, Windows and Linux. The Python
+version (0.4 – 0.8.1, PySide6) is frozen on the `python` branch. Feature overview: `README.md`.
 
 Author: Maxim Darák, with students of SOŠ služieb, Košická 20, Prešov, field of study GTM
-(SOČ project) – this
-credit is public on purpose (README, About dialog). Code is written with AI assistance, as stated
-in README “How Imprimo is made”. Imprimo is used by beginners as well as print shops, so the UI
-must be understandable for beginners. Maxim writes in Slovak – answer him in Slovak,
-technically precise and practical. Private notes (not in git): `CLAUDE.local.md`.
+(SOČ project) – this credit is public on purpose (README, About dialog). Code is written with
+AI assistance, as stated in README “How Imprimo is made”. Imprimo is used by beginners as well as
+print shops, so the UI must be understandable for beginners. Maxim writes in Slovak – answer him in
+Slovak, technically precise and practical. Private notes (not in git): `CLAUDE.local.md`.
 
 ## Rules
 
 - Code, comments, file names, README.md, CLAUDE.md: **English**, US spelling (color, center, gray, license).
-- User interface: Slovak and English, all texts in `imprimo/i18n.py`. Every key must exist
-  in both languages (check: the SK and EN key sets are equal).
-- Package readmes: `README.txt` (EN) + `CITAJ-MA.txt` (SK), sources in `packaging/docs/`.
-- License: GPL-3.0-or-later (`LICENSE`). A new or updated bundled dependency must be
-  listed in `THIRD-PARTY-NOTICES.txt` (shipped in every release zip).
+- User interface: Slovak and English, all texts in `crates/imprimo-core/assets/strings.json`. Every key
+  must exist in both languages (a unit test checks that the SK and EN key sets are equal).
+- License: GPL-3.0-or-later (`LICENSE`). A new or updated bundled dependency must be listed in
+  `THIRD-PARTY-NOTICES.txt` (`tools/make_notices.py`); MuPDF is AGPL-3.0 (`packaging/LICENSE-MuPDF.txt`).
 - Exported file suffix: `_imposed` (layers: `_imposed_varnish`, …, `_imposed_layers`).
-- Releases: zips named with the version – `Imprimo-X.Y.Z-windows.zip`, `-macOS.zip`,
-  `-linux-x86_64.zip`, source `imprimo-X.Y.Z.zip`. Bump `__version__` in
-  `imprimo/__init__.py` and the README heading with every release.
-- Page content is never changed: vector Form XObjects, no rasterizing, no color
-  conversion, no transparency flattening.
-- The preview must never crash the app; heavy work must not freeze the UI.
+- Releases: version in `Cargo.toml` (workspace), notes in `packaging/notes/X.Y.Z.md` (SK + EN), zips
+  `Imprimo-rs-X.Y.Z-macOS.zip` (local `tools/package_mac.sh`), `-windows.zip`, `-linux-x86_64.zip`
+  (GitHub Actions; macOS in CI only with the `macos` input). `docs/latest.json` (read by the apps'
+  update check, also by Python 0.8.1) changes only after the GitHub release exists – betas don't
+  change it.
+- Page content is never changed: vector Form XObjects, no rasterizing, no color conversion, no
+  transparency flattening.
+- The preview must never crash the app; heavy work must not freeze the UI (worker threads).
+- New features: a mockup first, Maxim approves, then build. After each change rebuild the macOS
+  package locally. Never drive the GUI with synthetic input; screenshots only with `tools/shot.sh`
+  (own settings folder via `IMPRIMO_CONFIG_DIR`, captures only the launched process).
 
 ## Layout
 
 ```
-main.py                 entry point (splash first, crash report)
-imprimo/core.py         geometry, PageInfo/analyze (incl. splitting spreads), Settings,
-                        plan (modes repeat/sequential/cutstack/booklet/signatures/tile/gang),
-                        fold dummy, rendering with
-                        pikepdf, marks, layers (OCG), PDF/X export
-imprimo/preview.py      fast preview: cached pdfium page bitmaps composed with QPainter,
-                        JPEG-downscaled proxies for heavy pages, page number badges
-imprimo/gui.py          MainWindow, SheetView (zoom/pan), OverviewView (all sheets,
-                        Space/middle-button hand tool), collapsible sections, LayerRow
-imprimo/crease.py       crease presets/positions (mm on the product), crease line detection
-imprimo/signatures.py   signatures (V2 / sewn): folding schemes by virtual folding, splitting pages
-imprimo/cover.py        cover with spine: spine width, template PDF, assembling the cover
-                        (cover_dialog.py = window, Tools menu and the Signatures section)
-imprimo/spots.py        spot color library + aliases, .ase writer (spots_dialog.py = window)
-imprimo/presets.py      job presets: built-ins, user presets (QSettings "job_presets"), .json files
-examples/               lesson PDFs (built by make_examples.py, committed), CITAJ-MA.md + README.md;
-                        examples_dialog.py opens them; packaged into the app folder
-imprimo/preflight.py    source and layer checks
-imprimo/pdfinfo.py      PDF/X, PDF/A, output intent detection, ICC profiles
-imprimo/theme.py        light/dark/system (GNOME portal detection on Linux)
-imprimo/splash.py       QApplication, icon, splash, macOS app name
-imprimo/desktop_linux.py  .desktop entry + icons
-imprimo/cli.py          command line (`--set field=value`, fields of Settings)
-tests/                  make_samples.py (needs reportlab, pillow), test_core.py
-packaging/              package.py (release zips), docs/, windows/ launcher
-tools_make_icons.py     .ico / .icns / PNG from imprimo/assets/icon/imprimo-1024-master.png
-docs/                   website on GitHub Pages (https://imprimo-imposition.github.io/imprimo/),
-                        one static index.html (SK/EN), screenshots docs/mac/*.webp made by
-                        tools_web_screenshots.py (needs Screen Recording permission)
+crates/imprimo-core/src   geom, analyze (PageInfo, spreads), settings, plan (all modes), signatures,
+                          crease, render (marks, info line, numbering, color bar, layers/OCG, fold
+                          dummy), export (PDF/X), preflight, presets, pages (page edits), i18n
+crates/imprimo-core/assets strings.json (SK/EN), DejaVu subset, FOGRA39L ICC
+crates/imprimo-cli        command line (`--set field=value`, fields of Settings)
+crates/imprimo-app/src    main.rs (startup, callbacks, winit hooks), app.rs (controller), preview.rs
+                          (worker thread: pdfium bitmaps, overview, separations), seps.rs (MuPDF),
+                          windows.rs (panels), hotfolder.rs, dialogs.rs (file dialogs: dialogs::file),
+                          crash.rs (panic guard + log), macos_open.rs (Finder open, title bar, Dock,
+                          menu icons), linux.rs (.desktop, X11)
+crates/imprimo-app/ui     main.slint (window), dialogs.slint (in-window panels: global XDlg +
+                          XPanel inherits Modal), widgets.slint (Theme, controls), menubar.part
+                          (macOS menus), icons/ (Lucide), icons/menu/ (tools/make_menu_icons.py)
+docs/                     website on GitHub Pages (https://imprimo-imposition.github.io/imprimo/)
+site/                     draft of the 0.9 website (becomes docs/ at the 0.9.0 release)
+examples/                 lesson PDFs (12), CITAJ-MA.md + README.md
+packaging/                icons (tools/make_icons.py), notes/, package read-me files, licenses
+tools/                    package_mac.sh, fetch_pdfium.sh, shot.sh, compare*.py (vs the Python
+                          branch checked out as ../imprimo-python), make_*.py, mupdf-jpeg-symbols.txt
 ```
 
-Coordinates: PDF points, y up. Affine matrices are tuples `(a, b, c, d, e, f)` in PDF
-order; `compose(m1, m2)` applies m1 first, `chain(*ms)` composes left to right.
-An `Item` places a page: `matrix` maps the upright page ("card", 0..W × 0..H) to the sheet.
+Coordinates: PDF points, y up. Affine matrices are `[a, b, c, d, e, f]` in PDF order; `compose(m1, m2)`
+applies m1 first, `chain(&[…])` composes left to right. An `Item` places a page: `matrix` maps the
+upright page (0..w × 0..h) to the sheet.
 
 ## Working
 
 ```bash
-pip install -r requirements.txt reportlab
-python main.py                                   # run
-python tests/make_samples.py && python tests/test_core.py
-QT_QPA_PLATFORM=offscreen python …               # headless GUI checks / screenshots
-python3 packaging/package.py X.Y.Z --base <folder with previous release zips>
+tools/fetch_pdfium.sh mac-univ            # once: pdfium into vendor/
+cargo run -p imprimo-app -- file.pdf      # run (debug)
+cargo test -p imprimo-core
+tools/package_mac.sh                      # macOS package → dist/
+IMPRIMO_DEBUG_WINDOW=settings tools/shot.sh cfg.json file.pdf out.png   # screenshot of a panel
 ```
 
-Test against real files too: large Affinity/InDesign PDFs with CMYK photos, PDFs exported
-as spreads, PDFs without TrimBox, rotated pages.
+Test against real files too: large Affinity/InDesign PDFs with CMYK photos, PDFs exported as
+spreads, PDFs without TrimBox, rotated pages.
 
 ## Plans (not started)
 
-- V2 binding follow-ups (0.8.0 has signatures, fold dummy, cover with spine): nested signatures
-  for thick saddle-stitched magazines, work & turn, parallel folds.
-- Custom splash screen from Maxim (PNG 1200 × 720).
+- Separations for layer PDFs (varnish, white, die-cut), several hot folders.
+- 0.9.0 release: replace docs/ with site/, then latest.json → 0.9.0 (offers the update to 0.8.1 users).
+- Code signing (macOS notarization, Windows certificate) – Maxim.
+- Windows testing feedback from school.
 - Donations: live at https://ko-fi.com/imprimo (PayPal, no Stripe – Maxim donates privately, not
-  through his živnosť; never promise anything in return). Later possibly an o. z. (2 % of tax).
-- Windows testing feedback from users.
+  through his živnosť; never promise anything in return).

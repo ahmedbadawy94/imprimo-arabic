@@ -1,245 +1,528 @@
-Imprimo – third-party notices
-=============================
+Imprimo – third-party notices (Rust build)
+==========================================
 
 Imprimo itself is licensed under the GNU General Public License v3.0 or later
 (see LICENSE). Copyright (C) Maxim Darák.
 
 Imprimo uses and, in the release packages, bundles the components listed below.
-Each remains under its own license. License texts of the Python packages are in
-their *.dist-info/licenses folders inside the bundled runtime (site-packages) and
-at the project pages given here. The full text of the GNU LGPL v3.0, which covers
-Qt and PySide6, is at the end of this file; the GNU GPL v3.0 it refers to is in
-LICENSE.
+Each remains under its own license; the license texts are at the project pages
+(crates: https://crates.io/crates/<name>).
 
 
-Python packages
+Main components
 ---------------
 
-PySide6 (PySide6-Essentials) and shiboken6 – Qt for Python
-  The Qt Company Ltd. – LGPL-3.0-only (also available as GPL-2.0 / GPL-3.0)
-  https://www.qt.io/qt-for-python  ·  source: https://code.qt.io/cgit/pyside/pyside-setup.git
-  Includes the Qt 6 libraries (QtCore, QtGui, QtWidgets and their plugins), also
-  LGPL-3.0, source: https://download.qt.io/official_releases/qt/
-  Qt is used as separate shared libraries; you may replace them with your own
-  compatible build (in the packages: the PySide6 folder in the runtime).
+Slint – GUI toolkit, SixtyFPS GmbH
+  GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0
+  Imprimo uses Slint under the GNU GPL v3.0.  https://slint.dev  ·  https://github.com/slint-ui/slint
 
-pikepdf – MPL-2.0
-  https://github.com/pikepdf/pikepdf
-  Includes QPDF (Apache-2.0, https://github.com/qpdf/qpdf), libjpeg-turbo
-  (IJG / BSD-3-Clause) and zlib (zlib license).
+PDFium – PDF rendering for the preview (Google / Foxit)
+  BSD-3-Clause and Apache-2.0 (with the licenses of its third-party parts),
+  binaries from https://github.com/bblanchon/pdfium-binaries (MIT for the build scripts).
+  The full list of licenses is shipped as LICENSE-pdfium-binaries.txt / in the
+  licenses folder of that project.  Loaded as a separate shared library.
 
-pypdfium2 – Apache-2.0 or BSD-3-Clause
-  https://github.com/pypdfium2-team/pypdfium2
-  Includes PDFium (BSD-3-Clause, https://pdfium.googlesource.com/pdfium/) and its
-  dependencies (FreeType, libjpeg-turbo, OpenJPEG, Little CMS, zlib, Abseil, AGG
-  and others); their licenses are in pypdfium2's BUILD_LICENSES folder.
-
-Pillow – MIT-CMU (HPND)
-  https://github.com/python-pillow/Pillow
-  Includes libjpeg-turbo, libpng, libtiff, libwebp, OpenJPEG, FreeType, Little CMS,
-  HarfBuzz, zlib and others under their own permissive licenses.
-
-fontTools – MIT
-  https://github.com/fonttools/fonttools
-
-lxml – BSD-3-Clause (includes libxml2 / libxslt, MIT)
-  https://lxml.de
-
-packaging – Apache-2.0 or BSD-2-Clause
-  https://github.com/pypa/packaging
-
-Only for the tests (not bundled): ReportLab – BSD-3-Clause, https://www.reportlab.com
+MuPDF – the separations preview (plates, overprint, ink coverage), Artifex Software
+  GNU Affero General Public License v3.0 (AGPL-3.0), compatible with Imprimo's GPL-3.0
+  (GPL-3.0 section 13).  Built into the app from source by the mupdf-sys crate
+  (https://github.com/messense/mupdf-rs).  https://mupdf.com  ·  source: https://github.com/ArtifexSoftware/mupdf
+  MuPDF includes: FreeType (FTL), HarfBuzz (MIT), jbig2dec (AGPL-3.0), libjpeg (IJG),
+  Little CMS (MIT), OpenJPEG (BSD-2-Clause), zlib (zlib), Gumbo (Apache-2.0),
+  Brotli (MIT), MuJS (ISC) and the URW Base 35 fonts (AGPL-3.0 / GPL with font exception).
+  Text: LICENSE-MuPDF.txt (in the package).
+lopdf – reading and writing PDF files – MIT  ·  https://github.com/J-F-Liu/lopdf
+tiny-skia – composing the preview – BSD-3-Clause  ·  https://github.com/linebender/tiny-skia
+pdfium-render – PDFium bindings – MIT OR Apache-2.0  ·  https://github.com/ajrcarey/pdfium-render
+rfd – native file dialogs – MIT  ·  https://github.com/PolyMeilex/rfd
+winit – windows and events – Apache-2.0  ·  https://github.com/rust-windowing/winit
 
 
-Runtime (release packages)
---------------------------
-
-Python 3.12 – Python Software Foundation License
-  https://www.python.org  ·  https://docs.python.org/3/license.html
-  Built by conda-forge (https://conda-forge.org) together with: bzip2 (bzip2
-  license), expat (MIT), libffi (MIT), xz / liblzma (0BSD), zlib (zlib license);
-  on macOS also ncurses (MIT-style) and libc++ (Apache-2.0 WITH LLVM-exception).
-
-
-Files in imprimo/assets
------------------------
+Assets
+------
 
 DejaVu Sans Condensed font – Bitstream Vera / DejaVu license
-  https://dejavu-fonts.github.io  ·  text: imprimo/assets/LICENSE-DejaVu.txt
+  https://dejavu-fonts.github.io  ·  text: LICENSE-DejaVu.txt (in the package; source: crates/imprimo-core/assets)
 
 FOGRA39L Coated ICC profile – "free of known copyright restrictions"
   (as stated in the profile), from the colorprofiles package on CTAN (Ross Moore).
 
-Icon – by Maxim Darák, part of Imprimo (GPL-3.0-or-later).
+Icon (Imprimo RS, the "work in progress" icon) – by Maxim Darák, part of Imprimo (GPL-3.0-or-later).
 
 
-============================================================================
-GNU LESSER GENERAL PUBLIC LICENSE, Version 3
-============================================================================
 
-                   GNU LESSER GENERAL PUBLIC LICENSE
-                       Version 3, 29 June 2007
-
- Copyright (C) 2007 Free Software Foundation, Inc. <https://fsf.org/>
- Everyone is permitted to copy and distribute verbatim copies
- of this license document, but changing it is not allowed.
+Lucide icons (lucide-static 0.460.0) – ISC License, Lucide Contributors (portions
+  MIT, Cole Bemis / Feather). https://lucide.dev · text: crates/imprimo-app/ui/icons/LICENSE-lucide.txt
 
 
-  This version of the GNU Lesser General Public License incorporates
-the terms and conditions of version 3 of the GNU General Public
-License, supplemented by the additional permissions listed below.
+Rust crates compiled into Imprimo
+---------------------------------
 
-  0. Additional Definitions.
-
-  As used herein, "this License" refers to version 3 of the GNU Lesser
-General Public License, and the "GNU GPL" refers to version 3 of the GNU
-General Public License.
-
-  "The Library" refers to a covered work governed by this License,
-other than an Application or a Combined Work as defined below.
-
-  An "Application" is any work that makes use of an interface provided
-by the Library, but which is not otherwise based on the Library.
-Defining a subclass of a class defined by the Library is deemed a mode
-of using an interface provided by the Library.
-
-  A "Combined Work" is a work produced by combining or linking an
-Application with the Library.  The particular version of the Library
-with which the Combined Work was made is also called the "Linked
-Version".
-
-  The "Minimal Corresponding Source" for a Combined Work means the
-Corresponding Source for the Combined Work, excluding any source code
-for portions of the Combined Work that, considered in isolation, are
-based on the Application, and not on the Linked Version.
-
-  The "Corresponding Application Code" for a Combined Work means the
-object code and/or source code for the Application, including any data
-and utility programs needed for reproducing the Combined Work from the
-Application, but excluding the System Libraries of the Combined Work.
-
-  1. Exception to Section 3 of the GNU GPL.
-
-  You may convey a covered work under sections 3 and 4 of this License
-without being bound by section 3 of the GNU GPL.
-
-  2. Conveying Modified Versions.
-
-  If you modify a copy of the Library, and, in your modifications, a
-facility refers to a function or data to be supplied by an Application
-that uses the facility (other than as an argument passed when the
-facility is invoked), then you may convey a copy of the modified
-version:
-
-   a) under this License, provided that you make a good faith effort to
-   ensure that, in the event an Application does not supply the
-   function or data, the facility still operates, and performs
-   whatever part of its purpose remains meaningful, or
-
-   b) under the GNU GPL, with none of the additional permissions of
-   this License applicable to that copy.
-
-  3. Object Code Incorporating Material from Library Header Files.
-
-  The object code form of an Application may incorporate material from
-a header file that is part of the Library.  You may convey such object
-code under terms of your choice, provided that, if the incorporated
-material is not limited to numerical parameters, data structure
-layouts and accessors, or small macros, inline functions and templates
-(ten or fewer lines in length), you do both of the following:
-
-   a) Give prominent notice with each copy of the object code that the
-   Library is used in it and that the Library and its use are
-   covered by this License.
-
-   b) Accompany the object code with a copy of the GNU GPL and this license
-   document.
-
-  4. Combined Works.
-
-  You may convey a Combined Work under terms of your choice that,
-taken together, effectively do not restrict modification of the
-portions of the Library contained in the Combined Work and reverse
-engineering for debugging such modifications, if you also do each of
-the following:
-
-   a) Give prominent notice with each copy of the Combined Work that
-   the Library is used in it and that the Library and its use are
-   covered by this License.
-
-   b) Accompany the Combined Work with a copy of the GNU GPL and this license
-   document.
-
-   c) For a Combined Work that displays copyright notices during
-   execution, include the copyright notice for the Library among
-   these notices, as well as a reference directing the user to the
-   copies of the GNU GPL and this license document.
-
-   d) Do one of the following:
-
-       0) Convey the Minimal Corresponding Source under the terms of this
-       License, and the Corresponding Application Code in a form
-       suitable for, and under terms that permit, the user to
-       recombine or relink the Application with a modified version of
-       the Linked Version to produce a modified Combined Work, in the
-       manner specified by section 6 of the GNU GPL for conveying
-       Corresponding Source.
-
-       1) Use a suitable shared library mechanism for linking with the
-       Library.  A suitable mechanism is one that (a) uses at run time
-       a copy of the Library already present on the user's computer
-       system, and (b) will operate properly with a modified version
-       of the Library that is interface-compatible with the Linked
-       Version.
-
-   e) Provide Installation Information, but only if you would otherwise
-   be required to provide such information under section 6 of the
-   GNU GPL, and only to the extent that such information is
-   necessary to install and execute a modified version of the
-   Combined Work produced by recombining or relinking the
-   Application with a modified version of the Linked Version. (If
-   you use option 4d0, the Installation Information must accompany
-   the Minimal Corresponding Source and Corresponding Application
-   Code. If you use option 4d1, you must provide the Installation
-   Information in the manner specified by section 6 of the GNU GPL
-   for conveying Corresponding Source.)
-
-  5. Combined Libraries.
-
-  You may place library facilities that are a work based on the
-Library side by side in a single library together with other library
-facilities that are not Applications and are not covered by this
-License, and convey such a combined library under terms of your
-choice, if you do both of the following:
-
-   a) Accompany the combined library with a copy of the same work based
-   on the Library, uncombined with any other library facilities,
-   conveyed under the terms of this License.
-
-   b) Give prominent notice with the combined library that part of it
-   is a work based on the Library, and explaining where to find the
-   accompanying uncombined form of the same work.
-
-  6. Revised Versions of the GNU Lesser General Public License.
-
-  The Free Software Foundation may publish revised and/or new versions
-of the GNU Lesser General Public License from time to time. Such new
-versions will be similar in spirit to the present version, but may
-differ in detail to address new problems or concerns.
-
-  Each version is given a distinguishing version number. If the
-Library as you received it specifies that a certain numbered version
-of the GNU Lesser General Public License "or any later version"
-applies to it, you have the option of following the terms and
-conditions either of that published version or of any later version
-published by the Free Software Foundation. If the Library as you
-received it does not specify a version number of the GNU Lesser
-General Public License, you may choose any version of the GNU Lesser
-General Public License ever published by the Free Software Foundation.
-
-  If the Library as you received it specifies that a proxy can decide
-whether future versions of the GNU Lesser General Public License shall
-apply, that proxy's public statement of acceptance of any version is
-permanent authorization for you to choose that version for the
-Library.
-
+ab_glyph v0.2.32 – Apache-2.0
+ab_glyph_rasterizer v0.1.10 – Apache-2.0
+accesskit v0.25.2 – MIT OR Apache-2.0
+accesskit_atspi_common v0.21.1 – MIT OR Apache-2.0
+accesskit_consumer v0.39.2 – MIT OR Apache-2.0
+accesskit_macos v0.27.2 – MIT OR Apache-2.0
+accesskit_unix v0.24.1 – MIT OR Apache-2.0
+accesskit_windows v0.35.2 – MIT OR Apache-2.0
+accesskit_winit v0.34.2 – Apache-2.0
+adler2 v2.0.1 – 0BSD OR MIT OR Apache-2.0
+aes v0.9.4 – MIT OR Apache-2.0
+ahash v0.8.12 – MIT OR Apache-2.0
+alloc-no-stdlib v2.0.4 – BSD-3-Clause
+alloc-stdlib v0.2.4 – BSD-3-Clause
+allocator-api2 v0.2.21 – MIT OR Apache-2.0
+annotate-snippets v0.12.18 – MIT OR Apache-2.0
+anstyle v1.0.14 – MIT OR Apache-2.0
+arboard v3.7.0 – MIT OR Apache-2.0
+arc-swap v1.9.5 – MIT OR Apache-2.0
+arrayref v0.3.9 – BSD-2-Clause
+arrayvec v0.7.8 – MIT OR Apache-2.0
+as-raw-xcb-connection v1.0.1 – MIT OR Apache-2.0
+ash v0.38.0+1.3.281 – MIT OR Apache-2.0
+async-broadcast v0.7.2 – MIT OR Apache-2.0
+async-channel v2.5.0 – Apache-2.0 OR MIT
+async-executor v1.14.1 – Apache-2.0 OR MIT
+async-io v2.6.0 – Apache-2.0 OR MIT
+async-lock v3.5.0 – Apache-2.0 OR MIT
+async-process v2.5.0 – Apache-2.0 OR MIT
+async-recursion v1.2.0 – MIT OR Apache-2.0
+async-signal v0.2.14 – Apache-2.0 OR MIT
+async-task v4.7.1 – Apache-2.0 OR MIT
+async-trait v0.1.92 – MIT OR Apache-2.0
+atomic-waker v1.1.2 – Apache-2.0 OR MIT
+atspi v0.29.0 – Apache-2.0 OR MIT
+atspi-common v0.13.0 – Apache-2.0 OR MIT
+atspi-proxies v0.13.0 – Apache-2.0 OR MIT
+base64 v0.23.1 – MIT OR Apache-2.0
+bit-set v0.10.0 – Apache-2.0 OR MIT
+bit-vec v0.9.1 – Apache-2.0 OR MIT
+bitflags v1.3.2 – MIT/Apache-2.0
+bitflags v2.13.2 – MIT OR Apache-2.0
+block-buffer v0.12.1 – MIT OR Apache-2.0
+block-padding v0.4.2 – MIT OR Apache-2.0
+block2 v0.5.1 – MIT
+block2 v0.6.2 – MIT
+blocking v1.7.0 – Apache-2.0 OR MIT
+brotli-decompressor v5.0.3 – BSD-3-Clause/MIT
+by_address v1.2.1 – MIT OR Apache-2.0
+bytemuck v1.25.2 – Zlib OR Apache-2.0 OR MIT
+bytemuck_derive v1.12.1 – Zlib OR Apache-2.0 OR MIT
+byteorder v1.5.0 – Unlicense OR MIT
+byteorder-lite v0.1.0 – Unlicense OR MIT
+bytes v1.12.2 – MIT
+calloop v0.13.0 – MIT
+calloop v0.14.5 – MIT
+calloop-wayland-source v0.3.0 – MIT
+calloop-wayland-source v0.4.1 – MIT
+cbc v0.2.1 – MIT OR Apache-2.0
+cfg-if v1.0.5 – MIT OR Apache-2.0
+cgl v0.3.2 – MIT / Apache-2.0
+chacha20 v0.10.2 – MIT OR Apache-2.0
+chrono v0.4.45 – MIT OR Apache-2.0
+cipher v0.5.2 – MIT OR Apache-2.0
+clipboard-win v5.4.3 – BSL-1.0
+clru v0.6.3 – MIT
+codespan-reporting v0.13.1 – Apache-2.0
+color_quant v1.1.0 – MIT
+concurrent-queue v2.5.0 – Apache-2.0 OR MIT
+const-field-offset v0.2.1 – MIT OR Apache-2.0
+const-field-offset-macro v0.2.1 – MIT OR Apache-2.0
+const-oid v0.10.3 – Apache-2.0 OR MIT
+convert_case v0.10.0 – MIT
+core-foundation v0.9.4 – MIT OR Apache-2.0
+core-foundation-sys v0.8.7 – MIT OR Apache-2.0
+core-graphics v0.23.2 – MIT OR Apache-2.0
+core-graphics-types v0.1.3 – MIT OR Apache-2.0
+core_detect v1.0.0 – MIT/Apache-2.0
+countme v3.0.1 – MIT OR Apache-2.0
+cpubits v0.1.1 – MIT OR Apache-2.0
+cpufeatures v0.3.1 – MIT OR Apache-2.0
+crc32fast v1.5.5 – MIT OR Apache-2.0
+critical-section v1.2.0 – MIT OR Apache-2.0
+crossbeam-channel v0.5.17 – MIT OR Apache-2.0
+crossbeam-deque v0.8.8 – MIT OR Apache-2.0
+crossbeam-epoch v0.9.21 – MIT OR Apache-2.0
+crossbeam-queue v0.3.14 – MIT OR Apache-2.0
+crossbeam-utils v0.8.23 – MIT OR Apache-2.0
+crypto-common v0.2.2 – MIT OR Apache-2.0
+ctor v0.10.1 – Apache-2.0 OR MIT
+cursor-icon v1.2.0 – MIT OR Apache-2.0 OR Zlib
+data-url v0.3.2 – MIT OR Apache-2.0
+derive_more v2.1.1 – MIT
+derive_more-impl v2.1.1 – MIT
+digest v0.11.3 – MIT OR Apache-2.0
+directories v6.0.0 – MIT OR Apache-2.0
+dirs-sys v0.5.0 – MIT OR Apache-2.0
+dispatch v0.2.0 – MIT
+dispatch2 v0.3.1 – Zlib OR Apache-2.0 OR MIT
+displaydoc v0.2.7 – MIT OR Apache-2.0
+dlib v0.5.3 – MIT
+document-features v0.2.12 – MIT OR Apache-2.0
+downcast-rs v1.2.1 – MIT/Apache-2.0
+dpi v0.1.2 – Apache-2.0 AND MIT
+ecb v0.2.1 – MIT OR Apache-2.0
+either v1.19.0 – MIT OR Apache-2.0
+encoding_rs v0.8.44 – (Apache-2.0 OR MIT) AND BSD-3-Clause
+endi v1.1.1 – MIT
+enumflags2 v0.7.12 – MIT OR Apache-2.0
+enumflags2_derive v0.7.12 – MIT OR Apache-2.0
+equivalent v1.0.3 – Apache-2.0 OR MIT
+errno v0.3.15 – MIT OR Apache-2.0
+error-code v3.4.0 – BSL-1.0
+euclid v0.22.14 – MIT OR Apache-2.0
+event-listener v5.4.2 – Apache-2.0 OR MIT
+event-listener-strategy v0.5.4 – Apache-2.0 OR MIT
+fastrand v2.5.0 – Apache-2.0 OR MIT
+fdeflate v0.3.7 – MIT OR Apache-2.0
+femtovg v0.28.0 – MIT OR Apache-2.0
+field-offset v0.3.6 – MIT OR Apache-2.0
+fixed_decimal v0.7.3 – Unicode-3.0
+flate2 v1.1.11 – MIT OR Apache-2.0
+float-cmp v0.9.0 – MIT
+fnv v1.0.7 – Apache-2.0 / MIT
+foldhash v0.2.0 – Zlib
+font-types v0.12.7 – MIT OR Apache-2.0
+fontdb v0.24.0 – MIT
+fontique v0.12.0 – Apache-2.0 OR MIT
+foreign-types v0.5.0 – MIT/Apache-2.0
+foreign-types-macros v0.2.4 – MIT/Apache-2.0
+foreign-types-shared v0.3.1 – MIT/Apache-2.0
+form_urlencoded v1.2.3 – MIT OR Apache-2.0
+futures v0.3.34 – MIT OR Apache-2.0
+futures-channel v0.3.34 – MIT OR Apache-2.0
+futures-core v0.3.34 – MIT OR Apache-2.0
+futures-executor v0.3.34 – MIT OR Apache-2.0
+futures-io v0.3.34 – MIT OR Apache-2.0
+futures-lite v2.6.1 – Apache-2.0 OR MIT
+futures-macro v0.3.34 – MIT OR Apache-2.0
+futures-sink v0.3.34 – MIT OR Apache-2.0
+futures-task v0.3.34 – MIT OR Apache-2.0
+futures-util v0.3.34 – MIT OR Apache-2.0
+gethostname v1.1.0 – Apache-2.0
+getrandom v0.3.4 – MIT OR Apache-2.0
+getrandom v0.4.3 – MIT OR Apache-2.0
+gif v0.14.2 – MIT OR Apache-2.0
+glow v0.18.0 – MIT OR Apache-2.0 OR Zlib
+glutin v0.32.3 – Apache-2.0
+glutin-winit v0.5.0 – MIT
+glutin_egl_sys v0.7.1 – Apache-2.0
+glutin_glx_sys v0.6.1 – Apache-2.0
+glutin_wgl_sys v0.6.1 – Apache-2.0
+gpu-allocator v0.28.0 – MIT OR Apache-2.0
+half v2.7.1 – MIT OR Apache-2.0
+harfrust v0.12.0 – MIT
+hashbrown v0.14.5 – MIT OR Apache-2.0
+hashbrown v0.16.1 – MIT OR Apache-2.0
+hashbrown v0.17.2 – MIT OR Apache-2.0
+heck v0.5.0 – MIT OR Apache-2.0
+hex v0.4.3 – MIT OR Apache-2.0
+htmlparser v0.2.1 – MIT OR Apache-2.0
+hybrid-array v0.4.15 – MIT OR Apache-2.0
+i-slint-backend-selector v1.19.0 – GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0
+i-slint-backend-winit v1.19.0 – GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0
+i-slint-common v1.19.0 – GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0
+i-slint-compiler v1.19.0 – GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0
+i-slint-core v1.19.0 – GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0
+i-slint-core-macros v1.19.0 – GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0
+i-slint-renderer-femtovg v1.19.0 – GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0
+i-slint-renderer-skia v1.19.0 – GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0
+i-slint-renderer-software v1.19.0 – GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0
+iana-time-zone v0.1.65 – MIT OR Apache-2.0
+icu_collections v2.4.0 – Unicode-3.0
+icu_decimal v2.4.0 – Unicode-3.0
+icu_decimal_data v2.4.0 – Unicode-3.0
+icu_locale_core v2.4.0 – Unicode-3.0
+icu_locale_fallback v2.4.0 – Unicode-3.0
+icu_locale_fallback_data v2.4.0 – Unicode-3.0
+icu_normalizer v2.4.0 – Unicode-3.0
+icu_normalizer_data v2.4.0 – Unicode-3.0
+icu_properties v2.4.0 – Unicode-3.0
+icu_properties_data v2.4.0 – Unicode-3.0
+icu_provider v2.4.0 – Unicode-3.0
+icu_segmenter v2.4.0 – Unicode-3.0
+icu_segmenter_data v2.4.0 – Unicode-3.0
+idna v1.1.0 – MIT OR Apache-2.0
+idna_adapter v1.2.2 – Apache-2.0 OR MIT
+image v0.25.10 – MIT OR Apache-2.0
+image-webp v0.2.4 – MIT OR Apache-2.0
+imagesize v0.15.0 – MIT
+imgref v1.12.3 – CC0-1.0 OR Apache-2.0
+indexmap v2.14.2 – Apache-2.0 OR MIT
+inout v0.2.6 – MIT OR Apache-2.0
+itertools v0.15.0 – MIT OR Apache-2.0
+itoa v1.0.19 – MIT OR Apache-2.0
+jpeg-decoder v0.3.2 – MIT OR Apache-2.0
+keyboard-types v0.8.3 – MIT OR Apache-2.0
+ksni v0.3.7 – Unlicense
+kurbo v0.13.1 – Apache-2.0 OR MIT
+lazy_static v1.5.1 – MIT OR Apache-2.0
+libc v0.2.191 – MIT OR Apache-2.0
+libloading v0.8.9 – ISC
+libloading v0.9.1 – ISC
+libm v0.2.16 – MIT
+linebender_resource_handle v0.1.1 – Apache-2.0 OR MIT
+linux-raw-sys v0.12.1 – Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
+linux-raw-sys v0.4.15 – Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
+litemap v0.8.3 – Unicode-3.0
+litrs v1.0.1 – MIT OR Apache-2.0
+lock_api v0.4.14 – MIT OR Apache-2.0
+log v0.4.35 – MIT OR Apache-2.0
+lopdf v0.47.0 – MIT
+lyon_algorithms v1.0.22 – MIT OR Apache-2.0
+lyon_extra v1.1.0 – MIT OR Apache-2.0
+lyon_geom v1.0.20 – MIT OR Apache-2.0
+lyon_path v1.0.19 – MIT OR Apache-2.0
+maybe-owned v0.3.4 – MIT OR Apache-2.0
+md-5 v0.11.0 – MIT OR Apache-2.0
+memchr v2.8.3 – Unlicense OR MIT
+memmap2 v0.9.12 – MIT OR Apache-2.0
+memoffset v0.9.1 – MIT
+miniz_oxide v0.8.9 – MIT OR Zlib OR Apache-2.0
+miniz_oxide v0.9.1 – MIT OR Zlib OR Apache-2.0
+moxcms v0.8.1 – BSD-3-Clause OR Apache-2.0
+muda v0.21.2 – Apache-2.0 OR MIT
+multiversion_no_op v1.0.0 – Apache-2.0 OR MIT
+mupdf-sys v0.8.0 – AGPL-3.0
+naga v30.0.2 – MIT OR Apache-2.0
+naga-types v30.0.2 – MIT OR Apache-2.0
+natord v1.0.9 – MIT
+nom v8.0.0 – MIT
+num-traits v0.2.19 – MIT OR Apache-2.0
+num_enum v0.7.6 – BSD-3-Clause OR MIT OR Apache-2.0
+num_enum_derive v0.7.6 – BSD-3-Clause OR MIT OR Apache-2.0
+objc-sys v0.3.5 – MIT
+objc2 v0.5.3 – MIT
+objc2 v0.6.5 – MIT
+objc2-app-kit v0.2.2 – MIT
+objc2-app-kit v0.3.2 – Zlib OR Apache-2.0 OR MIT
+objc2-core-foundation v0.3.2 – Zlib OR Apache-2.0 OR MIT
+objc2-core-graphics v0.3.2 – Zlib OR Apache-2.0 OR MIT
+objc2-core-text v0.3.2 – Zlib OR Apache-2.0 OR MIT
+objc2-encode v4.1.0 – MIT
+objc2-foundation v0.2.2 – MIT
+objc2-foundation v0.3.2 – MIT
+objc2-quartz-core v0.3.2 – Zlib OR Apache-2.0 OR MIT
+objc2-uniform-type-identifiers v0.3.2 – Zlib OR Apache-2.0 OR MIT
+once_cell v1.21.4 – MIT OR Apache-2.0
+option-ext v0.2.0 – MPL-2.0
+ordered-float v5.5.1 – MIT
+ordered-stream v0.2.0 – MIT OR Apache-2.0
+owned_ttf_parser v0.25.1 – Apache-2.0
+parking v2.2.1 – Apache-2.0 OR MIT
+parking_lot v0.12.5 – MIT OR Apache-2.0
+parking_lot_core v0.9.12 – MIT OR Apache-2.0
+parlance v0.1.1 – Apache-2.0 OR MIT
+parley v0.12.0 – Apache-2.0 OR MIT
+parley_data v0.12.0 – Apache-2.0 OR MIT
+parley_emoji v0.12.0 – MIT
+parley_engine v0.12.0 – Apache-2.0 OR MIT
+pastey v0.2.3 – MIT OR Apache-2.0
+pdfium-render v0.9.6 – MIT OR Apache-2.0
+percent-encoding v2.3.2 – MIT OR Apache-2.0
+phf v0.14.0 – MIT
+phf_generator v0.14.0 – MIT
+phf_macros v0.14.0 – MIT
+phf_shared v0.14.0 – MIT
+pico-args v0.5.0 – MIT
+pin-project v1.2.0 – Apache-2.0 OR MIT
+pin-project-internal v1.2.0 – Apache-2.0 OR MIT
+pin-project-lite v0.2.18 – Apache-2.0 OR MIT
+pin-utils v0.1.1 – MIT OR Apache-2.0
+pin-weak v1.1.0 – MIT
+piper v0.2.5 – MIT OR Apache-2.0
+piston-float v1.0.1 – MIT
+png v0.17.16 – MIT OR Apache-2.0
+png v0.18.1 – MIT OR Apache-2.0
+polling v3.11.0 – Apache-2.0 OR MIT
+pollster v1.0.3 – MIT OR Apache-2.0
+polycool v0.4.0 – MIT OR Apache-2.0
+portable-atomic v1.15.0 – Apache-2.0 OR MIT
+potential_utf v0.1.6 – Unicode-3.0
+presser v0.3.1 – MIT OR Apache-2.0
+proc-macro-crate v3.5.0 – MIT OR Apache-2.0
+proc-macro2 v1.0.107 – MIT OR Apache-2.0
+profiling v1.0.18 – MIT OR Apache-2.0
+pulldown-cmark v0.13.6 – MIT
+pxfm v0.1.30 – BSD-3-Clause OR Apache-2.0
+quick-error v2.0.1 – MIT/Apache-2.0
+quick-xml v0.41.0 – MIT
+quote v1.0.47 – MIT OR Apache-2.0
+rand v0.10.4 – MIT OR Apache-2.0
+rand_core v0.10.1 – MIT OR Apache-2.0
+range-alloc v0.1.5 – MIT OR Apache-2.0
+rangemap v1.8.0 – MIT/Apache-2.0
+raw-window-handle v0.6.2 – MIT OR Apache-2.0 OR Zlib
+rayon v1.12.0 – MIT OR Apache-2.0
+rayon-core v1.13.0 – MIT OR Apache-2.0
+read-fonts v0.41.0 – MIT OR Apache-2.0
+renderdoc-sys v1.1.0 – MIT OR Apache-2.0
+resvg v0.49.0 – Apache-2.0 OR MIT
+rfd v0.18.0 – MIT
+rgb v0.8.53 – MIT
+rowan v0.17.0 – MIT OR Apache-2.0
+roxmltree v0.21.2 – MIT OR Apache-2.0
+rspolib v0.1.2 – MIT
+rustc-hash v1.1.0 – Apache-2.0/MIT
+rustix v0.38.44 – Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
+rustix v1.1.6 – Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
+rustversion v1.0.23 – MIT OR Apache-2.0
+scoped-tls v1.0.1 – MIT/Apache-2.0
+scoped-tls-hkt v0.1.5 – MIT/Apache-2.0
+scopeguard v1.2.0 – MIT OR Apache-2.0
+sctk-adwaita v0.10.1 – MIT
+serde v1.0.229 – MIT OR Apache-2.0
+serde_core v1.0.229 – MIT OR Apache-2.0
+serde_derive v1.0.229 – MIT OR Apache-2.0
+serde_json v1.0.154 – MIT OR Apache-2.0
+serde_repr v0.1.21 – MIT OR Apache-2.0
+sha2 v0.11.1 – MIT OR Apache-2.0
+signal-hook-registry v1.4.8 – MIT OR Apache-2.0
+simd-adler32 v0.3.10 – MIT
+simdutf8 v0.1.5 – MIT OR Apache-2.0
+simplecss v0.2.2 – Apache-2.0 OR MIT
+siphasher v1.0.4 – MIT OR Apache-2.0
+skia-bindings v0.157.0 – MIT
+skia-safe v0.157.0 – MIT
+skrifa v0.44.0 – MIT OR Apache-2.0
+slab v0.4.12 – MIT
+slint v1.19.0 – GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0
+slint-macros v1.19.0 – GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0
+slotmap v1.1.1 – Zlib
+smallvec v1.16.6 – MIT OR Apache-2.0
+smithay-client-toolkit v0.19.2 – MIT
+smithay-client-toolkit v0.20.0 – MIT
+smithay-clipboard v0.7.3 – MIT
+smol_str v0.2.2 – MIT OR Apache-2.0
+smol_str v0.3.7 – MIT OR Apache-2.0
+snafu v0.8.9 – MIT OR Apache-2.0
+snafu-derive v0.8.9 – MIT OR Apache-2.0
+softbuffer v0.4.8 – MIT OR Apache-2.0
+spin_on v0.1.1 – Apache-2.0 OR MIT
+spirv v0.4.0+sdk-1.4.341.0 – Apache-2.0
+stable_deref_trait v1.2.1 – MIT OR Apache-2.0
+static_assertions v1.1.0 – MIT OR Apache-2.0
+strict-num v0.1.1 – MIT
+stringprep v0.1.5 – MIT/Apache-2.0
+strum v0.28.0 – MIT
+strum_macros v0.28.0 – MIT
+svgtypes v0.16.2 – Apache-2.0 OR MIT
+swash v0.2.10 – Apache-2.0 OR MIT
+syn v2.0.119 – MIT OR Apache-2.0
+syn v3.0.10 – MIT OR Apache-2.0
+synstructure v0.14.0 – MIT
+sys-locale v0.3.2 – MIT OR Apache-2.0
+taffy v0.15.1 – MIT
+task-local v0.1.1 – MIT OR Apache-2.0
+text-size v1.1.1 – MIT OR Apache-2.0
+thiserror v1.0.69 – MIT OR Apache-2.0
+thiserror v2.0.21 – MIT OR Apache-2.0
+thiserror-impl v1.0.69 – MIT OR Apache-2.0
+thiserror-impl v2.0.21 – MIT OR Apache-2.0
+tiny-skia v0.11.4 – BSD-3-Clause
+tiny-skia v0.12.0 – BSD-3-Clause
+tiny-skia-path v0.11.4 – BSD-3-Clause
+tiny-skia-path v0.12.0 – BSD-3-Clause
+tiny-xlib v0.2.5 – MIT OR Apache-2.0 OR Zlib
+tinystr v0.8.5 – Unicode-3.0
+tinyvec v1.13.3 – Zlib OR Apache-2.0 OR MIT
+toml_datetime v1.1.3+spec-1.1.0 – MIT OR Apache-2.0
+toml_edit v0.25.20+spec-1.1.0 – MIT OR Apache-2.0
+toml_parser v1.1.6+spec-1.1.0 – MIT OR Apache-2.0
+toml_writer v1.2.0+spec-1.1.0 – MIT OR Apache-2.0
+tracing v0.1.44 – MIT
+tracing-attributes v0.1.31 – MIT
+tracing-core v0.1.36 – MIT
+ttf-parser v0.25.1 – MIT OR Apache-2.0
+typed-index-collections v3.5.0 – MIT OR Apache-2.0
+typenum v1.20.1 – MIT OR Apache-2.0
+unicase v2.10.0 – MIT OR Apache-2.0
+unicode-bidi v0.3.18 – MIT OR Apache-2.0
+unicode-ident v1.0.27 – (MIT OR Apache-2.0) AND Unicode-3.0
+unicode-linebreak v0.1.5 – Apache-2.0
+unicode-normalization v0.1.26 – (MIT OR Apache-2.0) AND Unicode-3.0
+unicode-properties v0.1.5 – (MIT OR Apache-2.0) AND Unicode-3.0
+unicode-script v0.5.9 – MIT OR Apache-2.0
+unicode-segmentation v1.13.3 – MIT OR Apache-2.0
+unicode-vo v0.1.0 – MIT/Apache-2.0
+unicode-width v0.2.3 – MIT OR Apache-2.0
+unicode-xid v0.2.6 – MIT OR Apache-2.0
+url v2.5.9 – MIT OR Apache-2.0
+usvg v0.49.0 – Apache-2.0 OR MIT
+utf16string v0.2.0 – MIT OR Apache-2.0
+utf8_iter v1.1.0 – Apache-2.0 OR MIT
+utf_types v1.0.0 – Apache-2.0 OR MIT
+uuid v1.29.3 – Apache-2.0 OR MIT
+vecmath v1.0.0 – MIT
+vtable v0.5.1 – MIT OR Apache-2.0
+vtable-macro v0.5.1 – MIT OR Apache-2.0
+wayland-backend v0.3.17 – MIT
+wayland-client v0.31.15 – MIT
+wayland-csd-frame v0.3.0 – MIT
+wayland-cursor v0.31.14 – MIT
+wayland-protocols v0.32.13 – MIT
+wayland-protocols-experimental v20250721.0.1 – MIT
+wayland-protocols-misc v0.3.12 – MIT
+wayland-protocols-plasma v0.3.12 – MIT
+wayland-protocols-wlr v0.3.12 – MIT
+wayland-scanner v0.31.11 – MIT
+wayland-sys v0.31.11 – MIT
+webbrowser v1.2.7 – MIT OR Apache-2.0
+weezl v0.1.12 – MIT OR Apache-2.0
+weezl v0.2.1 – MIT OR Apache-2.0
+wgpu v30.0.2 – MIT OR Apache-2.0
+wgpu-core v30.0.2 – MIT OR Apache-2.0
+wgpu-core-deps-windows-linux-android v30.0.2 – MIT OR Apache-2.0
+wgpu-hal v30.0.2 – MIT OR Apache-2.0
+wgpu-naga-bridge v30.0.2 – MIT OR Apache-2.0
+wgpu-types v30.0.2 – MIT OR Apache-2.0
+windows v0.62.2 – MIT OR Apache-2.0
+windows-collections v0.3.2 – MIT OR Apache-2.0
+windows-core v0.62.2 – MIT OR Apache-2.0
+windows-future v0.3.2 – MIT OR Apache-2.0
+windows-implement v0.60.2 – MIT OR Apache-2.0
+windows-interface v0.59.3 – MIT OR Apache-2.0
+windows-link v0.2.1 – MIT OR Apache-2.0
+windows-numerics v0.3.1 – MIT OR Apache-2.0
+windows-result v0.4.1 – MIT OR Apache-2.0
+windows-strings v0.5.1 – MIT OR Apache-2.0
+windows-sys v0.52.0 – MIT OR Apache-2.0
+windows-sys v0.61.2 – MIT OR Apache-2.0
+windows-targets v0.52.6 – MIT OR Apache-2.0
+windows-threading v0.2.1 – MIT OR Apache-2.0
+windows_x86_64_msvc v0.52.6 – MIT OR Apache-2.0
+winit v0.30.13 – Apache-2.0
+winnow v1.0.5 – MIT
+writeable v0.6.4 – Unicode-3.0
+x11-dl v2.21.0 – MIT
+x11rb v0.13.2 – MIT OR Apache-2.0
+x11rb-protocol v0.13.2 – MIT OR Apache-2.0
+xcursor v0.3.11 – MIT
+xkbcommon-dl v0.4.2 – MIT
+xkeysym v0.2.1 – MIT OR Apache-2.0 OR Zlib
+xmlwriter v0.1.0 – MIT
+yazi v0.2.2 – Apache-2.0 OR MIT
+yeslogic-fontconfig-sys v6.0.1 – MIT
+yoke v0.8.4 – Unicode-3.0
+yoke-derive v0.8.4 – Unicode-3.0
+zbus v5.19.0 – MIT
+zbus-lockstep v0.5.2 – MIT
+zbus-lockstep-macros v0.5.2 – MIT
+zbus_macros v5.19.0 – MIT
+zbus_names v4.3.5 – MIT
+zbus_xml v5.2.1 – MIT
+zcheapstr v1.4.0 – MIT
+zeno v0.3.3 – Apache-2.0 OR MIT
+zerocopy v0.8.64 – BSD-2-Clause OR Apache-2.0 OR MIT
+zerocopy-derive v0.8.64 – BSD-2-Clause OR Apache-2.0 OR MIT
+zerofrom v0.1.8 – Unicode-3.0
+zerofrom-derive v0.1.8 – Unicode-3.0
+zerotrie v0.2.5 – Unicode-3.0
+zerovec v0.11.9 – Unicode-3.0
+zerovec-derive v0.11.7 – Unicode-3.0
+zmij v1.0.23 – MIT
+zune-core v0.5.3 – MIT OR Apache-2.0 OR Zlib
+zune-jpeg v0.5.15 – MIT OR Apache-2.0 OR Zlib
+zvariant v5.15.1 – MIT
+zvariant_derive v5.15.1 – MIT
+zvariant_utils v4.2.0 – MIT

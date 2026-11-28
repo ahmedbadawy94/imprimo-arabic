@@ -1,0 +1,1108 @@
+//! Imprimo desktop app (Slint).
+
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+slint::include_modules!();
+
+
+/// Translations and number formatting for the texts of a window (every Slint window
+/// has its own copy of the `T` global).
+#[macro_export]
+macro_rules! install_tr {
+    ($w:expr) => {{
+        let tr = $w.global::<$crate::T>();
+        tr.on_tr(|_rev, key| $crate::app::strip_tags(&imprimo_core::i18n::t(&key)).into());
+        tr.on_trf(|_rev, key, params| {
+            let pairs: Vec<(String, String)> =
+                params.split('|').filter_map(|p| p.split_once('=').map(|(a, b)| (a.to_string(), b.to_string()))).collect();
+            let refs: Vec<(&str, &dyn std::fmt::Display)> = pairs.iter().map(|(a, b)| (a.as_str(), b as &dyn std::fmt::Display)).collect();
+            $crate::app::strip_tags(&imprimo_core::i18n::tf(&key, &refs)).into()
+        });
+        tr.on_fmt_num(|v, dec, comma| {
+            let s = format!("{:.*}", dec.max(0) as usize, v);
+            if comma { s.replace('.', ",").into() } else { s.into() }
+        });
+        tr.on_parse_num(|text, fallback| {
+            let s: String = text.trim().replace(',', ".").chars().take_while(|c| c.is_ascii_digit() || *c == '.' || *c == '-').collect();
+            s.parse::<f32>().unwrap_or(fallback)
+        });
+        tr.set_decimal_comma(imprimo_core::i18n::get_language() == "sk");
+        // texts evaluated before the callbacks existed are evaluated again
+        tr.set_rev(tr.get_rev() + 1);
+        // the same light / dark as the main window (title bar once it is shown)
+        let mode = $crate::THEME_MODE.lock().unwrap().clone();
+        $w.global::<$crate::Palette>().set_color_scheme($crate::color_scheme(&mode));
+        let weak = $w.as_weak();
+        slint::Timer::single_shot(std::time::Duration::from_millis(30), move || {
+            use slint::winit_030::WinitWindowAccessor;
+            if let Some(d) = weak.upgrade() {
+                d.window().with_winit_window(|w| w.set_theme($crate::window_theme(&mode)));
+            }
+        });
+    }};
+}
+
+mod app;
+mod crash;
+#[cfg(all(unix, not(target_os = "macos")))]
+mod linux;
+mod hotfolder;
+#[cfg(target_os = "macos")]
+mod macos_open;
+mod dialogs;
+mod preview;
+mod seps;
+mod store;
+mod windows;
+
+use app::{with_app, App, APP};
+use imprimo_core::i18n::{self, t};
+use slint::ComponentHandle;
+
+/// The chosen appearance (system / light / dark) – dialogs follow it too.
+pub static THEME_MODE: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+pub fn color_scheme(mode: &str) -> slint::language::ColorScheme {
+    match mode {
+        "light" => slint::language::ColorScheme::Light,
+        "dark" => slint::language::ColorScheme::Dark,
+        _ => slint::language::ColorScheme::Unknown,
+    }
+}
+
+pub fn window_theme(mode: &str) -> Option<slint::winit_030::winit::window::Theme> {
+    match mode {
+        "light" => Some(slint::winit_030::winit::window::Theme::Light),
+        "dark" => Some(slint::winit_030::winit::window::Theme::Dark),
+        _ => None,
+    }
+}
+
+pub fn set_theme(ui: &AppWindow, mode: &str) {
+    *THEME_MODE.lock().unwrap() = mode.to_string();
+    let scheme = match mode {
+        "light" => slint::language::ColorScheme::Light,
+        "dark" => slint::language::ColorScheme::Dark,
+        _ => slint::language::ColorScheme::Unknown,
+    };
+    ui.global::<Palette>().set_color_scheme(scheme);
+    // the title bar (macOS, Windows) in the same light / dark as the app
+    use slint::winit_030::{winit, WinitWindowAccessor};
+    let wt = match mode {
+        "light" => Some(winit::window::Theme::Light),
+        "dark" => Some(winit::window::Theme::Dark),
+        _ => None,
+    };
+    ui.window().with_winit_window(|w| w.set_theme(wt));
+}
+
+/// Open a file or folder in the system (Finder, Explorer, default PDF viewer).
+pub fn open_path(path: &str) {
+    #[cfg(target_os = "macos")]
+    let _ = std::process::Command::new("open").arg(path).spawn();
+    #[cfg(windows)]
+    let _ = std::process::Command::new("explorer").arg(path).spawn();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let _ = std::process::Command::new("xdg-open").arg(path).spawn();
+}
+
+thread_local! {
+    /// The main window: panels (dialogs.slint) live in it.
+    static MAIN_UI: std::cell::RefCell<Option<slint::Weak<AppWindow>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The main window (for panels opened from places without a handle to it).
+pub fn main_ui() -> Option<AppWindow> {
+    MAIN_UI.with(|m| m.borrow().as_ref().and_then(|w| w.upgrade()))
+}
+
+/// The cursor of the current tool, set through winit right after Slint's own (Slint updates
+/// it only on pointer events and has no magnifier).
+fn tool_cursor(ui: &AppWindow, alt: bool) {
+    use slint::winit_030::{winit::window::CursorIcon, WinitWindowAccessor};
+    let w = ui.as_weak();
+    slint::Timer::single_shot(std::time::Duration::from_millis(1), move || {
+        let Some(ui) = w.upgrade() else { return };
+        let icon = if ui.get_num_place_index() >= 0 {
+            CursorIcon::Crosshair
+        } else if ui.get_space_hand() {
+            CursorIcon::Grab
+        } else {
+            match ui.get_tool() {
+                1 => CursorIcon::Default,
+                2 => CursorIcon::Crosshair,
+                3 if alt => CursorIcon::ZoomOut,
+                3 => CursorIcon::ZoomIn,
+                _ => CursorIcon::Grab,
+            }
+        };
+        ui.window().with_winit_window(|win| win.set_cursor(icon));
+    });
+}
+
+fn main() -> Result<(), slint::PlatformError> {
+    if let Ok(spec) = std::env::var("IMPRIMO_PROXY_TEST") {
+        preview::proxy_selftest(&spec);
+        return Ok(());
+    }
+    crash::install();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        linux::install_desktop_entry();
+        if let Err(e) = linux::backend().select() {
+            eprintln!("backend: {e}");
+        }
+    }
+    #[cfg(windows)]
+    if let Err(e) = slint::BackendSelector::new().renderer_name("skia".into()).select() {
+        eprintln!("backend: {e}");
+    }
+    let ui = AppWindow::new()?;
+    MAIN_UI.with(|m| *m.borrow_mut() = Some(ui.as_weak()));
+    #[cfg(target_os = "macos")]
+    macos_open::install();
+
+    install_tr!(ui);
+
+    let app = App::new(&ui);
+    // window size: the last one, or 1440 × 900 (less on a small screen – the OS fits it)
+    {
+        let st = &app.borrow().store;
+        let w = st.get("window_w").and_then(|v| v.as_f64()).unwrap_or(1440.0).max(1100.0);
+        let h = st.get("window_h").and_then(|v| v.as_f64()).unwrap_or(900.0).max(680.0);
+        ui.window().set_size(slint::LogicalSize::new(w as f32, h as f32));
+        ui.set_tab(st.get("tab").and_then(|v| v.as_i64()).unwrap_or(0).clamp(0, 2) as i32);
+        ui.set_side_tab(st.get("side_tab").and_then(|v| v.as_i64()).unwrap_or(0).clamp(0, 1) as i32);
+    }
+    APP.with(|a| *a.borrow_mut() = Some(app));
+
+    macro_rules! on {
+        ($setter:ident, |$ui:ident, $a:ident $(, $arg:ident : $ty:ty)*| $body:expr) => {{
+            let w = ui.as_weak();
+            ui.$setter(move |$($arg: $ty),*| {
+                let Some($ui) = w.upgrade() else { return Default::default() };
+                with_app(|$a| $body).unwrap_or_default()
+            });
+        }};
+    }
+
+    on!(on_changed, |ui, a| a.changed(&ui));
+    on!(on_sheet_changed, |ui, a| a.sheet_changed(&ui));
+    on!(on_open_file, |ui, a| {
+        if let Some(p) = dialogs::open_pdf(&t("open_title"), &a.last_dir.clone()) {
+            a.open_file(&ui, &p);
+        }
+    });
+    on!(on_open_recent, |ui, a, i: i32| {
+        if let Some(p) = a.recent().get(i as usize).cloned() {
+            a.open_any(&ui, &p);
+        }
+    });
+    on!(on_clear_recent, |ui, a| {
+        a.store.set("recent_files", Vec::<String>::new());
+        a.fill_recent(&ui);
+    });
+    on!(on_save, |ui, a| a.save(&ui));
+    on!(on_quit_app, |ui, a| {
+        if !a.may_close(&ui) {
+            return;
+        }
+        a.store_settings(&ui);
+        a.cleanup();
+        let _ = slint::quit_event_loop();
+    });
+    on!(on_open_project, |ui, a| {
+        let Some(p) = crate::dialogs::file(|| rfd::FileDialog::new()
+            .set_title(t("proj_open").trim_end_matches('…'))
+            .set_directory(&a.last_dir)
+            .add_filter(t("proj_filter"), &["imprimo"])
+            .pick_file())
+        else {
+            return;
+        };
+        if a.may_close(&ui) {
+            a.open_project(&ui, &p.to_string_lossy());
+        }
+    });
+    on!(on_save_project, |ui, a| {
+        a.save_project(&ui, false);
+    });
+    on!(on_save_project_as, |ui, a| {
+        a.save_project(&ui, true);
+    });
+    on!(on_package_project, |ui, a| a.package_project(&ui));
+    on!(on_job_chosen, |ui, a, i: i32| a.job_chosen(&ui, i));
+    on!(on_job_save, |ui, a| {
+        let suggest = a.current_user_preset_name(&ui);
+        let w = ui.as_weak();
+        ask_text(&t("job_save_title"), &t("job_save_prompt"), &suggest, move |name| {
+            if let Some(ui) = w.upgrade() {
+                with_app(|a| a.save_job_preset(&ui, &name));
+            }
+        });
+    });
+    on!(on_job_manage, |ui, a| manage_presets(&ui, a));
+    on!(on_job_import, |ui, a| {
+        let Some(p) = crate::dialogs::file(|| rfd::FileDialog::new().set_title(t("job_import_action")).set_directory(&a.last_dir).add_filter("JSON", &["json"]).pick_file()) else {
+            return;
+        };
+        let res = std::fs::read_to_string(&p).map_err(|e| e.to_string()).and_then(|txt| imprimo_core::presets::loads(&txt));
+        match res {
+            Ok(new) if !new.is_empty() => {
+                let (merged, n) = imprimo_core::presets::merge(&a.job_presets, new);
+                a.job_presets = merged;
+                a.store_jobs(&ui);
+                dialogs::info(&i18n::tf("job_imported", &[("n", &n)]));
+            }
+            Ok(_) => dialogs::warn(&i18n::tf("job_import_fail", &[("err", &p.display())])),
+            Err(e) => dialogs::warn(&i18n::tf("job_import_fail", &[("err", &e)])),
+        }
+    });
+    on!(on_job_export, |ui, a| {
+        if a.job_presets.is_empty() {
+            dialogs::info(&t("job_none_to_export"));
+            return;
+        }
+        let Some(p) = crate::dialogs::file(|| rfd::FileDialog::new()
+            .set_title(t("job_export_action"))
+            .set_directory(&a.last_dir)
+            .set_file_name("imprimo-predvolby.json")
+            .add_filter("JSON", &["json"])
+            .save_file())
+        else {
+            return;
+        };
+        let mut path = p.to_string_lossy().into_owned();
+        if !path.to_lowercase().ends_with(".json") {
+            path += ".json";
+        }
+        match std::fs::write(&path, imprimo_core::presets::file_text(&a.job_presets)) {
+            Ok(_) => a.status(&ui, &i18n::tf("job_exported", &[("n", &a.job_presets.len()), ("path", &path)]), 8),
+            Err(e) => dialogs::warn(&i18n::tf("save_fail", &[("err", &e)])),
+        }
+    });
+    on!(on_manual_toggled, |ui, a, on: bool| a.manual_toggled(&ui, on));
+    on!(on_gutter_double, |ui, a| {
+        let mut f = ui.get_form();
+        f.gutter_x = 2.0 * f.bleed;
+        f.gutter_y = 2.0 * f.bleed;
+        ui.set_form(f);
+        a.changed(&ui);
+    });
+    on!(on_picked, |ui, a, c: i32, r: i32| a.picked(&ui, c, r));
+    on!(on_picker_hover, |ui, a, c: i32, r: i32| a.picker_hover(&ui, c, r));
+    on!(on_tile_target_chosen, |ui, a, i: i32| a.tile_target_chosen(&ui, i));
+    on!(on_icc_chosen, |ui, a, i: i32| a.icc_chosen(&ui, i));
+    on!(on_crease_pick, |ui, a| a.choose_crease_pdf(&ui));
+    on!(on_crease_clear, |ui, a| a.remove_crease_pdf(&ui));
+    on!(on_add_layer, |ui, a| a.add_layer(&ui));
+    on!(on_layer_changed, |ui, a, i: i32, d: LayerData| a.layer_changed(&ui, i as usize, d));
+    on!(on_layer_removed, |ui, a, i: i32| a.layer_removed(&ui, i as usize));
+    on!(on_add_jobs, |ui, a| {
+        let paths = dialogs::open_pdfs(&t("gang_add"), &a.last_dir.clone());
+        if !paths.is_empty() {
+            a.add_jobs(&ui, paths);
+        }
+    });
+    on!(on_job_qty, |ui, a, i: i32, v: i32| a.job_qty(&ui, i as usize, v.max(1) as usize));
+    on!(on_job_remove, |ui, a, i: i32| a.job_remove(&ui, i as usize));
+    on!(on_section_toggled, |ui, a, i: i32, o: bool| {
+        let _ = &ui;
+        a.section_toggled(i as usize, o)
+    });
+    on!(on_view_mode, |ui, a, all: bool| a.set_view_mode(&ui, all));
+    on!(on_step, |ui, a, d: i32| a.step(&ui, d));
+    on!(on_side_face, |ui, a, back: bool| a.side_face(&ui, back));
+    on!(on_run_changed, |ui, a| a.run_changed(&ui));
+    on!(on_view_zoom_tool, |ui, a, kind: i32, x: f32, y: f32, alt: bool| a.zoom_tool(&ui, kind, x as f64, y as f64, alt));
+    on!(on_view_measure, |ui, a, kind: i32, x: f32, y: f32, lock: bool| a.measure(&ui, kind, x as f64, y as f64, lock));
+    on!(on_zoom, |ui, a, f: f32| a.zoom_by(&ui, f as f64, None));
+    on!(on_zoom_fit, |ui, a| a.zoom_fit(&ui));
+    on!(on_zoom_actual, |ui, a| a.zoom_actual(&ui));
+    on!(on_view_resized, |ui, a| a.render_current(&ui));
+    on!(on_view_pointer, |ui, a, k: i32, x: f32, y: f32| a.pointer(&ui, k, x as f64, y as f64));
+    on!(on_view_scroll, |ui, a, dx: f32, dy: f32, z: bool, sh: bool, x: f32, y: f32| {
+        // Shift + wheel scrolls sideways (macOS does that by itself)
+        let (dx, dy) = if sh && dx == 0.0 { (dy, 0.0) } else { (dx, dy) };
+        a.scroll(&ui, dx as f64, dy as f64, z, x as f64, y as f64)
+    });
+    on!(on_view_double, |ui, a, x: f32, y: f32| a.toggle_zoom(&ui, x as f64, y as f64));
+    on!(on_thumb_clicked, |ui, a, i: i32| a.open_side(&ui, i as usize));
+    on!(on_page_clicked, |ui, a, i: i32| a.page_clicked(&ui, i as usize));
+    on!(on_page_select, |ui, a, i: i32, range: bool, toggle: bool| a.page_select(&ui, i.max(0) as usize, range, toggle));
+    on!(on_page_edit, |ui, a, op: slint::SharedString| a.page_edit(&ui, &op));
+    on!(on_page_drop, |ui, a, from: i32, x: f32, y: f32| a.page_drop(&ui, from.max(0) as usize, x as f64, y as f64));
+    on!(on_reset_edits, |ui, a| a.reset_edits(&ui));
+    on!(on_append_pdf, |ui, a| {
+        let files = dialogs::open_pdfs(&t("pe_append"), &a.last_dir.clone());
+        if !files.is_empty() {
+            a.append_pdfs(&ui, files);
+        }
+    });
+    on!(on_side_clicked, |ui, a, i: i32| a.side_clicked(&ui, i as usize));
+    on!(on_side_tab_changed, |ui, a| {
+        a.store.set("side_tab", ui.get_side_tab() as f64);
+        a.request_sides(&ui);
+    });
+    on!(on_undo, |ui, a| a.undo_redo(&ui, -1));
+    on!(on_tab_changed, |ui, a, i: i32| {
+        let _ = &ui;
+        a.store.set("tab", i as i64)
+    });
+    on!(on_redo, |ui, a| a.undo_redo(&ui, 1));
+    on!(on_guides_toggled, |ui, a| a.render_current(&ui));
+    on!(on_issues_toggled, |ui, a| {
+        a.store.set("show_issues", ui.get_show_issues());
+        a.render_current(&ui);
+    });
+    on!(on_numbers_toggled, |ui, a| {
+        a.store.set("page_numbers", ui.get_numbers());
+        a.render_current(&ui);
+    });
+    on!(on_language, |ui, a, i: i32| {
+        let choices = app::language_choices();
+        let Some((choice, _)) = choices.get(i as usize) else { return };
+        a.store.set("language", choice.as_str());
+        let lang = app::effective_language(choice);
+        let s = a.read_settings(&ui);
+        let key = a.sheet_key(&ui);
+        i18n::set_language(&lang);
+        let tr = ui.global::<T>();
+        tr.set_rev(tr.get_rev() + 1);
+        a.build_texts(&ui);
+        a.apply_settings(&ui, &s, Some(&key));
+        a.refresh(&ui);
+    });
+    on!(on_theme, |ui, a, i: i32| {
+        let mode = ["system", "light", "dark"][i.clamp(0, 2) as usize];
+        a.store.set("theme", mode);
+        ui.set_theme_index(i);
+        set_theme(&ui, mode);
+        a.render_current(&ui);
+    });
+    on!(on_github, |ui, a| {
+        let _ = (&ui, &a);
+        open_path(app::REPO_URL)
+    });
+    on!(on_support, |ui, a| {
+        let _ = (&ui, &a);
+        open_path(app::SUPPORT_URL)
+    });
+    // batch
+    {
+        let g = ui.global::<BatchDlg>();
+        let w = ui.as_weak();
+        g.on_add(move || {
+            let Some(ui) = w.upgrade() else { return };
+            let dir = with_app(|a| a.last_dir.clone()).unwrap_or_default();
+            let files = dialogs::open_pdfs(&t("batch_add"), &dir);
+            if !files.is_empty() {
+                with_app(|a| a.batch_add(&ui, files));
+            }
+        });
+        let w = ui.as_weak();
+        g.on_clear(move || {
+            if let Some(ui) = w.upgrade() {
+                with_app(|a| a.batch_clear(&ui));
+            }
+        });
+        let w = ui.as_weak();
+        g.on_remove(move |i| {
+            if let Some(ui) = w.upgrade() {
+                with_app(|a| a.batch_remove(&ui, i.max(0) as usize));
+            }
+        });
+        let w = ui.as_weak();
+        g.on_choose_out(move || {
+            let Some(ui) = w.upgrade() else { return };
+            if let Some(p) = crate::dialogs::file(|| rfd::FileDialog::new().set_title(t("batch_out")).pick_folder()) {
+                ui.global::<BatchDlg>().set_out_dir(p.to_string_lossy().as_ref().into());
+            }
+        });
+        let w = ui.as_weak();
+        g.on_start(move || {
+            if let Some(ui) = w.upgrade() {
+                with_app(|a| a.batch_start(&ui));
+            }
+        });
+        g.on_cancel(|| {
+            with_app(|a| a.batch_stop());
+        });
+        let w = ui.as_weak();
+        g.on_open_out(move || {
+            let Some(ui) = w.upgrade() else { return };
+            let out = ui.global::<BatchDlg>().get_out_dir().to_string();
+            let dir = if out.is_empty() {
+                with_app(|a| a.batch.first().and_then(|p| p.parent()).map(|d| d.to_string_lossy().into_owned())).flatten().unwrap_or_default()
+            } else {
+                out
+            };
+            if !dir.is_empty() {
+                open_path(&dir);
+            }
+        });
+    }
+
+    // hot folder
+    {
+        let g = ui.global::<HotDlg>();
+        let w = ui.as_weak();
+        g.on_choose_dir(move || {
+            let Some(ui) = w.upgrade() else { return };
+            let start = ui.global::<HotDlg>().get_dir().to_string();
+            if let Some(p) = crate::dialogs::file(|| rfd::FileDialog::new().set_title(t("hot_title")).set_directory(&start).pick_folder()) {
+                let dir = p.to_string_lossy().into_owned();
+                ui.global::<HotDlg>().set_dir(dir.as_str().into());
+                with_app(|a| {
+                    a.store.set("hotfolder/dir", dir.as_str());
+                    if a.hot.is_some() {
+                        a.hot_set(&ui, true);
+                    }
+                });
+            }
+        });
+        let w = ui.as_weak();
+        g.on_toggled(move |on| {
+            if let Some(ui) = w.upgrade() {
+                with_app(|a| a.hot_set(&ui, on));
+            }
+        });
+        let w = ui.as_weak();
+        g.on_preset_changed(move |i| {
+            if let Some(ui) = w.upgrade() {
+                with_app(|a| {
+                    a.store.set("hotfolder/preset", i as f64);
+                    a.hot_update(&ui);
+                });
+            }
+        });
+        let w = ui.as_weak();
+        g.on_open_dir(move || {
+            if let Some(ui) = w.upgrade() {
+                open_path(&ui.global::<HotDlg>().get_dir());
+            }
+        });
+        let w = ui.as_weak();
+        g.on_clear_dir(move || {
+            if let Some(ui) = w.upgrade() {
+                with_app(|a| a.hot_forget(&ui, false));
+            }
+        });
+        with_app(|a| {
+            g.set_dir(a.store.str("hotfolder/dir", "").as_str().into());
+            g.set_preset(a.store.get("hotfolder/preset").and_then(|v| v.as_i64()).unwrap_or(0) as i32);
+            if a.store.bool("hotfolder/on", false) {
+                a.hot_set(&ui, true);
+            }
+        });
+    }
+    on!(on_show_best_sheet, |ui, a| a.best_sheet(&ui));
+    on!(on_sep_changed, |ui, a| {
+        if !ui.get_sep_mode() {
+            ui.set_sep_readout("".into());
+        }
+        a.render_current(&ui);
+    });
+    on!(on_sep_toggle, |ui, a, i: i32| a.sep_toggle(&ui, i.max(0) as usize));
+    on!(on_sep_single, |ui, a, i: i32| a.sep_single(&ui, i));
+    on!(on_view_hover, |ui, a, x: f32, y: f32| a.view_hover(&ui, x as f64, y as f64));
+    on!(on_num_field_edit, |ui, a, i: i32, key: slint::SharedString, v: f32| a.num_field_edit(&ui, i.max(0) as usize, &key, v as f64));
+    on!(on_num_field_add, |ui, a| a.num_field_add(&ui));
+    on!(on_num_field_align, |ui, a, i: i32, how: i32| a.num_field_align(&ui, i.max(0) as usize, how));
+    on!(on_num_field_remove, |ui, a, i: i32| a.num_field_remove(&ui, i.max(0) as usize));
+    on!(on_save_calibration, |ui, a| {
+        let s = a.read_settings(&ui);
+        let (sw, sh) = a.plan.as_ref().map(|p| (p.sheet_w, p.sheet_h)).unwrap_or((imprimo_core::geom::mm(s.sheet_w), imprimo_core::geom::mm(s.sheet_h)));
+        let Some(p) = crate::dialogs::file(|| rfd::FileDialog::new()
+            .set_title(t("backfix_cal_title"))
+            .set_directory(&a.last_dir)
+            .set_file_name("imprimo-calibration.pdf")
+            .add_filter("PDF", &["pdf"])
+            .save_file())
+        else {
+            return;
+        };
+        let mut doc = imprimo_core::render::calibration_doc(&s, sw, sh);
+        match doc.save(&p) {
+            Ok(_) => dialogs::info(&i18n::tf("backfix_saved", &[("path", &p.to_string_lossy())])),
+            Err(e) => dialogs::error(&i18n::tf("save_fail", &[("err", &e.to_string())])),
+        }
+    });
+    on!(on_show_fold, |ui, a| {
+        let Some(p) = &a.plan else { return };
+        if !p.signatures.is_empty() {
+            let mut start = 1;
+            let sigs: Vec<SigInfo> = p
+                .signatures
+                .iter()
+                .map(|n| {
+                    let s = SigInfo { start, pages: *n as i32 };
+                    start += *n as i32;
+                    s
+                })
+                .collect();
+            let g = ui.global::<SigFoldDlg>();
+            g.set_sigs(slint::ModelRc::new(slint::VecModel::from(sigs)));
+            g.set_sewn(a.read_settings(&ui).binding == "sewn");
+            g.set_open(true);
+            return;
+        }
+        let g = ui.global::<FoldDlg>();
+        g.set_sheets(p.n_sheets.max(1) as i32);
+        g.set_open(true);
+    });
+    on!(on_wizard_at_start_changed, |ui, a, on: bool| {
+        let _ = &ui;
+        a.store.set("wizard_at_start", on);
+    });
+    on!(on_ask_level_changed, |ui, a, ask: bool| {
+        let _ = &ui;
+        a.store.set("ask_level", ask);
+    });
+    on!(on_level_chosen, |ui, a, novice: bool| {
+        let _ = &ui;
+        a.store.set("level", if novice { "novice" } else { "advanced" });
+    });
+    on!(on_wizard_finish, |ui, a, job: i32, both: bool, sheet: i32| {
+        a.apply_wizard(&ui, job.max(0) as usize, both, sheet.max(0) as usize);
+        if a.src.is_none() {
+            if let Some(p) = dialogs::open_pdf(&t("open_title"), &a.last_dir.clone()) {
+                a.open_file(&ui, &p);
+            }
+        }
+    });
+    on!(on_tips_done, |ui, a| {
+        let _ = &ui;
+        a.store.set("tips_done", true);
+    });
+    ui.global::<SettingsDlg>().set_version(imprimo_core::VERSION.into());
+    ui.global::<ShortcutsDlg>().set_mod(if cfg!(target_os = "macos") { "⌘".into() } else { "Ctrl".into() });
+    {
+        let w = ui.as_weak();
+        ui.global::<SaveDlg>().on_confirm(move || {
+            if let Some(ui) = w.upgrade() {
+                with_app(|a| a.save_now(&ui, true));
+            }
+        });
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let w = ui.as_weak();
+        ui.on_chrome_changed(move || {
+            if let Some(ui) = w.upgrade() {
+                macos_open::titlebar(&ui);
+            }
+        });
+        // menu icons as templates (again whenever Slint rebuilds menu items)
+        let menu_timer = slint::Timer::default();
+        menu_timer.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(700), macos_open::template_menu_icons);
+        std::mem::forget(menu_timer);
+        // the window exists only once the event loop runs
+        let w = ui.as_weak();
+        slint::Timer::single_shot(std::time::Duration::from_millis(0), move || {
+            if let Some(ui) = w.upgrade() {
+                macos_open::titlebar(&ui);
+            }
+        });
+    }
+    on!(on_accent_changed, |ui, a, blue: bool| {
+        let _ = &ui;
+        a.store.set("accent", if blue { "blue" } else { "violet" });
+        #[cfg(target_os = "macos")]
+        macos_open::dock_icon(blue);
+    });
+    on!(on_save_summary_changed, |ui, a, on: bool| {
+        let _ = &ui;
+        a.store.set("save_summary", on);
+    });
+    on!(on_tool_labels_changed, |ui, a, on: bool| {
+        let _ = &ui;
+        a.store.set("tool_labels", on);
+    });
+    on!(on_updates_auto_changed, |ui, a, on: bool| {
+        let _ = &ui;
+        a.store.set("updates/auto", on);
+    });
+    on!(on_show_about, |ui, a| {
+        let _ = (&ui, &a);
+        windows::about()
+    });
+    on!(on_license, |ui, a| {
+        let _ = (&ui, &a);
+        windows::license()
+    });
+    on!(on_check_updates, |ui, a| {
+        let _ = &a;
+        windows::check_updates(&ui, false)
+    });
+    on!(on_report, |ui, a| {
+        let _ = &a;
+        windows::report(&ui)
+    });
+    on!(on_examples, |ui, a| {
+        let _ = &a;
+        windows::examples(&ui)
+    });
+    on!(on_cover, |ui, a| {
+        let _ = &a;
+        windows::cover(&ui)
+    });
+    on!(on_spots, |ui, a| {
+        let _ = &ui;
+        windows::spots(&a.last_dir.clone())
+    });
+
+    // the theme menu shows the stored choice
+    with_app(|a| {
+        let i = ["system", "light", "dark"].iter().position(|m| *m == a.store.str("theme", "system")).unwrap_or(0);
+        ui.set_theme_index(i as i32);
+        ui.set_updates_auto(a.store.bool("updates/auto", true));
+        ui.set_show_tool_labels(a.store.bool("tool_labels", true));
+        ui.set_save_summary(a.store.bool("save_summary", true));
+        let blue = a.store.str("accent", "violet") == "blue";
+        ui.global::<Theme>().set_blue(blue);
+        #[cfg(target_os = "macos")]
+        if blue {
+            // after the event loop starts (NSApp exists then)
+            slint::Timer::single_shot(std::time::Duration::from_millis(0), || macos_open::dock_icon(true));
+        }
+        ui.set_run_setup(a.store.get("run/setup").and_then(|v| v.as_f64()).unwrap_or(10.0) as f32);
+        ui.set_run_pct(a.store.get("run/pct").and_then(|v| v.as_f64()).unwrap_or(3.0) as f32);
+        ui.set_novice(a.store.str("level", "") == "novice");
+        ui.set_level_known(!a.store.str("level", "").is_empty());
+        ui.set_wizard_at_start(a.store.bool("wizard_at_start", true));
+    });
+    // the title bar color can be set only once the system window exists
+    {
+        let w = ui.as_weak();
+        slint::Timer::single_shot(std::time::Duration::from_millis(30), move || {
+            if let Some(ui) = w.upgrade() {
+                let mode = with_app(|a| a.store.str("theme", "system")).unwrap_or_default();
+                set_theme(&ui, &mode);
+            }
+        });
+    }
+
+    // a PDF given on the command line (or by the system: “Open with”)
+    if let Some(p) = std::env::args().nth(1).filter(|p| std::path::Path::new(p).exists()) {
+        let w = ui.as_weak();
+        slint::Timer::single_shot(std::time::Duration::from_millis(50), move || {
+            if let Some(ui) = w.upgrade() {
+                with_app(|a| a.open_any(&ui, &p));
+            }
+        });
+    } else {
+        with_app(|a| a.refresh(&ui));
+        // first start: beginner or advanced; beginners start with the guide
+        let (level, ask, wizard) =
+            with_app(|a| (a.store.str("level", ""), a.store.bool("ask_level", false), a.store.bool("wizard_at_start", true))).unwrap_or_default();
+        if level.is_empty() || ask {
+            ui.global::<WelcomeDlg>().set_open(true);
+        } else if level == "novice" && wizard {
+            ui.invoke_open_wizard();
+        }
+    }
+
+    // PDFs dropped anywhere on the window (several files come one event each)
+    {
+        use slint::winit_030::{winit, WinitWindowAccessor};
+        let dropped: std::rc::Rc<std::cell::RefCell<Vec<String>>> = Default::default();
+        let w = ui.as_weak();
+        let w2 = ui.as_weak();
+        // trackpad gestures (macOS) and the middle button for panning
+        let cursor = std::rc::Rc::new(std::cell::Cell::new((0.0f64, 0.0f64)));
+        let middle = std::rc::Rc::new(std::cell::Cell::new(false));
+        let zoom_mods = std::rc::Rc::new(std::cell::Cell::new(false)); // Ctrl / Cmd / Alt held
+        let alt = std::rc::Rc::new(std::cell::Cell::new(false));
+        let over_view = std::rc::Rc::new(std::cell::Cell::new(false));
+        ui.window().on_winit_window_event(move |win, ev| {
+            use winit::event::{ElementState, MouseButton, WindowEvent};
+            let Some(ui) = w.upgrade() else { return slint::winit_030::EventResult::Propagate };
+            let in_view = |(x, y): (f64, f64)| -> Option<(f64, f64)> {
+                let (vx, vy) = (ui.get_view_x() as f64, ui.get_view_y() as f64);
+                let (vw, vh) = (ui.get_view_w() as f64, ui.get_view_h() as f64);
+                let (lx, ly) = (x - vx, y - vy);
+                (lx >= 0.0 && ly >= 0.0 && lx <= vw && ly <= vh && !ui.get_overview_mode()).then_some((lx, ly))
+            };
+            // like in_view, but also over All sheets (pinch there changes the thumbnail size)
+            let in_area = |(x, y): (f64, f64)| -> Option<(f64, f64)> {
+                let (vx, vy) = (ui.get_view_x() as f64, ui.get_view_y() as f64);
+                let (vw, vh) = (ui.get_view_w() as f64, ui.get_view_h() as f64);
+                let (lx, ly) = (x - vx, y - vy);
+                (lx >= 0.0 && ly >= 0.0 && lx <= vw && ly <= vh).then_some((lx, ly))
+            };
+            // Space / V / H switch the tool: show its cursor at once, not only after the next
+            // mouse move (Slint updates the cursor on pointer events)
+            if let WindowEvent::KeyboardInput { event, .. } = ev {
+                use winit::keyboard::{Key, NamedKey};
+                let tool_key = match &event.logical_key {
+                    Key::Named(NamedKey::Space) => true,
+                    Key::Character(c) => matches!(c.as_str(), "v" | "V" | "h" | "H" | "m" | "M" | "z" | "Z"),
+                    _ => false,
+                };
+                if tool_key && in_view(cursor.get()).is_some() {
+                    tool_cursor(&ui, alt.get());
+                }
+            }
+            // the Zoom tool: Slint has no magnifier cursor, so set it when the pointer enters
+            // the sheet and when Alt changes (+ / −)
+            if let WindowEvent::CursorMoved { position, .. } = ev {
+                let sf = win.scale_factor() as f64;
+                let inside = in_view((position.x / sf, position.y / sf)).is_some();
+                if inside && !over_view.get() && ui.get_tool() == 3 {
+                    tool_cursor(&ui, alt.get());
+                }
+                over_view.set(inside);
+            }
+            if let WindowEvent::ModifiersChanged(m) = ev {
+                let a = m.state().alt_key();
+                if a != alt.get() {
+                    alt.set(a);
+                    if ui.get_tool() == 3 && in_view(cursor.get()).is_some() {
+                        tool_cursor(&ui, a);
+                    }
+                }
+            }
+            match ev {
+                WindowEvent::CursorMoved { position, .. } => {
+                    let sf = win.scale_factor() as f64;
+                    cursor.set((position.x / sf, position.y / sf));
+                    if middle.get() {
+                        let (vx, vy) = (ui.get_view_x() as f64, ui.get_view_y() as f64);
+                        let (x, y) = cursor.get();
+                        with_app(|a| a.pan(&ui, 1, x - vx, y - vy));
+                    }
+                }
+                WindowEvent::PinchGesture { delta, .. } if delta.is_finite() => {
+                    if let Some(p) = in_area(cursor.get()) {
+                        with_app(|a| a.zoom_by(&ui, 1.0 + *delta, Some(p)));
+                        return slint::winit_030::EventResult::PreventDefault;
+                    }
+                }
+                WindowEvent::ModifiersChanged(m) => {
+                    let st = m.state();
+                    zoom_mods.set(st.control_key() || st.super_key() || st.alt_key());
+                }
+                // All sheets: Ctrl/Cmd + wheel changes the thumbnail size (the list scrolls otherwise)
+                WindowEvent::MouseWheel { delta, .. } if zoom_mods.get() && ui.get_overview_mode() => {
+                    if let Some(p) = in_area(cursor.get()) {
+                        let dy = match delta {
+                            winit::event::MouseScrollDelta::LineDelta(_, y) => *y as f64 * 40.0,
+                            winit::event::MouseScrollDelta::PixelDelta(d) => d.y / win.scale_factor() as f64,
+                        };
+                        if dy != 0.0 {
+                            with_app(|a| a.zoom_by(&ui, (dy / 400.0).exp(), Some(p)));
+                        }
+                        return slint::winit_030::EventResult::PreventDefault;
+                    }
+                }
+                WindowEvent::DoubleTapGesture { .. } => {
+                    if let Some((x, y)) = in_view(cursor.get()) {
+                        with_app(|a| a.toggle_zoom(&ui, x, y));
+                        return slint::winit_030::EventResult::PreventDefault;
+                    }
+                }
+                WindowEvent::MouseInput { state, button: MouseButton::Middle, .. } => {
+                    if *state == ElementState::Pressed {
+                        if let Some((x, y)) = in_view(cursor.get()) {
+                            middle.set(true);
+                            with_app(|a| a.pan(&ui, 0, x, y));
+                        }
+                    } else if middle.get() {
+                        middle.set(false);
+                        with_app(|a| a.pan(&ui, 2, 0.0, 0.0));
+                    }
+                }
+                _ => {}
+            }
+            if let WindowEvent::DroppedFile(p) = ev {
+                let first = dropped.borrow().is_empty();
+                dropped.borrow_mut().push(p.to_string_lossy().into_owned());
+                if first {
+                    let (w, dropped) = (w2.clone(), dropped.clone());
+                    // open after the drop returns, so Finder is not kept waiting
+                    slint::Timer::single_shot(std::time::Duration::from_millis(60), move || {
+                        let paths = std::mem::take(&mut *dropped.borrow_mut());
+                        if let Some(ui) = w.upgrade() {
+                            with_app(|a| a.drop_files(&ui, paths));
+                        }
+                    });
+                }
+            }
+            slint::winit_030::EventResult::Propagate
+        });
+    }
+
+    // development: open a window at start for screenshots (tools/shot.sh)
+    #[cfg(debug_assertions)]
+    if let Ok(which) = std::env::var("IMPRIMO_DEBUG_WINDOW") {
+        let w = ui.as_weak();
+        slint::Timer::single_shot(std::time::Duration::from_millis(1500), move || {
+            let Some(ui) = w.upgrade() else { return };
+            match which.as_str() {
+                "cover" => windows::cover(&ui),
+                "spots" => windows::spots(""),
+                "examples" => windows::examples(&ui),
+                "about" => windows::about(),
+                "settings" => ui.global::<SettingsDlg>().set_open(true),
+                "welcome" => ui.global::<WelcomeDlg>().set_open(true),
+                "hot" => ui.global::<HotDlg>().set_open(true),
+                "seps" => ui.invoke_set_seps(true),
+                "run" | "runsave" => {
+                    ui.set_run_qty(500.0);
+                    with_app(|a| {
+                        a.run_changed(&ui);
+                        if which == "runsave" {
+                            a.save(&ui);
+                        }
+                    });
+                }
+                "measure" => {
+                    with_app(|a| a.debug_measure(&ui));
+                }
+                "piece" => {
+                    with_app(|a| a.debug_piece(&ui));
+                }
+                "keys" => ui.global::<ShortcutsDlg>().set_open(true),
+                "save" => {
+                    with_app(|a| a.save(&ui));
+                }
+                w if w.starts_with("tip") => ui.set_tip_step(w[3..].parse().unwrap_or(1)),
+                // IMPRIMO_DEBUG_ALIGN="0:1,0:4": number 0 to the middle across, then up/down
+                "align" => {
+                    let spec = std::env::var("IMPRIMO_DEBUG_ALIGN").unwrap_or_default();
+                    with_app(|a| {
+                        for p in spec.split(',') {
+                            if let Some((i, h)) = p.split_once(':') {
+                                a.num_field_align(&ui, i.parse().unwrap_or(0), h.parse().unwrap_or(0));
+                            }
+                        }
+                    });
+                }
+                // IMPRIMO_DEBUG_PROJECT=/path/x.imprimo: save the current job as a project
+                "saveproject" => {
+                    if let Ok(p) = std::env::var("IMPRIMO_DEBUG_PROJECT") {
+                        with_app(|a| a.write_project(&ui, std::path::Path::new(&p)));
+                    }
+                }
+                // IMPRIMO_DEBUG_EDITS="1,rot,dup": select page 1 (0-based logical), then the ops
+                "edits" => {
+                    let spec = std::env::var("IMPRIMO_DEBUG_EDITS").unwrap_or_default();
+                    with_app(|a| {
+                        for part in spec.split(',') {
+                            match part.parse::<usize>() {
+                                Ok(i) => a.page_select(&ui, i, false, false),
+                                Err(_) if part == "append" => a.append_pdfs(&ui, vec![a.path.clone().unwrap_or_default()]),
+                                Err(_) => a.page_edit(&ui, part),
+                            }
+                        }
+                        if let Ok(p) = std::env::var("IMPRIMO_DEBUG_PROJECT") {
+                            a.write_project(&ui, std::path::Path::new(&p));
+                        }
+                    });
+                }
+                "best" => {
+                    with_app(|a| a.best_sheet(&ui));
+                }
+                "batch" => {
+                    ui.global::<BatchDlg>().set_open(true);
+                    // IMPRIMO_DEBUG_BATCH=out_dir|file1|file2…: fill and start
+                    if let Ok(spec) = std::env::var("IMPRIMO_DEBUG_BATCH") {
+                        let mut parts = spec.split('|').map(String::from);
+                        let out = parts.next().unwrap_or_default();
+                        ui.global::<BatchDlg>().set_out_dir(out.as_str().into());
+                        let files: Vec<String> = parts.collect();
+                        with_app(|a| {
+                            a.batch_add(&ui, files);
+                            a.batch_start(&ui);
+                        });
+                    }
+                }
+                "sigfold" => {
+                    let sigs: Vec<SigInfo> = [16, 16, 16, 8].iter().scan(1, |st, n| {
+                        let s = SigInfo { start: *st, pages: *n };
+                        *st += n;
+                        Some(s)
+                    }).collect();
+                    let g = ui.global::<SigFoldDlg>();
+                    g.set_sigs(slint::ModelRc::new(slint::VecModel::from(sigs)));
+                    g.set_open(true);
+                }
+                "fold" => {
+                    ui.global::<FoldDlg>().set_sheets(3);
+                    ui.global::<FoldDlg>().set_open(true);
+                }
+                w if w.starts_with("wizard") => {
+                    let g = ui.global::<WizardDlg>();
+                    g.set_step(w.trim_start_matches("wizard").parse::<i32>().unwrap_or(1) - 1);
+                    g.set_open(true);
+                }
+                "report" => windows::report(&ui),
+                "tabs" => {
+                    // switch the tabs every second (to watch the sliding pill)
+                    let w = ui.as_weak();
+                    let t = slint::Timer::default();
+                    t.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(1000), move || {
+                        if let Some(ui) = w.upgrade() {
+                            ui.set_tab((ui.get_tab() + 1) % 3);
+                        }
+                    });
+                    std::mem::forget(t);
+                }
+                _ => {}
+            }
+        });
+    }
+
+    // IMPRIMO_BENCH=1: zoom in, pan and step through sheets like a user (with IMPRIMO_TIMING)
+    if std::env::var_os("IMPRIMO_BENCH").is_some() {
+        let w = ui.as_weak();
+        let step = std::rc::Rc::new(std::cell::Cell::new(0u32));
+        let timer = slint::Timer::default();
+        timer.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(250), move || {
+            let Some(ui) = w.upgrade() else { return };
+            let i = step.get();
+            step.set(i + 1);
+            let (vw, vh) = (ui.get_view_w() as f64, ui.get_view_h() as f64);
+            with_app(|a| match i {
+                8..=17 => {
+                    eprintln!("[bench] zoom in {}", i - 7);
+                    a.zoom_by(&ui, 1.25, Some((vw * 0.4, vh * 0.4)));
+                }
+                18..=27 => {
+                    eprintln!("[bench] pan {}", i - 17);
+                    a.scroll(&ui, 40.0, 25.0, false, vw / 2.0, vh / 2.0);
+                }
+                28..=32 => {
+                    eprintln!("[bench] next sheet");
+                    a.step(&ui, 1);
+                }
+                33 => {
+                    eprintln!("[bench] fit");
+                    a.zoom_fit(&ui);
+                }
+                40 => {
+                    eprintln!("[bench] done");
+                    let _ = slint::quit_event_loop();
+                }
+                _ => {}
+            });
+        });
+        std::mem::forget(timer);
+    }
+
+    // a newer version? (at most once a day, silent otherwise)
+    {
+        let w = ui.as_weak();
+        slint::Timer::single_shot(std::time::Duration::from_secs(4), move || {
+            if let Some(ui) = w.upgrade() {
+                windows::check_updates(&ui, true);
+            }
+        });
+    }
+
+    ui.window().on_close_requested({
+        let w = ui.as_weak();
+        move || {
+            if let Some(ui) = w.upgrade() {
+                if with_app(|a| a.may_close(&ui)) == Some(false) {
+                    return slint::CloseRequestResponse::KeepWindowShown;
+                }
+                with_app(|a| {
+                    let sz = ui.window().size().to_logical(ui.window().scale_factor());
+                    a.store.set("window_w", sz.width as f64);
+                    a.store.set("window_h", sz.height as f64);
+                    a.store_settings(&ui);
+                    a.cleanup();
+                });
+            }
+            slint::CloseRequestResponse::HideWindow
+        }
+    });
+
+    ui.run()
+}
+
+/// A panel asking for one line of text.
+fn ask_text(title: &str, prompt: &str, value: &str, done: impl Fn(String) + 'static) {
+    let Some(ui) = main_ui() else { return };
+    let d = ui.global::<InputDlg>();
+    d.set_dlg_title(title.into());
+    d.set_prompt(prompt.into());
+    d.set_value(value.into());
+    let uw = ui.as_weak();
+    d.on_accept(move |v| {
+        if let Some(ui) = uw.upgrade() {
+            ui.global::<InputDlg>().set_open(false);
+        }
+        done(v.to_string());
+    });
+    let uw = ui.as_weak();
+    d.on_cancel(move || {
+        if let Some(ui) = uw.upgrade() {
+            ui.global::<InputDlg>().set_open(false);
+        }
+    });
+    d.set_open(true);
+}
+
+/// Rename, delete and reorder the user's job presets.
+fn manage_presets(ui: &AppWindow, a: &mut app::App) {
+    let d = ui.global::<PresetsDlg>();
+    let refill = |d: &PresetsDlg, a: &app::App, sel: i32| {
+        let names = preset_items(a);
+        let n = names.len() as i32;
+        d.set_items(slint::ModelRc::new(slint::VecModel::from(names)));
+        d.set_current(if n == 0 { -1 } else { sel.clamp(0, n - 1) });
+    };
+    refill(&d, a, 0);
+    let uw = ui.as_weak();
+    d.on_rename(move |r| {
+        let Some(ui) = uw.upgrade() else { return };
+        let old = with_app(|a| a.job_presets.get(r as usize).map(|p| p.name.clone())).flatten();
+        let Some(old) = old else { return };
+        let uw2 = ui.as_weak();
+        ask_text(&t("job_rename"), &t("job_save_prompt"), &old.clone(), move |name| {
+            let name = name.trim().to_string();
+            let Some(ui) = uw2.upgrade() else { return };
+            with_app(|a| {
+                if !name.is_empty() && name != old {
+                    let taken: Vec<String> = a.job_presets.iter().map(|p| p.name.clone()).collect();
+                    a.job_presets[r as usize].name = imprimo_core::presets::unique_name(&name, &taken);
+                    a.store_jobs(&ui);
+                }
+                ui.global::<PresetsDlg>().set_items(slint::ModelRc::new(slint::VecModel::from(preset_items(a))));
+            });
+        });
+    });
+    let uw = ui.as_weak();
+    d.on_delete(move |r| {
+        let Some(ui) = uw.upgrade() else { return };
+        with_app(|a| {
+            let Some(name) = a.job_presets.get(r as usize).map(|p| p.name.clone()) else { return };
+            if dialogs::ask(&i18n::tf("job_delete_q", &[("name", &name)])) {
+                a.job_presets.remove(r as usize);
+                a.store_jobs(&ui);
+                refill(&ui.global::<PresetsDlg>(), a, r);
+            }
+        });
+    });
+    let uw = ui.as_weak();
+    d.on_move(move |r, delta| {
+        let Some(ui) = uw.upgrade() else { return };
+        with_app(|a| {
+            let (r, n) = (r as usize, a.job_presets.len());
+            let to = r as i32 + delta;
+            if r < n && to >= 0 && (to as usize) < n {
+                a.job_presets.swap(r, to as usize);
+                a.store_jobs(&ui);
+                refill(&ui.global::<PresetsDlg>(), a, to);
+            }
+        });
+    });
+    d.set_open(true);
+}
+
+fn preset_items(a: &app::App) -> Vec<slint::SharedString> {
+    a.job_presets.iter().map(|p| slint::SharedString::from(p.name.as_str())).collect()
+}

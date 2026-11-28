@@ -1,0 +1,994 @@
+import { Palette } from "std-widgets.slint";
+
+// Imprimo design system: palette, text, and the controls of the app (dark theme first).
+// The controls keep the names and the API of the Slint std widgets the panel used before
+// (Button, CheckBox, ComboBox, LineEdit…), so the logic does not change.
+
+// Texts come from Rust (imprimo_core::i18n); `rev` changes when the language changes.
+export global T {
+    in property <int> rev;
+    in property <bool> decimal-comma: true;
+    pure callback tr(int, string) -> string;
+    pure callback trf(int, string, string) -> string;      // key, "name=value|name=value"
+    pure callback fmt-num(float, int, bool) -> string;      // value, decimals, decimal comma
+    pure callback parse-num(string, float) -> float;         // text, fallback
+
+    public pure function t(key: string) -> string {
+        return self.tr(self.rev, key);
+    }
+    public pure function f(key: string, params: string) -> string {
+        return self.trf(self.rev, key, params);
+    }
+    public pure function num(v: float, decimals: int) -> string {
+        return self.fmt-num(v, decimals, self.decimal-comma);
+    }
+}
+
+export global Theme {
+    // light or dark as the app shows it (Palette follows the system or the View menu choice)
+    out property <bool> dark: Palette.background.to-hsv().value < 0.5;
+    // palette: neutral grays (no tint) and one accent – Imprimo violet or blue (Settings)
+    in-out property <bool> blue: false;
+    out property <color> workspace: self.dark ? #111112 : #E6E6E8;
+    out property <color> panel: self.dark ? #1E1E20 : #F8F8F9;
+    out property <color> control: self.dark ? #2A2A2D : #FFFFFF;
+    out property <color> control-hover: self.dark ? #333337 : #F0F0F2;
+    out property <color> control-press: self.dark ? #26262A : #E6E6E9;
+    out property <color> border: self.dark ? #38383C : #DCDCE0;
+    out property <color> divider: self.dark ? #2C2C30 : #E6E6E9;
+    out property <color> text: self.dark ? #ECECEE : #1C1C1F;
+    out property <color> text-dim: self.dark ? #A6A6AB : #56565C;
+    out property <color> text-faint: self.dark ? #6E6E74 : #8C8C93;
+    // accent: buttons, links, frames; selected: background of a chosen item, its text on top
+    out property <color> accent: self.blue ? (self.dark ? #3D8BF2 : #1F6FE0) : (self.dark ? #7275F0 : #5B5EDB);
+    out property <color> accent-hover: self.blue ? (self.dark ? #529AF5 : #3480EA) : (self.dark ? #8285F4 : #6C6FE3);
+    out property <color> accent-text: #FFFFFF;
+    out property <color> selected: self.blue ? (self.dark ? #16304F : #E2EDFD) : (self.dark ? #25264F : #E8E8FC);
+    out property <color> selected-text: self.blue ? (self.dark ? #7AB3FF : #1A5FC4) : (self.dark ? #A9ABFF : #4A4CC4);
+    out property <color> ok: self.dark ? #6FCF8E : #2E9D55;
+    out property <color> warn: self.dark ? #F2B65A : #C27A00;
+    out property <color> error: self.dark ? #F07A70 : #D0392E;
+    // details
+    out property <color> track: self.dark ? #0C0C0D : #E4E4E7;
+    out property <color> track-border: self.dark ? #2A2A2D : #D8D8DC;
+    out property <color> tooltip: self.dark ? #0C0C0D : #2A2A2D;
+    out property <color> tooltip-text: #F2F3F5;
+    out property <color> shadow: self.dark ? #00000080 : #00000030;
+    // older names still used by the views
+    out property <color> hint: self.text-faint;
+    out property <color> preview-bg: self.workspace;
+    out property <color> panel-line: self.border;
+    out property <color> body-bg: self.panel;
+    // sizes
+    out property <length> h: 26px;
+    out property <length> radius: 5px;
+    out property <length> font: 12px;
+    out property <length> font-small: 11px;
+}
+
+// One tooltip for the whole window: controls report what is under the mouse, the window
+// draws it on top of everything after a short delay.
+export global Tip {
+    in-out property <string> pending;
+    in-out property <string> text;
+    in-out property <length> x;
+    in-out property <length> y;
+    in-out property <bool> right;   // x is the left edge (tools panel), not the center
+    public function hover(on: bool, t: string, x: length, y: length) {
+        self.hover-at(on, t, x, y, false);
+    }
+    public function hover-at(on: bool, t: string, x: length, y: length, right: bool) {
+        if on && t != "" {
+            self.pending = t;
+            self.x = x;
+            self.y = y;
+            self.right = right;
+        } else if self.pending == t {
+            self.pending = "";
+            self.text = "";
+        }
+    }
+}
+
+export component Icon inherits Image {
+    in property <color> tint: Theme.text-dim;
+    colorize: self.tint;
+    width: 16px;
+    height: 16px;
+}
+
+export component Hint inherits Text {
+    color: Theme.text-faint;
+    font-size: Theme.font-small;
+    wrap: word-wrap;
+    horizontal-stretch: 1;
+    min-width: 0px;
+}
+
+export component Label inherits Text {
+    color: Theme.text-dim;
+    font-size: Theme.font;
+    vertical-alignment: center;
+}
+
+export component StepHeader inherits HorizontalLayout {
+    in property <int> number;
+    in property <string> title;
+    padding-top: 12px;
+    padding-bottom: 2px;
+    spacing: 8px;
+    Rectangle {
+        width: 18px;
+        height: 18px;
+        border-radius: 9px;
+        background: Theme.accent;
+        Text {
+            text: root.number;
+            color: Theme.accent-text;
+            font-size: 10px;
+            font-weight: 700;
+        }
+    }
+    Text {
+        text: root.title;
+        color: Theme.text;
+        font-weight: 600;
+        vertical-alignment: center;
+    }
+    Rectangle {
+        horizontal-stretch: 1;
+        Rectangle {
+            height: 1px;
+            background: Theme.divider;
+        }
+    }
+}
+
+// Inspector group: title, gray summary of the values when closed, collapsible body.
+export component Section inherits VerticalLayout {
+    in property <string> title;
+    in property <string> summary;
+    in property <bool> context;
+    in property <bool> open: true;
+    callback toggled(bool);
+    Rectangle {
+        height: 32px;
+        TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.toggled(!root.open); }
+        }
+        HorizontalLayout {
+            padding-left: 14px;
+            padding-right: 12px;
+            spacing: 6px;
+            if root.context: Rectangle {
+                width: 3px;
+                border-radius: 1.5px;
+                background: Theme.accent;
+            }
+            Text {
+                text: root.title;
+                color: Theme.text;
+                font-size: 12px;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+            Text {
+                text: root.open ? "" : root.summary;
+                color: Theme.text-faint;
+                font-size: Theme.font-small;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+                min-width: 10px;
+            }
+            VerticalLayout {
+                alignment: center;
+                Icon {
+                    source: root.open ? @image-url("icons/chevron-up.svg") : @image-url("icons/chevron-down.svg");
+                    width: 14px;
+                    height: 14px;
+                    tint: Theme.text-faint;
+                }
+            }
+        }
+    }
+    Rectangle {
+        visible: root.open;
+        height: root.open ? body.preferred-height : 0px;
+        clip: true;
+        body := VerticalLayout {
+            padding-left: 14px;
+            padding-right: 14px;
+            padding-bottom: 10px;
+            spacing: 7px;
+            @children
+        }
+    }
+    Rectangle {
+        height: 1px;
+        background: Theme.divider;
+    }
+}
+
+// Label + field in one row.
+export component Row inherits HorizontalLayout {
+    in property <string> label;
+    in property <length> label-width: 96px;
+    spacing: 8px;
+    Label {
+        text: root.label;
+        width: root.label-width;
+        overflow: elide;
+    }
+    @children
+}
+
+export component Button inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> primary;
+    in property <bool> enabled: true;
+    callback clicked();
+    height: Theme.h;
+    vertical-stretch: 0;
+    min-width: lay.preferred-width;
+    border-radius: Theme.radius;
+    background: !root.enabled ? Theme.control.with-alpha(0.5)
+        : root.primary ? (ta.pressed ? Theme.accent.darker(0.1) : ta.has-hover ? Theme.accent-hover : Theme.accent)
+        : ta.pressed ? Theme.control-press : ta.has-hover ? Theme.control-hover : Theme.control;
+    border-width: root.primary ? 0px : 1px;
+    border-color: Theme.border;
+    lay := HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 7px;
+        alignment: center;
+        if root.icon.width > 0: VerticalLayout {
+            alignment: center;
+            Icon {
+                source: root.icon;
+                width: 15px;
+                height: 15px;
+                tint: !root.enabled ? Theme.text-faint : root.primary ? Theme.accent-text : Theme.text-dim;
+            }
+        }
+        Text {
+            text: root.text;
+            color: !root.enabled ? Theme.text-faint : root.primary ? Theme.accent-text : Theme.text;
+            font-size: Theme.font;
+            font-weight: root.primary ? 600 : 400;
+            vertical-alignment: center;
+        }
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Square icon button (toolbar), optionally a toggle; the tip shows under it.
+export component IconButton inherits Rectangle {
+    in property <image> icon;
+    in property <bool> checked;
+    in property <bool> enabled: true;
+    in property <string> tip;
+    callback clicked();
+    width: 28px;
+    height: 28px;
+    border-radius: Theme.radius;
+    background: root.checked ? Theme.selected : ta.has-hover && root.enabled ? Theme.control-hover : transparent;
+    Icon {
+        source: root.icon;
+        tint: !root.enabled ? Theme.text-faint : root.checked ? Theme.selected-text : Theme.text-dim;
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => {
+            Tip.hover(false, root.tip, 0, 0);
+            root.clicked();
+        }
+        changed has-hover => {
+            Tip.hover(self.has-hover, root.tip, root.absolute-position.x + root.width / 2, root.absolute-position.y + root.height + 6px);
+        }
+    }
+}
+
+// Toolbar button: icon with an optional text label and a key hint (V, H).
+export component ToolItem inherits Rectangle {
+    in property <image> icon;
+    in property <string> text;
+    in property <string> key;
+    in property <bool> show-text: true;
+    in property <bool> checked;
+    in property <bool> enabled: true;
+    in property <string> tip;
+    callback clicked();
+    height: 28px;
+    min-width: lay.preferred-width;
+    max-width: lay.preferred-width;
+    horizontal-stretch: 0;
+    // a segment of a ToolGroup: square, fills the group's height edge to edge
+    background: root.checked ? Theme.selected : ta.has-hover && root.enabled ? Theme.control-hover : Theme.workspace;
+    lay := HorizontalLayout {
+        padding-left: root.show-text ? 6px : 5px;
+        padding-right: root.show-text ? 7px : 5px;
+        spacing: 4px;
+        if root.icon.width > 0: VerticalLayout {
+            alignment: center;
+            Icon {
+                source: root.icon;
+                tint: !root.enabled ? Theme.text-faint : root.checked ? Theme.selected-text : Theme.text-dim;
+            }
+        }
+        if root.show-text || root.icon.width == 0: Text {
+            text: root.text;
+            font-size: Theme.font-small;
+            vertical-alignment: center;
+            color: !root.enabled ? Theme.text-faint : root.checked ? Theme.selected-text : Theme.text;
+        }
+        if root.show-text && root.key != "": VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: kt.preferred-width + 6px;
+                height: 14px;
+                border-radius: 3px;
+                border-width: 1px;
+                border-color: Theme.border;
+                kt := Text {
+                    text: root.key;
+                    font-size: 9px;
+                    color: Theme.text-faint;
+                }
+            }
+        }
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => {
+            Tip.hover(false, root.tip, 0, 0);
+            root.clicked();
+        }
+        changed has-hover => {
+            Tip.hover(self.has-hover, root.tip, root.absolute-position.x + root.width / 2, root.absolute-position.y + root.height + 6px);
+        }
+    }
+}
+
+// A captioned group of toolbar buttons ("Zobraziť", "Nástroj", "Kontrola").
+export component ToolGroup inherits VerticalLayout {
+    in property <string> caption;
+    in property <bool> show-caption: true;
+    spacing: 2px;
+    alignment: center;
+    if root.show-caption: HorizontalLayout {
+        padding-left: 3px;
+        Text {
+            text: root.caption;
+            font-size: 10px;
+            color: Theme.text-faint;
+        }
+    }
+    // segmented control: the segments fill the group, 1 px lines between them (the
+    // group's own colour shows through the spacing), the frame drawn on top
+    Rectangle {
+        border-radius: Theme.radius + 1px;
+        clip: true;
+        background: Theme.border;
+        HorizontalLayout {
+            padding: 0px;
+            spacing: 1px;
+            @children
+        }
+        Rectangle {
+            border-width: 1px;
+            border-color: Theme.border;
+            border-radius: Theme.radius + 1px;
+            background: transparent;
+        }
+    }
+}
+
+// A tool in the vertical tools panel: icon, tooltip to the right.
+export component ToolBoxButton inherits Rectangle {
+    in property <image> icon;
+    in property <bool> checked;
+    in property <bool> enabled: true;
+    in property <string> tip;
+    callback clicked();
+    width: 32px;
+    height: 32px;
+    border-radius: 7px;
+    background: root.checked ? Theme.selected : ta.has-hover && root.enabled ? Theme.control-hover : transparent;
+    Icon {
+        width: 18px;
+        height: 18px;
+        source: root.icon;
+        tint: !root.enabled ? Theme.text-faint : root.checked ? Theme.selected-text : Theme.text-dim;
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => {
+            Tip.hover-at(false, root.tip, 0, 0, true);
+            root.clicked();
+        }
+        changed has-hover => {
+            Tip.hover-at(self.has-hover, root.tip, root.absolute-position.x + root.width + 8px, root.absolute-position.y + 4px, true);
+        }
+    }
+}
+
+// Small text button (◀ ▶ − +).
+export component ToolBtn inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    in property <bool> checked;
+    in property <string> tip;
+    callback clicked();
+    min-width: max(26px, label.preferred-width + 14px);
+    max-width: max(26px, label.preferred-width + 14px);
+    horizontal-stretch: 0;
+    height: Theme.h;
+    border-radius: Theme.radius;
+    background: root.checked ? Theme.selected : ta.has-hover && root.enabled ? Theme.control-hover : Theme.control;
+    label := Text {
+        text: root.text;
+        font-size: Theme.font;
+        color: !root.enabled ? Theme.text-faint : root.checked ? Theme.selected-text : Theme.text;
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component CheckBox inherits Rectangle {
+    in property <string> text;
+    in-out property <bool> checked;
+    in property <bool> enabled: true;
+    callback toggled();
+    min-height: 22px;
+    lay := HorizontalLayout {
+        spacing: 8px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 15px;
+                height: 15px;
+                border-radius: 4px;
+                background: root.checked ? (root.enabled ? Theme.accent : Theme.accent.with-alpha(0.4)) : Theme.control;
+                border-width: root.checked ? 0px : 1px;
+                border-color: ta.has-hover && root.enabled ? Theme.text-faint : Theme.border;
+                if root.checked: Icon {
+                    source: @image-url("icons/check.svg");
+                    width: 11px;
+                    height: 11px;
+                    tint: Theme.accent-text;
+                }
+            }
+        }
+        Text {
+            text: root.text;
+            color: root.enabled ? Theme.text : Theme.text-faint;
+            font-size: Theme.font;
+            vertical-alignment: center;
+            wrap: word-wrap;
+            horizontal-stretch: 1;
+        }
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => {
+            root.checked = !root.checked;
+            root.toggled();
+        }
+    }
+}
+
+// On / off switch.
+export component Switch inherits Rectangle {
+    in-out property <bool> checked;
+    in property <bool> enabled: true;
+    callback toggled();
+    width: 30px;
+    height: 17px;
+    border-radius: 8.5px;
+    background: root.checked ? Theme.selected-text : Theme.control;
+    border-width: 1px;
+    border-color: root.checked ? Theme.selected-text : Theme.border;
+    Rectangle {
+        x: root.checked ? root.width - 15px : 2px;
+        y: 2px;
+        width: 13px;
+        height: 13px;
+        border-radius: 6.5px;
+        background: root.checked ? Theme.accent-text : Theme.text-dim;
+        animate x { duration: 120ms; }
+    }
+    TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => {
+            root.checked = !root.checked;
+            root.toggled();
+        }
+    }
+}
+
+// One line of text.
+export component LineEdit inherits Rectangle {
+    in-out property <string> text <=> ti.text;
+    in property <string> placeholder-text;
+    in property <bool> enabled: true;
+    in property <bool> read-only;
+    out property <bool> has-focus: ti.has-focus;
+    callback accepted(string);
+    callback edited(string);
+    height: Theme.h;
+    vertical-stretch: 0;
+    min-width: 50px;
+    horizontal-stretch: 1;
+    border-radius: Theme.radius;
+    background: root.enabled ? Theme.control : Theme.control.with-alpha(0.5);
+    border-width: 1px;
+    border-color: ti.has-focus ? Theme.accent : Theme.border;
+    public function focus-input() {
+        ti.focus();
+    }
+    if ti.text == "" && !ti.has-focus: Text {
+        x: 8px;
+        width: parent.width - 16px;
+        text: root.placeholder-text;
+        color: Theme.text-faint;
+        font-size: Theme.font;
+        overflow: elide;
+    }
+    ti := TextInput {
+        x: 8px;
+        width: parent.width - 16px;
+        color: root.enabled ? Theme.text : Theme.text-faint;
+        font-size: Theme.font;
+        vertical-alignment: center;
+        enabled: root.enabled && !root.read-only;
+        single-line: true;
+        selection-background-color: Theme.accent.with-alpha(0.45);
+        selection-foreground-color: Theme.text;
+        accepted => { root.accepted(self.text); }
+        edited => { root.edited(self.text); }
+    }
+}
+
+// A decimal number with a unit (mm, pt, %) – decimal comma in Slovak.
+export component NumField inherits Rectangle {
+    in-out property <float> value;
+    in property <float> minimum: 0;
+    in property <float> maximum: 2000;
+    in property <float> step: 0.5;
+    in property <int> decimals: 1;
+    in property <string> suffix: " mm";
+    in property <bool> enabled: true;
+    callback edited(float);
+    height: Theme.h;
+    vertical-stretch: 0;
+    min-width: 64px;
+    horizontal-stretch: 1;
+    border-radius: Theme.radius;
+    background: root.enabled ? Theme.control : Theme.control.with-alpha(0.5);
+    border-width: 1px;
+    border-color: ti.has-focus ? Theme.accent : Theme.border;
+
+    function show() {
+        ti.text = T.num(root.value, root.decimals) + root.suffix;
+    }
+    function set(v: float) {
+        let c = clamp(v, root.minimum, root.maximum);
+        if c != root.value {
+            root.value = c;
+            root.edited(c);
+        }
+        root.show();
+    }
+    changed value => { root.show(); }
+    changed rev => { root.show(); }
+    property <int> rev: T.rev;
+    init => { root.show(); }
+
+    ti := TextInput {
+        x: 8px;
+        width: parent.width - 30px;
+        color: root.enabled ? Theme.text : Theme.text-faint;
+        font-size: Theme.font;
+        vertical-alignment: center;
+        enabled: root.enabled;
+        single-line: true;
+        selection-background-color: Theme.accent.with-alpha(0.45);
+        selection-foreground-color: Theme.text;
+        accepted => { root.set(T.parse-num(self.text, root.value)); }
+        changed has-focus => {
+            if !self.has-focus {
+                root.set(T.parse-num(self.text, root.value));
+            }
+        }
+    }
+    VerticalLayout {
+        x: parent.width - 20px;
+        width: 18px;
+        padding-top: 2px;
+        padding-bottom: 2px;
+        Rectangle {
+            border-radius: 3px;
+            background: up.has-hover && root.enabled ? Theme.control-hover : transparent;
+            Icon {
+                source: @image-url("icons/chevron-up.svg");
+                width: 11px;
+                height: 11px;
+                tint: root.enabled ? Theme.text-dim : Theme.text-faint;
+            }
+            up := TouchArea {
+                enabled: root.enabled;
+                clicked => { root.set(root.value + root.step); }
+            }
+        }
+        Rectangle {
+            border-radius: 3px;
+            background: down.has-hover && root.enabled ? Theme.control-hover : transparent;
+            Icon {
+                source: @image-url("icons/chevron-down.svg");
+                width: 11px;
+                height: 11px;
+                tint: root.enabled ? Theme.text-dim : Theme.text-faint;
+            }
+            down := TouchArea {
+                enabled: root.enabled;
+                clicked => { root.set(root.value - root.step); }
+            }
+        }
+    }
+}
+
+// Whole number field (pieces across / down).
+export component IntField inherits NumField {
+    decimals: 0;
+    step: 1;
+    suffix: "";
+    minimum: 1;
+    maximum: 99;
+    min-width: 60px;
+}
+
+// Drop-down list with a popup.
+export component ComboBox inherits Rectangle {
+    in property <[string]> model;
+    in-out property <int> current-index;
+    in property <bool> enabled: true;
+    out property <string> current-value: root.model[root.current-index];
+    callback selected(string);
+    height: Theme.h;
+    vertical-stretch: 0;
+    min-width: 80px;
+    horizontal-stretch: 1;
+    border-radius: Theme.radius;
+    background: !root.enabled ? Theme.control.with-alpha(0.5) : ta.has-hover ? Theme.control-hover : Theme.control;
+    border-width: 1px;
+    border-color: Theme.border;
+    Text {
+        x: 9px;
+        width: parent.width - 32px;
+        text: root.current-value;
+        color: root.enabled ? Theme.text : Theme.text-faint;
+        font-size: Theme.font;
+        overflow: elide;
+        vertical-alignment: center;
+    }
+    Icon {
+        x: parent.width - 22px;
+        source: @image-url("icons/chevron-down.svg");
+        width: 13px;
+        height: 13px;
+        tint: Theme.text-dim;
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { popup.show(); }
+    }
+    popup := PopupWindow {
+        // wide enough for long names (presets, ICC profiles); a wider list grows to the left,
+        // so it stays inside the window in the right panel
+        x: min(0px, root.width - max(root.width, 380px));
+        y: root.height + 3px;
+        width: max(root.width, 380px);
+        height: min(root.model.length * 26px + 8px, 420px);
+        Rectangle {
+            background: Theme.panel;
+            border-radius: 6px;
+            border-width: 1px;
+            border-color: Theme.border;
+            drop-shadow-blur: 12px;
+            drop-shadow-color: Theme.shadow;
+            drop-shadow-offset-y: 4px;
+            Flickable {
+                x: 4px;
+                y: 4px;
+                width: parent.width - 8px;
+                height: parent.height - 8px;
+                content-height: root.model.length * 26px;
+                for item[i] in root.model: Rectangle {
+                    y: i * 26px;
+                    height: 26px;
+                    border-radius: 4px;
+                    background: ita.has-hover ? Theme.selected : i == root.current-index ? Theme.control : transparent;
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        spacing: 6px;
+                        // a check only at the chosen item (the space stays, so the names line up)
+                        Rectangle {
+                            width: 12px;
+                            if i == root.current-index: Icon {
+                                source: @image-url("icons/check.svg");
+                                width: 12px;
+                                height: 12px;
+                                tint: Theme.accent;
+                            }
+                        }
+                        Text {
+                            text: item;
+                            color: Theme.text;
+                            font-size: Theme.font;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+                    ita := TouchArea {
+                        clicked => {
+                            root.current-index = i;
+                            root.selected(item);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export struct SegItem {
+    icon: image,
+    label: string,  // short name under the icon
+    tip: string,    // the full name (tooltip)
+    value: int,     // what `current` holds when this tile is chosen
+}
+
+// The imposition modes: tiles of one size with an icon and a short name (up to two lines),
+// `columns` per row, a shorter last row centered; one selected.
+export component Segmented inherits Rectangle {
+    in property <[SegItem]> items;
+    in-out property <int> current;
+    in property <int> columns: 4;
+    callback selected(int);
+    property <length> gap: 4px;
+    property <length> tile-h: 52px;
+    property <int> rows: (root.items.length + root.columns - 1) / root.columns;
+    property <length> cell: (self.width - (root.columns - 1) * root.gap) / root.columns;
+    height: root.rows * root.tile-h + (root.rows - 1) * root.gap;
+    for it[i] in root.items: Rectangle {
+        property <int> r: floor(i / root.columns);
+        property <int> c: mod(i, root.columns);
+        x: self.c * (root.cell + root.gap);
+        y: self.r * (root.tile-h + root.gap);
+        width: root.cell;
+        height: root.tile-h;
+        border-radius: Theme.radius;
+        background: it.value == root.current ? Theme.selected : sta.has-hover ? Theme.control-hover : Theme.control;
+        border-width: 1px;
+        border-color: it.value == root.current ? Theme.accent.with-alpha(0.7) : Theme.border;
+        // icon and name as one block, centred in the tile
+        VerticalLayout {
+            alignment: center;
+            spacing: 4px;
+            padding-left: 3px;
+            padding-right: 3px;
+            HorizontalLayout {
+                alignment: center;
+                Icon {
+                    source: it.icon;
+                    width: 18px;
+                    height: 18px;
+                    tint: it.value == root.current ? Theme.selected-text : Theme.text-dim;
+                }
+            }
+            Text {
+                text: it.label;
+                font-size: 11px;
+                color: it.value == root.current ? Theme.selected-text : Theme.text-dim;
+                font-weight: it.value == root.current ? 600 : 400;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+        }
+        sta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => {
+                root.current = it.value;
+                root.selected(it.value);
+            }
+            changed has-hover => {
+                Tip.hover(self.has-hover, it.tip, root.absolute-position.x + parent.x + parent.width / 2, root.absolute-position.y + parent.y + parent.height + 6px);
+            }
+        }
+    }
+}
+
+// Underlined tabs.
+export component Tabs inherits HorizontalLayout {
+    in property <[string]> labels;
+    in-out property <int> current;
+    callback selected(int);
+    spacing: 18px;
+    padding-left: 14px;
+    height: 36px;
+    alignment: start;
+    for l[i] in root.labels: Rectangle {
+        width: tt.preferred-width;
+        tt := Text {
+            text: l;
+            color: i == root.current ? Theme.text : Theme.text-dim;
+            font-size: Theme.font;
+            font-weight: i == root.current ? 600 : 400;
+        }
+        Rectangle {
+            y: parent.height - 2px;
+            height: 2px;
+            background: i == root.current ? Theme.accent : transparent;
+        }
+        TouchArea {
+            mouse-cursor: pointer;
+            clicked => {
+                root.current = i;
+                root.selected(i);
+            }
+        }
+    }
+}
+
+// Vertical scroll area with a thin scrollbar.
+export component ScrollView inherits Rectangle {
+    clip: true;
+    preferred-height: col.preferred-height;
+    fl := Flickable {
+        viewport-width: self.width;
+        content-height: col.preferred-height;
+        col := VerticalLayout {
+            x: 0;
+            y: 0;
+            width: fl.width;
+            height: self.preferred-height;
+            @children
+        }
+    }
+    if fl.viewport-height > fl.height: Rectangle {
+        x: parent.width - 6px;
+        width: 4px;
+        border-radius: 2px;
+        background: Theme.text-faint.with-alpha(0.5);
+        height: max(24px, fl.height * fl.height / fl.viewport-height);
+        y: (fl.height - self.height) * (-fl.viewport-y / max(1px, fl.viewport-height - fl.height));
+    }
+}
+
+export struct CheckItem {
+    level: string,   // ok | warn | error | info
+    text: string,
+}
+
+// Preflight rows with a colored icon.
+// A preflight issue in the status bar popup: page = first logical page index, -1 = none.
+export struct IssueItem {
+    level: string,
+    text: string,
+    page: int,
+}
+
+export component CheckList inherits VerticalLayout {
+    in property <[CheckItem]> items;
+    spacing: 5px;
+    for it in root.items: HorizontalLayout {
+        spacing: 7px;
+        VerticalLayout {
+            alignment: start;
+            padding-top: 1px;
+            Icon {
+                source: it.level == "ok" ? @image-url("icons/circle-check.svg") : it.level == "warn" ? @image-url("icons/triangle-alert.svg") : it.level == "error" ? @image-url("icons/circle-x.svg") : @image-url("icons/info.svg");
+                tint: it.level == "ok" ? Theme.ok : it.level == "warn" ? Theme.warn : it.level == "error" ? Theme.error : Theme.text-faint;
+                width: 14px;
+                height: 14px;
+            }
+        }
+        Text {
+            text: it.text;
+            color: Theme.text;
+            wrap: word-wrap;
+            horizontal-stretch: 1;
+            font-size: Theme.font;
+            min-width: 0px;
+        }
+    }
+}
+
+// A list to pick one item from (job presets).
+export component ListBox inherits Rectangle {
+    in property <[string]> items;
+    in-out property <int> current: -1;
+    callback activated(int);
+    border-radius: Theme.radius;
+    background: Theme.workspace;
+    border-width: 1px;
+    border-color: Theme.border;
+    clip: true;
+    Flickable {
+        x: 3px;
+        y: 3px;
+        width: parent.width - 6px;
+        height: parent.height - 6px;
+        content-height: root.items.length * 28px;
+        for it[i] in root.items: Rectangle {
+            y: i * 28px;
+            height: 28px;
+            border-radius: 4px;
+            background: i == root.current ? Theme.selected : lta.has-hover ? Theme.control-hover : transparent;
+            Text {
+                x: 10px;
+                width: parent.width - 20px;
+                text: it;
+                color: Theme.text;
+                font-size: Theme.font;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            lta := TouchArea {
+                clicked => { root.current = i; }
+                double-clicked => {
+                    root.current = i;
+                    root.activated(i);
+                }
+            }
+        }
+    }
+}
+
+// Several lines of text (license, problem report); read-only or editable.
+export component TextArea inherits Rectangle {
+    in-out property <string> text <=> ti.text;
+    in property <bool> read-only;
+    in property <length> font-size: Theme.font;
+    border-radius: Theme.radius;
+    background: Theme.workspace;
+    border-width: 1px;
+    border-color: ti.has-focus ? Theme.accent : Theme.border;
+    clip: true;
+    fl := Flickable {
+        x: 10px;
+        y: 8px;
+        width: parent.width - 20px;
+        height: parent.height - 16px;
+        content-height: max(ti.preferred-height, self.height);
+        ti := TextInput {
+            width: fl.width;
+            height: max(self.preferred-height, fl.height);
+            single-line: false;
+            wrap: word-wrap;
+            read-only: root.read-only;
+            color: Theme.text;
+            font-size: root.font-size;
+            selection-background-color: Theme.accent.with-alpha(0.45);
+            selection-foreground-color: Theme.text;
+        }
+    }
+}

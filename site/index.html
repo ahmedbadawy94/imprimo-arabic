@@ -1,0 +1,750 @@
+<!doctype html>
+<html lang="sk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Imprimo – vyraďovanie PDF na tlač</title>
+<link rel="icon" href="img/icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@112,600;112,800&family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root {
+  --bg: #0b0b0c;
+  --panel: #151517;
+  --panel-2: #1c1c1f;
+  --line: #2a2a2e;
+  --text: #ececee;
+  --dim: #a6a6ab;
+  --faint: #6e6e74;
+  --accent: #7275f0;
+  --accent-soft: #25264f;
+  --accent-text: #a9abff;
+  --c: #00a3d9;
+  --m: #e0187a;
+  --y: #f2c200;
+  --violet: linear-gradient(160deg, #c9bbfa 0%, #7c7ff2 100%);
+  --display: "Archivo", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, monospace;
+  /* names used by the glossary drawings */
+  --sheet: #1c1c1f;
+  --ink: #ececee;
+  --muted: #a6a6ab;
+  --rule: #2a2a2e;
+  --paper: #0b0b0c;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+html { scroll-behavior: smooth; }
+body {
+  background: var(--bg);
+  color: var(--text);
+  font: 16px/1.6 "IBM Plex Sans", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+a { color: inherit; }
+/* language: only the chosen one is shown */
+html[lang="sk"] [lang="en"]:not(html), html[lang="en"] [lang="sk"]:not(html) { display: none !important; }
+.wrap { max-width: 1180px; margin: 0 auto; padding: 0 clamp(16px, 4vw, 40px); }
+section { scroll-margin-top: 70px; }
+
+/* top bar */
+.nav {
+  position: sticky; top: 0; z-index: 10;
+  display: flex; align-items: center; gap: 28px;
+  padding: 12px clamp(16px, 4vw, 48px);
+  background: rgba(11, 11, 12, 0.78);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border-bottom: 1px solid #1c1c1f;
+}
+.brand { display: flex; align-items: center; gap: 10px; text-decoration: none; font-weight: 600; font-size: 17px; }
+.brand img { width: 32px; height: 32px; }
+.nav .links { display: flex; gap: 22px; font-size: 14px; color: var(--dim); }
+.nav .links a { text-decoration: none; }
+.nav .links a:hover { color: var(--text); }
+.nav .sp { flex: 1; }
+.langsw { display: flex; border: 1px solid var(--line); border-radius: 999px; overflow: hidden; font: 500 12px/1 var(--mono); }
+.langsw button { background: none; border: 0; color: var(--dim); padding: 7px 11px; cursor: pointer; font: inherit; }
+.langsw button[aria-pressed="true"] { background: var(--text); color: var(--bg); }
+.btn {
+  display: inline-flex; align-items: center; gap: 8px;
+  border-radius: 999px; padding: 10px 18px; font-weight: 600; font-size: 14px;
+  text-decoration: none; border: 1px solid var(--line); color: var(--text); background: transparent;
+}
+.btn:hover { border-color: #3a3a3f; }
+.btn svg { width: 17px; height: 17px; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.btn.primary:hover { background: #8285f4; }
+.btn small { font: 400 12px var(--mono); opacity: .75; }
+
+/* hero */
+.hero { text-align: center; padding: clamp(48px, 8vw, 96px) 16px 28px; }
+.pill { display: inline-block; font-size: 13px; color: var(--accent-text); background: var(--accent-soft); border-radius: 999px; padding: 4px 12px; margin-bottom: 22px; }
+h1, h2 { font-family: var(--display); font-stretch: 112%; letter-spacing: -0.02em; }
+h1 {
+  font-weight: 800; font-size: clamp(36px, 6.2vw, 76px); line-height: 1.02;
+  margin: 0 auto 20px; max-width: 14ch;
+}
+.grad { background: var(--violet); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.lead { color: var(--dim); font-size: clamp(16px, 1.6vw, 19px); max-width: 640px; margin: 0 auto 30px; }
+.cta { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
+.meta { margin-top: 14px; font-size: 13px; color: var(--faint); }
+
+/* the stage: a slide carousel, the tab bar lies on its bottom edge */
+.stage-wrap { position: relative; padding: 36px clamp(8px, 2.5vw, 40px) 40px; }
+.stage {
+  position: relative; overflow: hidden;
+  background: #000; border-radius: 34px; border: 1px solid #1c1c1f;
+  height: clamp(320px, 52vw, 720px);
+}
+.track { position: absolute; inset: 0; }
+.slide {
+  position: absolute; top: 4%; bottom: 9%;
+  width: 64%; left: 18%;
+  border-radius: 26px; overflow: hidden;
+  transition: transform .7s cubic-bezier(.2, .7, .2, 1), opacity .7s, filter .7s;
+  cursor: pointer;
+  display: flex; align-items: center; justify-content: center;
+}
+/* the window screenshots keep their own rounded corners (transparent PNG): no CSS
+   rounding, the shadow follows the window's shape */
+.slide img {
+  width: 90%; height: auto; max-height: 92%; object-fit: contain;
+  filter: drop-shadow(0 24px 40px rgba(0, 0, 0, .45)) drop-shadow(0 2px 6px rgba(0, 0, 0, .3));
+}
+.slide.prev, .slide.next { opacity: .55; filter: saturate(.7) brightness(.65); }
+.slide.far { opacity: 0; pointer-events: none; }
+.bg-violet { background: var(--violet); }
+.bg-c { background: var(--c); }
+.bg-m { background: var(--m); }
+.bg-y { background: var(--y); }
+.bg-paper { background: #ece9e2; }
+.tabs {
+  position: relative; z-index: 6;
+  width: max-content; max-width: calc(100% - 24px);
+  margin: -34px auto 0;
+  display: flex; gap: 4px; padding: 7px;
+  background: #121214; border: 1px solid #2a2a2e;
+  border-radius: 22px;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, .5);
+}
+.tab {
+  position: relative; overflow: hidden; isolation: isolate;
+  display: flex; align-items: center; gap: 9px;
+  padding: 11px 18px; border-radius: 15px; border: 0;
+  background: transparent; color: var(--dim);
+  font: 500 15px "IBM Plex Sans", sans-serif; cursor: pointer; white-space: nowrap;
+}
+.tab svg { width: 20px; height: 20px; flex: none; }
+.tab:hover { color: var(--text); }
+.tab.on { color: var(--tab-ink, #fff); }
+.tab.on::before { content: ""; position: absolute; inset: 0; border-radius: inherit; background: var(--tab-bg); z-index: -1; }
+.tab .bar { position: absolute; left: 0; bottom: 0; height: 3px; width: 0; background: rgba(255, 255, 255, .55); }
+.tab.on .bar { animation: fill var(--dur) linear forwards; }
+.tabs.paused .tab.on .bar { animation-play-state: paused; }
+@keyframes fill { to { width: 100%; } }
+.pause {
+  position: absolute; right: 18px; top: 18px; z-index: 6;
+  width: 40px; height: 40px; border-radius: 50%;
+  background: rgba(20, 20, 22, .8); border: 1px solid #2a2a2e; color: #fff; cursor: pointer;
+  display: grid; place-items: center;
+}
+.pause svg { width: 16px; height: 16px; }
+.caption { text-align: center; margin-top: 22px; min-height: 64px; padding: 0 16px; }
+.caption h3 { font: 600 20px "IBM Plex Sans", sans-serif; margin: 0 0 4px; }
+.caption p { color: var(--dim); margin: 0 auto; max-width: 620px; }
+
+/* numbers */
+.stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); margin-top: 48px; }
+.stat { padding: 26px 20px; border-left: 1px solid var(--line); }
+.stat:first-child { border-left: 0; }
+.stat b { display: block; font: 800 clamp(30px, 4vw, 44px)/1 var(--display); font-stretch: 112%; }
+.stat span { color: var(--dim); font-size: 14px; }
+.stat:nth-child(1) b { color: var(--c); }
+.stat:nth-child(2) b { color: var(--m); }
+.stat:nth-child(3) b { color: var(--y); }
+
+/* section heads */
+.sec { padding: clamp(64px, 9vw, 120px) 0 0; }
+.eyebrow { font: 500 12px/1 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--accent-text); margin-bottom: 14px; }
+h2 { font-weight: 800; font-size: clamp(30px, 4.2vw, 50px); line-height: 1.05; margin: 0 0 14px; max-width: 20ch; }
+.intro { color: var(--dim); font-size: 18px; max-width: 640px; margin: 0; }
+
+/* what's new: bento */
+.bento { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 14px; margin-top: 40px; }
+.card {
+  background: var(--panel); border: 1px solid #222226; border-radius: 22px;
+  padding: 24px; position: relative; overflow: hidden;
+}
+.card h3 { font: 600 19px/1.3 "IBM Plex Sans", sans-serif; margin: 12px 0 6px; }
+.card p { color: var(--dim); font-size: 15px; margin: 0; }
+.card .ic { width: 40px; height: 40px; border-radius: 11px; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent-text); }
+.card .ic svg { width: 21px; height: 21px; }
+.card.big { grid-column: span 3; display: flex; flex-direction: column; }
+.card.big .shot { margin: 22px -24px -24px; flex: 1; display: flex; align-items: flex-end; justify-content: center; padding: 0 24px; min-height: 220px; }
+.card.big .shot img { width: 100%; max-width: 460px; border-radius: 12px 12px 0 0; box-shadow: 0 -10px 40px rgba(0, 0, 0, .4); display: block; }
+.card.m { grid-column: span 2; }
+.card .tag { position: absolute; top: 22px; right: 22px; font: 500 11px var(--mono); color: var(--faint); }
+.big.c-m { background: linear-gradient(180deg, #1d1219 0%, var(--panel) 60%); }
+.big.c-v { background: linear-gradient(180deg, #17172b 0%, var(--panel) 60%); }
+.ic.c { background: #062a38; color: #5fd0f5; }
+.ic.m { background: #3a0c23; color: #ff7ab8; }
+.ic.y { background: #3a2f05; color: #f7d55b; }
+
+/* features */
+.feat { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; margin-top: 40px; border-top: 1px solid var(--line); }
+.f { padding: 28px 28px 28px 0; border-bottom: 1px solid var(--line); }
+.f:not(:nth-child(3n+1)) { padding-left: 28px; border-left: 1px solid var(--line); }
+.f .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; margin-right: 10px; vertical-align: 1px; }
+.f h3 { font: 600 18px/1.3 "IBM Plex Sans", sans-serif; margin: 0 0 6px; }
+.f p { color: var(--dim); font-size: 15px; margin: 0; }
+.f .ex { font: 500 12px var(--mono); color: var(--faint); margin-top: 10px; }
+
+/* for whom */
+.who { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin-top: 40px; }
+.who .card ul { margin: 12px 0 0; padding-left: 18px; color: var(--dim); font-size: 15px; }
+.lessons { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-top: 18px; }
+.lesson { display: flex; gap: 10px; align-items: baseline; background: var(--panel); border: 1px solid #222226; border-radius: 12px; padding: 10px 12px; font-size: 14px; }
+.lesson b { font: 600 12px var(--mono); color: var(--accent-text); }
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 40px; margin-top: 64px; align-items: start; }
+.split h3 { font: 700 24px/1.2 var(--display); font-stretch: 112%; margin: 0 0 8px; }
+.split p { color: var(--dim); margin: 0 0 14px; }
+.textlink { color: var(--accent-text); text-decoration: none; font-weight: 500; }
+.textlink:hover { text-decoration: underline; }
+
+/* glossary (drawings from the 0.8 site) */
+.terms { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 40px; margin-top: 36px; border-top: 1px solid var(--rule); }
+.term { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 20px; padding: 24px 0; border-bottom: 1px solid var(--rule); scroll-margin-top: 90px; }
+.term h3 { font: 700 19px/1.25 var(--display); font-stretch: 112%; margin: 0; }
+.term p { color: var(--muted); font-size: 15.5px; margin: 6px 0 0; }
+.term .textlink { display: inline-block; margin-top: 8px; font-size: 15px; }
+.term:target h3 { color: var(--accent-text); }
+.g { width: 72px; height: 56px; color: var(--ink); margin-top: 2px; }
+.g * { vector-effect: non-scaling-stroke; }
+.g-sheet, .g-paper { fill: var(--sheet); stroke: currentColor; stroke-width: 1.2; }
+.g-line { fill: none; stroke: currentColor; stroke-width: 1.2; }
+.g-trim { fill: none; stroke: currentColor; stroke-width: 1.2; stroke-dasharray: 3 2; }
+.g-crease { fill: none; stroke: var(--m); stroke-width: 2; stroke-dasharray: 4 2.5; }
+.g-staple { fill: none; stroke: var(--muted); stroke-width: 3; stroke-linecap: round; }
+.g-fill-c { fill: var(--c); }
+.g-fill-m { fill: var(--m); }
+.g-fill-y { fill: var(--y); stroke: currentColor; stroke-width: 1.2; }
+.g-fill-k { fill: var(--ink); }
+.g-fill-c, .g-fill-m { stroke: none; }
+path.g-fill-c { stroke: currentColor; stroke-width: 1.2; }
+.g-reg-c, .g-reg-m { fill: none; stroke-width: 1.2; opacity: .9; }
+.g-reg-c { stroke: var(--c); }
+.g-reg-m { stroke: var(--m); }
+.g-num { font: 600 11px/1 var(--mono); fill: currentColor; text-anchor: middle; }
+.g-badge { font: 600 9px/1 var(--mono); fill: var(--paper); text-anchor: middle; }
+
+/* download */
+.dl { margin-top: clamp(64px, 9vw, 120px); background: var(--panel); border: 1px solid #222226; border-radius: 34px; padding: clamp(32px, 5vw, 64px); text-align: center; position: relative; overflow: hidden; }
+.dl::before { content: ""; position: absolute; inset: -40% -10% auto; height: 70%; background: radial-gradient(closest-side, rgba(114, 117, 240, .28), transparent); pointer-events: none; }
+.dl img.app { width: 96px; height: 96px; position: relative; }
+.dl h2 { margin: 18px auto 10px; }
+.dl .intro { margin: 0 auto 28px; }
+.plat { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; max-width: 760px; margin: 0 auto; position: relative; }
+.plat a { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 18px; border-radius: 18px; border: 1px solid var(--line); background: var(--bg); text-decoration: none; }
+.plat a:hover { border-color: var(--accent); }
+.plat a.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.plat svg { width: 26px; height: 26px; }
+.plat b { font-size: 16px; }
+.plat small { font: 400 12px var(--mono); opacity: .75; }
+.dl .note { color: var(--faint); font-size: 13px; margin-top: 18px; position: relative; }
+.dl .disclaimer { color: var(--faint); font-size: 12.5px; line-height: 1.5; max-width: 640px; margin: 14px auto 0; position: relative; }
+
+/* support + footer */
+.support { display: flex; gap: 24px; align-items: center; justify-content: space-between; flex-wrap: wrap; margin-top: 28px; padding: 26px 30px; border-radius: 22px; border: 1px solid #222226; }
+.support p { margin: 0; color: var(--dim); max-width: 640px; }
+footer { margin-top: 64px; padding: 34px 0 48px; border-top: 1px solid var(--line); color: var(--faint); font-size: 14px; }
+footer .row { display: flex; gap: 18px; align-items: center; flex-wrap: wrap; }
+footer img { width: 26px; height: 26px; }
+footer a { color: var(--dim); text-decoration: none; }
+footer a:hover { color: var(--text); }
+
+@media (max-width: 900px) {
+  .bento { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .card.big, .card.m { grid-column: span 2; }
+  .feat, .who { grid-template-columns: minmax(0, 1fr); }
+  .f, .f:not(:nth-child(3n+1)) { padding: 22px 0; border-left: 0; }
+  .lessons { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .split, .terms { grid-template-columns: minmax(0, 1fr); }
+  .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .stat:nth-child(3) { border-left: 0; }
+  .stat:nth-child(n+3) { border-top: 1px solid var(--line); }
+}
+@media (max-width: 760px) {
+  .nav .links { display: none; }
+  .slide { width: 84%; left: 8%; }
+  .tab span { display: none; }
+  .tab { padding: 11px 14px; }
+  .plat { grid-template-columns: minmax(0, 1fr); }
+}
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  .slide { transition: none; }
+  .tab.on .bar { animation: none; width: 100%; }
+}
+</style>
+</head>
+<body>
+
+<header class="nav">
+  <a class="brand" href="#"><img src="img/icon.png" alt="">Imprimo</a>
+  <nav class="links">
+    <a href="#novinky"><span lang="sk">Novinky</span><span lang="en">What's new</span></a>
+    <a href="#funkcie"><span lang="sk">Funkcie</span><span lang="en">Features</span></a>
+    <a href="#pre-koho"><span lang="sk">Pre koho</span><span lang="en">Who it's for</span></a>
+    <a href="#slovnik"><span lang="sk">Slovníček</span><span lang="en">Glossary</span></a>
+  </nav>
+  <span class="sp"></span>
+  <div class="langsw" role="group" aria-label="Jazyk / Language">
+    <button type="button" data-lang="sk" aria-pressed="true">SK</button>
+    <button type="button" data-lang="en" aria-pressed="false">EN</button>
+  </div>
+  <a class="btn primary" href="#stiahnut"><span lang="sk">Stiahnuť</span><span lang="en">Download</span></a>
+</header>
+
+<section class="hero">
+  <span class="pill"><span lang="sk">Nové · Imprimo 0.9 beta</span><span lang="en">New · Imprimo 0.9 beta</span></span>
+  <h1><span lang="sk">Vyraďovanie PDF <span class="grad">pre tlač</span></span><span lang="en">PDF imposition <span class="grad">for print</span></span></h1>
+  <p class="lead"><span lang="sk">Vizitky, brožúry, vstupenky aj plagáty – rozmiestnené na tlačový hárok, skontrolované a pripravené ako PDF/X. Pre študentov aj tlačiarne.</span><span lang="en">Business cards, booklets, tickets and posters – laid out on the press sheet, checked and ready as PDF/X. For students and print shops alike.</span></p>
+  <div class="cta">
+    <a class="btn primary" href="#stiahnut"><span lang="sk">Stiahnuť pre macOS</span><span lang="en">Download for macOS</span></a>
+    <a class="btn" href="#stiahnut">Windows</a>
+    <a class="btn" href="#stiahnut">Linux</a>
+  </div>
+  <div class="meta"><span lang="sk">Zadarmo · otvorený kód (GPL) · slovensky a anglicky</span><span lang="en">Free · open source (GPL) · Slovak and English</span></div>
+</section>
+
+<section class="stage-wrap" aria-label="Ukážky / Tour">
+  <div class="stage" id="stage">
+    <div class="track" id="track"></div>
+    <button class="pause" id="pause" type="button"></button>
+  </div>
+  <div class="tabs" id="tabs" role="tablist"></div>
+  <div class="caption" id="caption" aria-live="polite"></div>
+</section>
+
+<div class="wrap">
+  <div class="stats">
+    <div class="stat"><b>24</b><span lang="sk">vizitiek 90 × 50 na hárok SRA3</span><span lang="en">business cards 90 × 50 per SRA3 sheet</span></div>
+    <div class="stat"><b>7</b><span lang="sk">režimov vyraďovania</span><span lang="en">imposition modes</span></div>
+    <div class="stat"><b>12</b><span lang="sk">lekcií so vzorovými PDF</span><span lang="en">lessons with sample PDFs</span></div>
+    <div class="stat"><b>0 €</b><span lang="sk">slobodný softvér, GPL-3.0</span><span lang="en">free software, GPL-3.0</span></div>
+  </div>
+
+  <!-- what's new -->
+  <section class="sec" id="novinky">
+    <div class="eyebrow"><span lang="sk">Novinky vo verzii 0.9</span><span lang="en">New in 0.9</span></div>
+    <h2><span lang="sk">Kontrola pred tlačou, ako ju robia tlačiarne</span><span lang="en">Pre-press checks the way print shops do them</span></h2>
+    <p class="intro"><span lang="sk">Nové Imprimo je prepísané od základu – rýchlejšie, v jednom súbore a s nástrojmi, ktoré doteraz mali len drahé programy.</span><span lang="en">The new Imprimo is rebuilt from the ground up – faster, a single app, with tools that used to be in expensive software only.</span></p>
+    <div class="bento">
+      <article class="card big c-m">
+        <div class="ic m"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 2 10 5-10 5L2 7z"/><path d="m2 17 10 5 10-5"/><path d="m2 12 10 5 10-5"/></svg></div>
+        <h3><span lang="sk">Separácie a nános farby</span><span lang="en">Separations and ink coverage</span></h3>
+        <p><span lang="sk">Každá platňa CMYK aj priama farba zvlášť, pokrytie hárku a miesta, kde je nános nad limitom papiera.</span><span lang="en">Every CMYK plate and spot colour on its own, sheet coverage and the places where the ink goes over the paper's limit.</span></p>
+        <div class="shot"><img lang="sk" src="img/sk/c-seps.webp" alt="" loading="lazy"><img lang="en" src="img/en/c-seps.webp" alt="" loading="lazy"></div>
+      </article>
+      <article class="card big c-v">
+        <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3v4a1 1 0 0 0 1 1h4"/><path d="M17 21H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7l5 5v11a2 2 0 0 1-2 2z"/><path d="m9 15 2 2 4-4"/></svg></div>
+        <h3><span lang="sk">Súhrn pred uložením a náklad</span><span lang="en">Save summary and print run</span></h3>
+        <p><span lang="sk">Aké súbory vzniknú, koľko hárkov pripraviť aj s makulatúrou a či PDF prešlo kontrolou – ešte pred uložením.</span><span lang="en">Which files come out, how many sheets to prepare including waste, and whether the PDF passed the checks – before saving.</span></p>
+        <div class="shot"><img lang="sk" src="img/sk/c-save.webp" alt="" loading="lazy"><img lang="en" src="img/en/c-save.webp" alt="" loading="lazy"></div>
+      </article>
+      <article class="card m">
+        <div class="ic c"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.3 15.3a2.4 2.4 0 0 1 0 3.4l-2.6 2.6a2.4 2.4 0 0 1-3.4 0L2.7 8.7a2.4 2.4 0 0 1 0-3.4l2.6-2.6a2.4 2.4 0 0 1 3.4 0z"/><path d="m14.5 12.5 2-2"/><path d="m11.5 9.5 2-2"/><path d="m8.5 6.5 2-2"/><path d="m17.5 15.5 2-2"/></svg></div>
+        <h3><span lang="sk">Nástroje ako v profi programoch</span><span lang="en">Tools you know from pro apps</span></h3>
+        <p><span lang="sk">Výber, Ruka, Meranie s prichytením ku kusom a Lupa – v paneli vľavo a so skratkami V, H, M, Z, ako ich poznáš z grafických programov.</span><span lang="en">Select, Hand, Measure that snaps to the pieces, and Zoom – in a panel on the left, with the V, H, M, Z keys you know from design software.</span></p>
+      </article>
+      <article class="card m">
+        <div class="ic y"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 9a3 3 0 0 1 0 6v2a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-2a3 3 0 0 1 0-6V7a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2Z"/><path d="M13 5v2"/><path d="M13 17v2"/><path d="M13 11v2"/></svg></div>
+        <h3><span lang="sk">Číslovanie vstupeniek</span><span lang="en">Numbered tickets</span></h3>
+        <p><span lang="sk">Čísla klikom priamo v náhľade – vlastná farba (aj biela či priama), veľkosť a otočenie, po rezaní po poradí.</span><span lang="en">Place the numbers with a click in the preview – own colour (white or spot too), size and rotation, in order after cutting.</span></p>
+      </article>
+      <article class="card m">
+        <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/><path d="M12 10v6"/><path d="m15 13-3 3-3-3"/></svg></div>
+        <h3><span lang="sk">Sledovaný priečinok</span><span lang="en">Hot folder</span></h3>
+        <p><span lang="sk">PDF vložené do priečinka sa samy vyradia podľa predvoľby. Hromadné spracovanie celej zložky naraz.</span><span lang="en">PDFs dropped in a folder are imposed by themselves with a preset. Batch-process a whole folder at once.</span></p>
+      </article>
+      <article class="card m">
+        <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.64 3.64-1.28-1.28a1.21 1.21 0 0 0-1.72 0L2.36 18.64a1.21 1.21 0 0 0 0 1.72l1.28 1.28a1.2 1.2 0 0 0 1.72 0L21.64 5.36a1.2 1.2 0 0 0 0-1.72"/><path d="m14 7 3 3"/><path d="M5 6v4"/><path d="M19 14v4"/><path d="M10 2v2"/><path d="M7 8H3"/><path d="M21 16h-4"/><path d="M11 3H9"/></svg></div>
+        <h3><span lang="sk">Sprievodca pre začiatočníkov</span><span lang="en">A guide for beginners</span></h3>
+        <p><span lang="sk">„Čo tlačíš?“ – vizitky, brožúra, vstupenky… a Imprimo nastaví všetko. Tipy pri prvom spustení.</span><span lang="en">“What are you printing?” – cards, a booklet, tickets… and Imprimo sets everything up. Tips on first start.</span></p>
+      </article>
+      <article class="card m">
+        <div class="ic c"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M8 12h8"/><path d="M12 8v8"/></svg></div>
+        <h3><span lang="sk">Úpravy strán a projekty</span><span lang="en">Page edits and projects</span></h3>
+        <p><span lang="sk">Prázdna strana, duplikovať, otočiť, presunúť ťahaním. Celú zákazku uložíš ako projekt .imprimo.</span><span lang="en">Insert blanks, duplicate, rotate, drag to reorder. Save the whole job as an .imprimo project.</span></p>
+      </article>
+      <article class="card m">
+        <div class="ic m"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="9" width="4" height="6"/><rect x="7" y="9" width="4" height="6"/><rect x="12" y="9" width="4" height="6"/><rect x="17" y="9" width="5" height="6"/></svg></div>
+        <h3><span lang="sk">Kontrolný pruh a korekcia rubu</span><span lang="en">Colour bar and back-side correction</span></h3>
+        <p><span lang="sk">Pruh CMYK na meranie farieb a doladenie posunu rubu podľa kalibračného hárku.</span><span lang="en">A CMYK control strip for measuring, and fine-tuning the back side's offset with a calibration sheet.</span></p>
+      </article>
+    </div>
+  </section>
+
+  <!-- features -->
+  <section class="sec" id="funkcie">
+    <div class="eyebrow"><span lang="sk">Funkcie</span><span lang="en">Features</span></div>
+    <h2><span lang="sk">Od vizitky po plagát – všetko na jednom hárku</span><span lang="en">From a business card to a poster – all on one sheet</span></h2>
+    <p class="intro"><span lang="sk">Strany sa vkladajú ako vektorové objekty: písma, CMYK, priame farby aj prechody ostanú presne také, aké boli. Nič sa nerastruje.</span><span lang="en">Pages are placed as vector objects: fonts, CMYK, spot colours and gradients stay exactly as they were. Nothing is rasterized.</span></p>
+    <div class="feat">
+      <div class="f"><h3><i class="dot" style="background:var(--c)"></i><span lang="sk">Opakovanie a gang run</span><span lang="en">Step & repeat and gang runs</span></h3><p><span lang="sk">Najviac kusov na hárok, aj viac zákaziek naraz – miesta sa rozdelia podľa nákladu.</span><span lang="en">The most pieces per sheet, even several jobs at once – slots shared out by quantity.</span></p><div class="ex">A 100 · B 250 · C 50 → 17</div></div>
+      <div class="f"><h3><i class="dot" style="background:var(--m)"></i><span lang="sk">Brožúry V1</span><span lang="en">Saddle-stitched booklets</span></h3><p><span lang="sk">Poradie strán pre väzbu, posun (creep) a animácia skladania.</span><span lang="en">Page order for binding, creep and a folding animation.</span></p><div class="ex">12 · 1 | 2 · 11</div></div>
+      <div class="f"><h3><i class="dot" style="background:var(--y)"></i><span lang="sk">Zložky V2 a obálka</span><span lang="en">Signatures and cover</span></h3><p><span lang="sk">Zložky po 4–32 stranách, frézovanie, znášacie značky a obálka s chrbtom.</span><span lang="en">Signatures of 4–32 pages, milling, collation marks and a cover with spine.</span></p><div class="ex">48 = 6 × 8</div></div>
+      <div class="f"><h3><i class="dot" style="background:var(--m)"></i><span lang="sk">Bigovanie</span><span lang="en">Creasing</span></h3><p><span lang="sk">Bigy podľa predvoľby alebo z PDF vo farbe Crease, so značkami na okraji hárku.</span><span lang="en">Creases from a preset or from the Crease colour in the PDF, with marks at the sheet edge.</span></p><div class="ex">100 / 100 / 97 mm</div></div>
+      <div class="f"><h3><i class="dot" style="background:var(--c)"></i><span lang="sk">Plagát po dieloch</span><span lang="en">Posters in pieces</span></h3><p><span lang="sk">Veľká strana rozdelená na A4 alebo A3 s prekryvom na lepenie a mapkou.</span><span lang="en">A big page split into A4 or A3 pieces with a glue overlap and a map.</span></p><div class="ex">A2 → 8 × A4</div></div>
+      <div class="f"><h3><i class="dot" style="background:var(--y)"></i>Cut & stack</h3><p><span lang="sk">Číslované vstupenky a poukážky – po rezaní a stohovaní idú čísla po poradí.</span><span lang="en">Numbered tickets and vouchers – in order after cutting and stacking.</span></p><div class="ex">Nº 00001 → 00500</div></div>
+      <div class="f"><h3><i class="dot" style="background:var(--c)"></i><span lang="sk">Spadávka</span><span lang="en">Bleed</span></h3><p><span lang="sk">Chýbajúcu spadávku doplní zrkadlením alebo natiahnutím okraja.</span><span lang="en">Missing bleed is made by mirroring or stretching the page edge.</span></p><div class="ex">0 → 3 mm</div></div>
+      <div class="f"><h3><i class="dot" style="background:var(--m)"></i><span lang="sk">Lak, biela, výsek, fólia</span><span lang="en">Varnish, white, die-cut, foil</span></h3><p><span lang="sk">Vrstvy vyradené presne ako tlač, zvlášť alebo ako vrstvy PDF.</span><span lang="en">Layers imposed exactly like the print, separately or as PDF layers.</span></p><div class="ex">_imposed_varnish.pdf</div></div>
+      <div class="f"><h3><i class="dot" style="background:var(--y)"></i><span lang="sk">PDF/X a preflight</span><span lang="en">PDF/X and preflight</span></h3><p><span lang="sk">Export PDF/X-1a, X-3, X-4; kontrola písiem, RGB, rozlíšenia a spadávky – problémy priamo na strane.</span><span lang="en">PDF/X-1a, X-3, X-4 export; checks of fonts, RGB, resolution and bleed – problems shown on the page.</span></p><div class="ex">Coated FOGRA39</div></div>
+    </div>
+  </section>
+
+  <!-- for whom -->
+  <section class="sec" id="pre-koho">
+    <div class="eyebrow"><span lang="sk">Pre koho</span><span lang="en">Who it's for</span></div>
+    <h2><span lang="sk">Navrhnuté v triede, overené v praxi</span><span lang="en">Designed in a classroom, tested on the press</span></h2>
+    <div class="who">
+      <article class="card">
+        <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.42 10.92a1 1 0 0 0-.02-1.84l-8.57-3.9a2 2 0 0 0-1.66 0l-8.57 3.9a1 1 0 0 0 0 1.83l8.57 3.91a2 2 0 0 0 1.66 0z"/><path d="M22 10v6"/><path d="M6 12.5V16a6 3 0 0 0 12 0v-3.5"/></svg></div>
+        <h3><span lang="sk">Školy</span><span lang="en">Schools</span></h3>
+        <p><span lang="sk">Sprievodca, tipy a 12 lekcií s úlohami. Režim nováčik nič neskrýva – študent vidí, čo robí profík.</span><span lang="en">A guide, tips and 12 lessons with exercises. Beginner mode hides nothing – students see what a pro does.</span></p>
+      </article>
+      <article class="card">
+        <div class="ic c"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><path d="M6 9V3a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v6"/><rect x="6" y="14" width="12" height="8" rx="1"/></svg></div>
+        <h3><span lang="sk">Tlačiarne a firmy</span><span lang="en">Print shops</span></h3>
+        <p><span lang="sk">Sledovaný priečinok, hromadné spracovanie, náklad s makulatúrou, separácie a príkazový riadok. Bez licencií na stroj.</span><span lang="en">Hot folder, batch processing, print run with waste, separations and a command line. No per-seat licences.</span></p>
+      </article>
+      <article class="card">
+        <div class="ic m"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22a1 1 0 0 1 0-20 10 9 0 0 1 10 9 5 5 0 0 1-5 5h-2.25a1.75 1.75 0 0 0-1.4 2.8l.3.4a1.75 1.75 0 0 1-1.4 2.8z"/><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/></svg></div>
+        <h3><span lang="sk">Grafici</span><span lang="en">Designers</span></h3>
+        <p><span lang="sk">Paleta Crease, CutContour, Varnish (.ase) pre Illustrator, InDesign a Affinity. PDF, ktoré tlačiareň vytlačí bez otázok.</span><span lang="en">A Crease, CutContour, Varnish palette (.ase) for Illustrator, InDesign and Affinity. PDFs the printer prints without questions.</span></p>
+      </article>
+    </div>
+    <div class="split">
+      <div>
+        <h3><span lang="sk">12 lekcií so vzorovými PDF</span><span lang="en">12 lessons with sample PDFs</span></h3>
+        <p><span lang="sk">V Imprime cez Pomocník → Vzorové súbory. Lekcia sa otvorí aj s predvoľbou, k nej je postup a úloha pre študentov.</span><span lang="en">In Imprimo via Help → Sample files. A lesson opens with its preset, plus steps and an exercise.</span></p>
+        <a class="textlink" href="https://github.com/imprimo-imposition/imprimo/tree/main/examples"><span lang="sk">Vzory a návody na GitHube →</span><span lang="en">Samples and guides on GitHub →</span></a>
+      </div>
+      <div class="lessons">
+        <div class="lesson"><b>01</b><span lang="sk">Vizitky obojstranne</span><span lang="en">Double-sided cards</span></div>
+        <div class="lesson"><b>02</b><span lang="sk">Bez spadávky</span><span lang="en">No bleed</span></div>
+        <div class="lesson"><b>03</b><span lang="sk">Pozvánka s bigom</span><span lang="en">Creased invitation</span></div>
+        <div class="lesson"><b>04</b><span lang="sk">DL zavinovacia</span><span lang="en">DL roll fold</span></div>
+        <div class="lesson"><b>05</b><span lang="sk">Brožúra A5</span><span lang="en">Booklet A5</span></div>
+        <div class="lesson"><b>06</b><span lang="sk">Vstupenky</span><span lang="en">Tickets</span></div>
+        <div class="lesson"><b>07</b><span lang="sk">Parciálny lak</span><span lang="en">Spot varnish</span></div>
+        <div class="lesson"><b>08</b><span lang="sk">Chybné PDF</span><span lang="en">Faulty PDF</span></div>
+        <div class="lesson"><b>09</b><span lang="sk">Plagát po dieloch</span><span lang="en">Poster in pieces</span></div>
+        <div class="lesson"><b>10</b>Gang run</div>
+        <div class="lesson"><b>11</b><span lang="sk">Zborník V2</span><span lang="en">Perfect-bound book</span></div>
+        <div class="lesson"><b>12</b><span lang="sk">Číslovanie</span><span lang="en">Numbering</span></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- glossary -->
+  <section class="sec" id="slovnik">
+    <div class="eyebrow"><span lang="sk">Slovníček tlače</span><span lang="en">Print glossary</span></div>
+    <h2><span lang="sk">Čo je bigovanie, spadávka či creep?</span><span lang="en">What are creasing, bleed and creep?</span></h2>
+    <p class="intro"><span lang="sk">Pojmy, na ktoré narazíš pri príprave tlače a v Imprime – stručne, pre začiatočníkov aj študentov.</span><span lang="en">Terms you meet in print production and in Imprimo – in short, for beginners and students.</span></p>
+<div class="terms">
+        <article class="term" id="vyradovanie">
+          <svg class="g" viewBox="0 0 72 56" aria-hidden="true"><rect x="6" y="4" width="60" height="48" rx="1.5" class="g-sheet"/>
+<rect x="12" y="9" width="22" height="17" class="g-line"/><rect x="38" y="9" width="22" height="17" class="g-line"/>
+<rect x="12" y="30" width="22" height="17" class="g-line"/><rect x="38" y="30" width="22" height="17" class="g-line"/>
+<text x="23" y="21" class="g-num">8</text><text x="49" y="21" class="g-num">1</text>
+<text x="23" y="42" class="g-num">5</text><text x="49" y="42" class="g-num">4</text></svg>
+          <div>
+            <h3><span lang="sk">Vyraďovanie</span><span lang="en">Imposition</span></h3>
+            <p><span lang="sk">Rozloženie strán na tlačový hárok tak, aby po tlači, rezaní a skladaní vznikol hotový produkt so stranami v správnom poradí. Na jednom hárku SRA3 je napríklad 24 vizitiek alebo 8 strán brožúry A5.</span><span lang="en">Arranging pages on a press sheet so that printing, cutting and folding give a finished product with the pages in the right order. One SRA3 sheet holds e.g. 24 business cards or 8 pages of an A5 booklet.</span></p>
+            
+          </div>
+        </article>
+        <article class="term" id="opakovanie">
+          <svg class="g" viewBox="0 0 72 56" aria-hidden="true"><rect x="6" y="4" width="60" height="48" rx="1.5" class="g-sheet"/><rect x="11.0" y="8.0" width="15" height="11.5" class="g-fill-c"/><rect x="28.5" y="8.0" width="15" height="11.5" class="g-fill-c"/><rect x="46.0" y="8.0" width="15" height="11.5" class="g-fill-c"/><rect x="11.0" y="22.5" width="15" height="11.5" class="g-fill-c"/><rect x="28.5" y="22.5" width="15" height="11.5" class="g-fill-c"/><rect x="46.0" y="22.5" width="15" height="11.5" class="g-fill-c"/><rect x="11.0" y="37.0" width="15" height="11.5" class="g-fill-c"/><rect x="28.5" y="37.0" width="15" height="11.5" class="g-fill-c"/><rect x="46.0" y="37.0" width="15" height="11.5" class="g-fill-c"/></svg>
+          <div>
+            <h3><span lang="sk">Opakovanie (step & repeat)</span><span lang="en">Step & repeat</span></h3>
+            <p><span lang="sk">Jedna strana sa zopakuje na celom hárku – vizitky, etikety, pozvánky. Pri obojstrannej tlači musí byť rub uložený tak, aby po otočení hárku (po dlhšej alebo kratšej strane) sedel presne na líce.</span><span lang="en">One page repeated across the whole sheet – business cards, labels, invitations. For double-sided printing the back is laid out so that it lines up with the front after the sheet is turned (on the long or the short edge).</span></p>
+            
+          </div>
+        </article>
+        <article class="term" id="spadavka">
+          <svg class="g" viewBox="0 0 72 56" aria-hidden="true"><rect x="14" y="8" width="44" height="40" class="g-fill-m"/>
+<rect x="19" y="13" width="34" height="30" class="g-trim"/>
+<path d="M10 13h5M10 43h5M57 13h5M57 43h5M19 4v5M53 4v5M19 47v5M53 47v5" class="g-line"/></svg>
+          <div>
+            <h3><span lang="sk">Spadávka</span><span lang="en">Bleed</span></h3>
+            <p><span lang="sk">Grafika, ktorá siaha až po okraj, musí pokračovať 3 mm za čistý formát – ak s tlačiarňou nie je dohodnuté inak. Rez nikdy nie je úplne presný a bez spadávky by na okraji ostal tenký biely prúžok papiera.</span><span lang="en">Artwork that runs to the edge has to continue 3 mm past the trim size – unless agreed otherwise with the print shop. No cut is perfectly accurate, and without bleed a thin white line of paper would show at the edge.</span></p>
+            
+          </div>
+        </article>
+        <article class="term" id="cisty-format">
+          <svg class="g" viewBox="0 0 72 56" aria-hidden="true"><rect x="18" y="12" width="36" height="32" class="g-paper"/>
+<path d="M6 12h8M6 44h8M58 12h8M58 44h8M18 2v6M54 2v6M18 48v6M54 48v6" class="g-line"/></svg>
+          <div>
+            <h3><span lang="sk">Čistý formát a orezové značky</span><span lang="en">Trim size and crop marks</span></h3>
+            <p><span lang="sk">Čistý formát je konečná veľkosť produktu po orezaní, v PDF je zapísaný ako TrimBox. Orezové značky sú tenké čiary mimo produktu, podľa ktorých sa reže – sú odsadené, aby nezasahovali do spadávky.</span><span lang="en">The trim size is the final size of the product after cutting; a PDF stores it as the TrimBox. Crop marks are thin lines outside the product that show where to cut – offset so they stay clear of the bleed.</span></p>
+            
+          </div>
+        </article>
+        <article class="term" id="pasovacie-kriziky">
+          <svg class="g" viewBox="0 0 72 56" aria-hidden="true"><circle cx="36" cy="28" r="12" class="g-line"/><circle cx="36" cy="28" r="5" class="g-line"/>
+<path d="M36 8v40M16 28h40" class="g-line"/>
+<circle cx="37.2" cy="28.8" r="12" class="g-reg-c"/><circle cx="35" cy="27.4" r="12" class="g-reg-m"/></svg>
+          <div>
+            <h3><span lang="sk">Pasovacie krížiky</span><span lang="en">Registration marks</span></h3>
+            <p><span lang="sk">Terčíky tlačené vo všetkých farbách naraz. Ak sú farby CMYK presne na sebe (v sútlači), krížik je čierny a ostrý; ak nie, vidno farebné okraje.</span><span lang="en">Targets printed in all colors at once. When the CMYK colors are exactly on top of each other (in register) the target is black and sharp; when they are not, colored fringes show.</span></p>
+            
+          </div>
+        </article>
+        <article class="term" id="bigovanie">
+          <svg class="g" viewBox="0 0 72 56" aria-hidden="true"><path d="M8 46 30 40V10L8 16z" class="g-paper"/><path d="M30 40l34 6V16L30 10z" class="g-paper"/>
+<path d="M30 10v30" class="g-crease"/></svg>
+          <div>
+            <h3><span lang="sk">Bigovanie</span><span lang="en">Creasing</span></h3>
+            <p><span lang="sk">Vytlačenie drážky (bigu) do papiera v mieste ohybu. Hrubší papier – zhruba od 170 g/m² – sa bez bigu pri skladaní láme a farba na prehybe praská. Big sa robí pred skladaním (falcovaním).</span><span lang="en">Pressing a groove (crease) into the paper where it will fold. Heavier stock – from roughly 170 g/m² – cracks along the fold without one, and the ink on the fold breaks. Creasing comes before folding.</span></p>
+            <a class="textlink" href="#funkcie"><span lang="sk">Bigovanie v Imprime →</span><span lang="en">Creasing in Imprimo →</span></a>
+          </div>
+        </article>
+        <article class="term" id="brozura-v1">
+          <svg class="g" viewBox="0 0 72 56" aria-hidden="true"><path d="M36 12C28 8 16 8 6 10v34c10-2 22-2 30 2zM36 12c8-4 20-4 30-2v34c-10-2-22-2-30 2z" class="g-paper"/>
+<path d="M36 12v34" class="g-line"/><path d="M36 18v6M36 34v6" class="g-staple"/></svg>
+          <div>
+            <h3><span lang="sk">Brožúra V1 (šitá)</span><span lang="en">Saddle-stitched booklet</span></h3>
+            <p><span lang="sk">Hárky sa vložia do seba, zložia v polovici a zošijú drôtom cez chrbát. Počet strán musí byť deliteľný štyrmi; na jednom hárku sú vedľa seba napríklad strany 12 a 1, na rube 2 a 11.</span><span lang="en">Sheets are nested, folded in half and stapled through the spine. The page count must be a multiple of four; one sheet carries e.g. pages 12 and 1 side by side, and 2 and 11 on the back.</span></p>
+            <a class="textlink" href="#funkcie"><span lang="sk">Brožúry v Imprime →</span><span lang="en">Booklets in Imprimo →</span></a>
+          </div>
+        </article>
+        <article class="term" id="creep">
+          <svg class="g" viewBox="0 0 72 56" aria-hidden="true"><path d="M8 10h44l8 18-8 18H8" class="g-line"/><path d="M8 16h40l6 12-6 12H8" class="g-line"/>
+<path d="M8 22h36l3 6-3 6H8" class="g-line"/>
+<path d="M44 6v44" class="g-trim"/></svg>
+          <div>
+            <h3><span lang="sk">Posun strán (creep)</span><span lang="en">Creep</span></h3>
+            <p><span lang="sk">Pri hrubšej šitej brožúre vnútorné hárky po zložení vytŕčajú, a po orezaní sú ich strany užšie. Posun k chrbtu to vyrovná – približne počet hárkov × hrúbka papiera ÷ 2.</span><span lang="en">In a thicker saddle-stitched booklet the inner sheets stick out after folding, so their pages end up narrower after trimming. Shifting them towards the spine compensates – roughly number of sheets × paper thickness ÷ 2.</span></p>
+            
+          </div>
+        </article>
+        <article class="term" id="zlozka">
+          <svg class="g" viewBox="0 0 72 56" aria-hidden="true"><rect x="14" y="8" width="44" height="7" rx="1" class="g-paper"/><rect x="14" y="8.0" width="4" height="3" class="g-fill-m"/><rect x="16" y="16" width="44" height="7" rx="1" class="g-paper"/><rect x="16" y="17.1" width="4" height="3" class="g-fill-m"/><rect x="18" y="24" width="44" height="7" rx="1" class="g-paper"/><rect x="18" y="26.2" width="4" height="3" class="g-fill-m"/><rect x="20" y="32" width="44" height="7" rx="1" class="g-paper"/><rect x="20" y="35.3" width="4" height="3" class="g-fill-m"/><rect x="22" y="40" width="44" height="7" rx="1" class="g-paper"/><rect x="22" y="44.4" width="4" height="3" class="g-fill-m"/></svg>
+          <div>
+            <h3><span lang="sk">Zložka a väzba V2</span><span lang="en">Signatures and perfect binding</span></h3>
+            <p><span lang="sk">Zložka je hárok zložený na 4, 8, 16 alebo 32 strán. Pri knihe sa zložky znesú na seba a zlepia (V2) alebo zošijú niťou. Šikmé značky na chrbte ukážu, či sú zložky v správnom poradí.</span><span lang="en">A signature is a sheet folded into 4, 8, 16 or 32 pages. For a book the signatures are gathered and glued (perfect binding) or sewn. Stepped marks on the spine show whether the signatures are in the right order.</span></p>
+            <a class="textlink" href="#funkcie"><span lang="sk">Zložky v Imprime →</span><span lang="en">Signatures in Imprimo →</span></a>
+          </div>
+        </article>
+        <article class="term" id="gang-run">
+          <svg class="g" viewBox="0 0 72 56" aria-hidden="true"><rect x="6" y="4" width="60" height="48" rx="1.5" class="g-sheet"/><rect x="11.0" y="8.0" width="15" height="11.5" class="g-fill-c"/><rect x="28.5" y="8.0" width="15" height="11.5" class="g-fill-c"/><rect x="46.0" y="8.0" width="15" height="11.5" class="g-fill-c"/><rect x="11.0" y="22.5" width="15" height="11.5" class="g-fill-m"/><rect x="28.5" y="22.5" width="15" height="11.5" class="g-fill-m"/><rect x="46.0" y="22.5" width="15" height="11.5" class="g-fill-y"/><rect x="11.0" y="37.0" width="15" height="11.5" class="g-fill-y"/><rect x="28.5" y="37.0" width="15" height="11.5" class="g-fill-y"/><rect x="46.0" y="37.0" width="15" height="11.5" class="g-fill-y"/></svg>
+          <div>
+            <h3><span lang="sk">Gang run</span><span lang="en">Gang run</span></h3>
+            <p><span lang="sk">Viac rôznych zákaziek rovnakého formátu na jednom hárku – napríklad vizitky troch ľudí. Počet miest na hárku sa rozdelí podľa nákladu, takže sa netlačí zbytočne.</span><span lang="en">Several different jobs of the same size on one sheet – e.g. business cards for three people. The slots are shared out by quantity, so nothing is printed in vain.</span></p>
+            <a class="textlink" href="#funkcie"><span lang="sk">Gang run v Imprime →</span><span lang="en">Gang runs in Imprimo →</span></a>
+          </div>
+        </article>
+        <article class="term" id="cut-and-stack">
+          <svg class="g" viewBox="0 0 72 56" aria-hidden="true"><rect x="8.0" y="14.0" width="16" height="30" rx="1" class="g-paper"/><rect x="9.5" y="11.5" width="16" height="30" rx="1" class="g-paper"/><rect x="11.0" y="9.0" width="16" height="30" rx="1" class="g-paper"/><rect x="28.0" y="14.0" width="16" height="30" rx="1" class="g-paper"/><rect x="29.5" y="11.5" width="16" height="30" rx="1" class="g-paper"/><rect x="31.0" y="9.0" width="16" height="30" rx="1" class="g-paper"/><rect x="48.0" y="14.0" width="16" height="30" rx="1" class="g-paper"/><rect x="49.5" y="11.5" width="16" height="30" rx="1" class="g-paper"/><rect x="51.0" y="9.0" width="16" height="30" rx="1" class="g-paper"/><text x="19" y="34" class="g-num">1</text><text x="39" y="34" class="g-num">2</text><text x="59" y="34" class="g-num">3</text></svg>
+          <div>
+            <h3><span lang="sk">Cut & stack</span><span lang="en">Cut & stack</span></h3>
+            <p><span lang="sk">Rozloženie pre číslované vstupenky a poukážky: celý stoh hárkov sa prereže naraz, kôpky sa položia na seba a čísla idú po poradí od 1 do konca.</span><span lang="en">A layout for numbered tickets and vouchers: the whole pile of sheets is cut at once, the stacks are put on top of each other and the numbers run in order from first to last.</span></p>
+            
+          </div>
+        </article>
+        <article class="term" id="pdf-x">
+          <svg class="g" viewBox="0 0 72 56" aria-hidden="true"><path d="M18 4h26l10 10v38H18z" class="g-paper"/><path d="M44 4v10h10" class="g-line"/>
+<rect x="24" y="30" width="34" height="14" rx="3" class="g-fill-k"/><text x="41" y="40.5" class="g-badge">PDF/X</text></svg>
+          <div>
+            <h3><span lang="sk">PDF/X a výstupný profil</span><span lang="en">PDF/X and output intent</span></h3>
+            <p><span lang="sk">PDF/X je norma pre tlačové PDF: písma vložené, žiadne RGB bez profilu. X-1a je čisté CMYK, X-4 dovolí priehľadnosť a vrstvy. Výstupný profil (napr. Coated FOGRA39) hovorí, pre akú tlač bol súbor pripravený.</span><span lang="en">PDF/X is the standard for print PDFs: fonts embedded, no untagged RGB. X-1a is plain CMYK, X-4 allows transparency and layers. The output intent (e.g. Coated FOGRA39) says which printing condition the file was made for.</span></p>
+            
+          </div>
+        </article>
+        <article class="term" id="vrstvy">
+          <svg class="g" viewBox="0 0 72 56" aria-hidden="true"><path d="M10 40 36 50 62 40 36 30z" class="g-paper"/>
+<path d="M10 30 36 40 62 30 36 20z" class="g-fill-y"/>
+<path d="M10 20 36 30 62 20 36 10z" class="g-fill-c"/></svg>
+          <div>
+            <h3><span lang="sk">Lak, biela, výsek, fólia</span><span lang="en">Varnish, white, die-cut, foil</span></h3>
+            <p><span lang="sk">Ďalšie vrstvy nad tlačou alebo pod ňou: parciálny lak, podtlač bielou na fóliu či farebný papier, kontúra pre výsek alebo plotter a razba fóliou. Pripravujú sa ako samostatné PDF alebo priame farby a musia sedieť presne na tlač.</span><span lang="en">Extra layers above or under the print: spot varnish, white underprint on film or colored stock, a contour for die-cutting or a plotter, and foil. They come as separate PDFs or spot colors and must line up exactly with the print.</span></p>
+            
+          </div>
+        </article>
+        <article class="term" id="sra3">
+          <svg class="g" viewBox="0 0 72 56" aria-hidden="true"><rect x="14" y="2" width="44" height="52" class="g-line"/><rect x="17" y="6" width="38" height="44" class="g-paper"/>
+<text x="36" y="31" class="g-num">A3</text></svg>
+          <div>
+            <h3><span lang="sk">SRA3</span><span lang="en">SRA3</span></h3>
+            <p><span lang="sk">Hárok 320 × 450 mm, o kúsok väčší než A3 (297 × 420 mm), aby sa na neho vošla A3 aj so spadávkou a značkami. Je to typický hárok digitálnych tlačových strojov.</span><span lang="en">A 320 × 450 mm sheet, slightly larger than A3 (297 × 420 mm), so that an A3 page fits with its bleed and marks. It is the usual sheet size of digital presses.</span></p>
+            
+          </div>
+        </article>
+      </div>
+    
+  </section>
+
+  <!-- download -->
+  <section class="dl" id="stiahnut">
+    <img class="app" src="img/icon.png" alt="">
+    <h2><span lang="sk">Stiahni Imprimo</span><span lang="en">Get Imprimo</span></h2>
+    <p class="intro"><span lang="sk">Rozbaľ a spusti – nič sa neinštaluje. Verzia 0.9 je beta: skúšaj, hľadaj chyby a pošli nám ich.</span><span lang="en">Unzip and run – nothing to install. Version 0.9 is a beta: try it, find bugs and send them to us.</span></p>
+    <div class="plat">
+      <a class="primary" href="#"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M16.4 12.6c0-2.4 2-3.6 2.1-3.7-1.1-1.7-2.9-1.9-3.5-1.9-1.5-.2-2.9.9-3.7.9-.8 0-1.9-.9-3.2-.8-1.6 0-3.1 1-4 2.4-1.7 2.9-.4 7.3 1.2 9.7.8 1.2 1.8 2.5 3 2.4 1.2 0 1.7-.8 3.1-.8 1.5 0 1.9.8 3.2.8 1.3 0 2.2-1.2 3-2.4.9-1.4 1.3-2.7 1.3-2.8 0 0-2.5-1-2.5-3.8zM14 5.4c.7-.8 1.1-1.9 1-3-1 0-2.1.6-2.8 1.4-.6.7-1.2 1.8-1 2.9 1 .1 2.1-.5 2.8-1.3z"/></svg><b>macOS</b><small>11+ · Apple Silicon / Intel</small></a>
+      <a href="#"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M3 5.6 10.4 4.6v7H3zM11.3 4.5 21 3v8.6h-9.7zM3 12.4h7.4v7L3 18.4zM11.3 12.4H21V21l-9.7-1.4z"/></svg><b>Windows</b><small>10 / 11 · x64</small></a>
+      <a href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3c2 0 3 2 3 4.5 0 1.3.6 2.3 1.4 3.4C18 13 19 15 19 17c0 2-1.6 3-3.5 3H8.5C6.6 20 5 19 5 17c0-2 1-4 2.6-6.1.8-1.1 1.4-2.1 1.4-3.4C9 5 10 3 12 3z"/><circle cx="10.5" cy="8" r=".6" fill="currentColor"/><circle cx="13.5" cy="8" r=".6" fill="currentColor"/></svg><b>Linux</b><small>x86_64 · X11</small></a>
+    </div>
+    <div class="note"><span lang="sk">Zdrojový kód a všetky verzie sú na GitHube.</span><span lang="en">Source code and all versions are on GitHub.</span></div>
+    <p class="disclaimer"><span lang="sk">Imprimo pripravuje PDF čo najpresnejšie, no poskytuje sa tak, ako je – bez záruky. Za výsledok tlače zodpovedá ten, kto PDF tlačí: pred tlačou celého nákladu vždy skontroluj vyradené PDF a skúšobný hárok. Autor nezodpovedá za škody ani náklady, ktoré vzniknú pri tlači alebo dokončovaní.</span><span lang="en">Imprimo prepares PDFs as accurately as it can, but it is provided as is, without warranty. Whoever prints the PDF is responsible for the result: always check the imposed PDF and a proof sheet before printing the full run. The author accepts no liability for damage or costs arising from printing or finishing.</span></p>
+  </section>
+
+  <div class="support">
+    <p><span lang="sk">Šetrí vám Imprimo čas? Vývoj môžete podporiť dobrovoľným príspevkom. Zadarmo ostáva pre všetkých, aj na komerčnú tlač.</span><span lang="en">Does Imprimo save you time? You can support its development with a voluntary donation. It stays free for everyone, commercial print work included.</span></p>
+    <a class="btn" href="https://ko-fi.com/imprimo">♥ <span lang="sk">Podporiť na Ko-fi</span><span lang="en">Support on Ko-fi</span></a>
+  </div>
+
+  <footer>
+    <div class="row">
+      <img src="img/icon.png" alt="">
+      <span>Imprimo · <span lang="sk">navrhol a testuje Maxim Darák so študentmi SOŠ služieb, Košická 20, Prešov, odbor GTM (projekt SOČ). Kód vzniká s pomocou AI (Claude Code).</span><span lang="en">designed and tested by Maxim Darák with students of SOŠ služieb, Košická 20, Prešov, field of study GTM (SOČ project). The code is written with AI assistance (Claude Code).</span></span>
+    </div>
+    <div class="row" style="margin-top:14px">
+      <a href="https://github.com/imprimo-imposition/imprimo">GitHub</a>
+      <a href="https://ko-fi.com/imprimo">Ko-fi</a>
+      <span>GPL-3.0</span>
+      <span><span lang="sk">Bez záruky – pred tlačou nákladu vždy vytlač skúšobný hárok.</span><span lang="en">No warranty – always print a proof sheet before the full run.</span></span>
+    </div>
+  </footer>
+</div>
+
+<script>
+// language: stored per viewer, chosen from the browser the first time
+const store = { get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} } };
+function setLang(l) {
+  document.documentElement.lang = l;
+  document.querySelectorAll(".langsw button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.lang === l));
+  store.set("lang", l);
+  if (typeof layout === "function") layout();
+}
+document.querySelectorAll(".langsw button").forEach((b) => (b.onclick = () => setLang(b.dataset.lang)));
+
+const ICON = {
+  grid: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>',
+  book: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4h6a4 4 0 0 1 4 4v13a3 3 0 0 0-3-3H2z"/><path d="M22 4h-6a4 4 0 0 0-4 4v13a3 3 0 0 1 3-3h7z"/></svg>',
+  layers: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 2 10 5-10 5L2 7z"/><path d="m2 17 10 5 10-5"/><path d="m2 12 10 5 10-5"/></svg>',
+  sheets: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="14" height="14" rx="1"/><path d="M6 2h14a2 2 0 0 1 2 2v14"/></svg>',
+  save: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3v4a1 1 0 0 0 1 1h4"/><path d="M17 21H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7l5 5v11a2 2 0 0 1-2 2z"/><path d="m9 15 2 2 4-4"/></svg>',
+  pause: '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>',
+  play: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 4v16l13-8z"/></svg>',
+};
+const SLIDES = [
+  { icon: "grid", img: "s1-impose", bg: "bg-violet", tabBg: "#7275f0",
+    sk: ["Vyradenie", "Najviac kusov na hárok, automaticky", "Vizitky, etikety, letáky – Imprimo spočíta, koľko sa zmestí, pridá spadávku a orezové značky."],
+    en: ["Imposition", "The most pieces per sheet, automatically", "Business cards, labels, flyers – Imprimo works out how many fit and adds bleed and crop marks."] },
+  { icon: "book", img: "s2-booklet", bg: "bg-c", tabBg: "#00a3d9",
+    sk: ["Brožúry", "Brožúry a zložky V2", "Poradie strán pre väzbu, posun pre hrubé brožúry, animácia skladania a obálka s chrbtom."],
+    en: ["Booklets", "Booklets and signatures", "Page order for binding, creep for thick booklets, a folding animation and a cover with spine."] },
+  { icon: "layers", img: "s3-seps", bg: "bg-m", tabBg: "#e0187a",
+    sk: ["Kontrola farieb", "Separácie a nános pred tlačou", "Platne CMYK aj priame farby, pokrytie a miesta s príliš veľkým nánosom – ešte pred tlačou."],
+    en: ["Colour check", "Separations and ink before printing", "CMYK plates and spot colours, coverage and places with too much ink – before anything is printed."] },
+  { icon: "sheets", img: "s4-all", bg: "bg-y", tabBg: "#f2c200", ink: "#1a1600",
+    sk: ["Všetky hárky", "Celá zákazka na jeden pohľad", "Líc aj rub každého hárku, čísla strán a varovania priamo na stranách."],
+    en: ["All sheets", "The whole job at a glance", "Front and back of every sheet, page numbers and warnings right on the pages."] },
+  { icon: "save", img: "s5-save", bg: "bg-paper", tabBg: "#ece9e2", ink: "#1c1c1f",
+    sk: ["Uloženie", "Súhrn pred uložením", "Aké súbory vzniknú, koľko hárkov pripraviť aj s makulatúrou a či je PDF v poriadku."],
+    en: ["Saving", "A summary before saving", "Which files come out, how many sheets to prepare including waste, and whether the PDF is fine."] },
+];
+const DUR = 6000;
+const track = document.getElementById("track");
+const tabs = document.getElementById("tabs");
+const stage = document.getElementById("stage");
+const caption = document.getElementById("caption");
+const pauseBtn = document.getElementById("pause");
+let cur = 0, timer = null, paused = false;
+const L = () => (document.documentElement.lang === "en" ? "en" : "sk");
+
+SLIDES.forEach((s, i) => {
+  const el = document.createElement("div");
+  el.className = "slide " + s.bg;
+  el.innerHTML = `<img alt="" loading="${i ? "lazy" : "eager"}">`;
+  el.onclick = () => go(i);
+  track.appendChild(el);
+  const t = document.createElement("button");
+  t.type = "button";
+  t.className = "tab";
+  t.setAttribute("role", "tab");
+  t.style.setProperty("--tab-bg", s.tabBg);
+  t.style.setProperty("--dur", DUR + "ms");
+  if (s.ink) t.style.setProperty("--tab-ink", s.ink);
+  t.innerHTML = ICON[s.icon] + `<span></span><i class="bar"></i>`;
+  t.onclick = () => go(i);
+  tabs.appendChild(t);
+});
+
+function layout() {
+  const n = SLIDES.length, l = L();
+  [...track.children].forEach((el, i) => {
+    let d = i - cur;
+    if (d > n / 2) d -= n;
+    if (d < -n / 2) d += n;
+    el.classList.toggle("prev", d === -1);
+    el.classList.toggle("next", d === 1);
+    el.classList.toggle("far", Math.abs(d) > 1);
+    el.style.transform = `translateX(${d * 104}%) scale(${d === 0 ? 1 : 0.92})`;
+    el.style.zIndex = 5 - Math.abs(d);
+    const im = el.querySelector("img");
+    im.alt = SLIDES[i][l][1];
+    const src = `img/${l}/${SLIDES[i].img}.webp`;
+    if (im.getAttribute("src") !== src) im.src = src;
+  });
+  [...tabs.children].forEach((t, i) => {
+    t.classList.toggle("on", i === cur);
+    t.setAttribute("aria-selected", i === cur);
+    t.querySelector("span").textContent = SLIDES[i][l][0];
+    const bar = t.querySelector(".bar");
+    bar.style.animation = "none"; bar.offsetWidth; bar.style.animation = "";
+  });
+  const s = SLIDES[cur][l];
+  caption.innerHTML = `<h3>${s[1]}</h3><p>${s[2]}</p>`;
+  pauseBtn.setAttribute("aria-label", paused ? (l === "en" ? "Play" : "Spustiť") : (l === "en" ? "Pause" : "Pozastaviť"));
+}
+function go(i) {
+  cur = (i + SLIDES.length) % SLIDES.length;
+  layout();
+  schedule();
+}
+function schedule() {
+  clearTimeout(timer);
+  if (!paused) timer = setTimeout(() => go(cur + 1), DUR);
+}
+function setPaused(p) {
+  paused = p;
+  tabs.classList.toggle("paused", p);
+  pauseBtn.innerHTML = p ? ICON.play : ICON.pause;
+  layout();
+  schedule();
+}
+pauseBtn.onclick = () => setPaused(!paused);
+document.addEventListener("keydown", (e) => {
+  if (e.target.closest && e.target.closest("input, textarea")) return;
+  if (e.key === "ArrowRight") go(cur + 1);
+  if (e.key === "ArrowLeft") go(cur - 1);
+});
+let x0 = null;
+stage.addEventListener("touchstart", (e) => (x0 = e.touches[0].clientX), { passive: true });
+stage.addEventListener("touchend", (e) => {
+  if (x0 === null) return;
+  const dx = e.changedTouches[0].clientX - x0;
+  if (Math.abs(dx) > 40) go(cur + (dx < 0 ? 1 : -1));
+  x0 = null;
+});
+setLang(store.get("lang") || ((navigator.language || "sk").toLowerCase().startsWith("sk") || (navigator.language || "").toLowerCase().startsWith("cs") ? "sk" : "en"));
+setPaused(window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+</script>
+</body>
+</html>

@@ -1,12 +1,17 @@
+# Rust build output, local packages, pdfium/MuPDF downloads
+/target
+/out
+/vendor
+/dist
+/crates/imprimo-app/ui/app.gen.slint
+
+# local Python tools for the website, macOS, editors
+.venv/
 __pycache__/
 *.pyc
-.venv/
-venv/
-dist/
-tests/samples/
 .DS_Store
+*~lock~
+
+# results of trying Imprimo on the samples, private notes
 *_imposed*.pdf
 CLAUDE.local.md
-
-# Affinity lock files
-*~lock~

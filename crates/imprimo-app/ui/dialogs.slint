@@ -1,0 +1,2275 @@
+// Panels shown inside the main window over a dimmed background (they cannot get lost
+// behind it): a line of text, job presets, cover, spot colors, lessons, about, long texts.
+// Each one has a global with its state (Rust sets it) and `open`.
+
+import { Palette } from "std-widgets.slint";
+import { T, Hint, NumField, IntField, Row, Theme, Button, IconButton, LineEdit, ComboBox, CheckBox, Switch, ScrollView, ListBox, TextArea, Icon, IssueItem } from "widgets.slint";
+
+// The host of every panel: dims the window, swallows clicks and the wheel behind the card,
+// Escape or × closes. Only one level deep per panel; later panels are drawn on top.
+export component Modal inherits Rectangle {
+    in property <string> title;
+    in property <length> card-width: 560px;
+    in property <length> card-height: 0px; // 0 = as tall as the content
+    in property <bool> auto-focus: true;
+    callback close();
+    background: Theme.dark ? #00000080 : #0000004d;
+    TouchArea {
+        // behind the card: nothing reaches the main window
+        scroll-event(e) => { accept }
+    }
+    fs := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Escape {
+                root.close();
+                return accept;
+            }
+            reject
+        }
+        card := Rectangle {
+            width: min(root.card-width, root.width - 40px);
+            height: root.card-height > 0 ? min(root.card-height, root.height - 40px) : min(col.preferred-height, root.height - 40px);
+            x: (root.width - self.width) / 2;
+            y: (root.height - self.height) / 2;
+            background: Theme.panel;
+            border-radius: 10px;
+            border-width: 1px;
+            border-color: Theme.border;
+            drop-shadow-blur: 24px;
+            drop-shadow-offset-y: 6px;
+            drop-shadow-color: Theme.shadow;
+            clip: true;
+            TouchArea {} // clicks on the card's empty parts stay on the card
+            col := VerticalLayout {
+                HorizontalLayout {
+                    padding-left: 16px;
+                    padding-right: 8px;
+                    padding-top: 8px;
+                    padding-bottom: 4px;
+                    spacing: 8px;
+                    Text {
+                        text: root.title;
+                        font-size: 14px;
+                        font-weight: 600;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        overflow: elide;
+                    }
+                    IconButton {
+                        icon: @image-url("icons/x.svg");
+                        clicked => { root.close(); }
+                    }
+                }
+                @children
+            }
+        }
+    }
+    init => {
+        if root.auto-focus { fs.focus(); }
+    }
+}
+
+export global InputDlg {
+    in-out property <bool> open;
+    in-out property <string> dlg-title;
+    in-out property <string> prompt;
+    in-out property <string> value;
+    callback accept(string);
+    callback cancel();
+}
+
+export component InputPanel inherits Modal {
+    title: InputDlg.dlg-title;
+    card-width: 420px;
+    card-height: 0px;
+    auto-focus: false; // the text field takes the focus
+    close => { InputDlg.open = false; }
+    VerticalLayout {
+        padding: 16px;
+        spacing: 10px;
+        Text {
+            text: InputDlg.prompt;
+            wrap: word-wrap;
+        }
+        le := LineEdit {
+            text <=> InputDlg.value;
+            accepted(t) => { InputDlg.accept(t); }
+        }
+        HorizontalLayout {
+            alignment: end;
+            spacing: 8px;
+            Button {
+                text: T.t("cancel");
+                clicked => { InputDlg.cancel(); }
+            }
+            Button {
+                text: "OK";
+                primary: true;
+                clicked => { InputDlg.accept(le.text); }
+            }
+        }
+    }
+    init => { le.focus-input(); }
+}
+
+export global PresetsDlg {
+    in-out property <bool> open;
+    in-out property <[string]> items;
+    in-out property <int> current: 0;
+    callback rename(int);
+    callback delete(int);
+    callback move(int, int);
+}
+
+export component PresetsPanel inherits Modal {
+    title: T.t("job_manage_title");
+    card-width: 440px;
+    card-height: 380px;
+    close => { PresetsDlg.open = false; }
+    VerticalLayout {
+        padding: 12px;
+        spacing: 8px;
+        Text {
+            text: T.t("job_manage_hint");
+            wrap: word-wrap;
+        }
+        ListBox {
+            vertical-stretch: 1;
+            items: PresetsDlg.items;
+            current <=> PresetsDlg.current;
+            activated(i) => { PresetsDlg.rename(i); }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            Button {
+                text: T.t("job_rename");
+                enabled: PresetsDlg.current >= 0;
+                clicked => { PresetsDlg.rename(PresetsDlg.current); }
+            }
+            Button {
+                text: T.t("job_delete");
+                enabled: PresetsDlg.current >= 0;
+                clicked => { PresetsDlg.delete(PresetsDlg.current); }
+            }
+            Button {
+                text: "↑";
+                clicked => { PresetsDlg.move(PresetsDlg.current, -1); }
+            }
+            Button {
+                text: "↓";
+                clicked => { PresetsDlg.move(PresetsDlg.current, 1); }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Button {
+                text: T.t("close");
+                clicked => { PresetsDlg.open = false; }
+            }
+        }
+    }
+}
+
+
+// Cover with spine: spine calculator, template, assembling the cover.
+export global CoverDlg {
+    in-out property <bool> open;
+    in-out property <float> w: 148;
+    in-out property <float> h: 210;
+    in-out property <float> pages: 64;
+    in-out property <int> paper: 0;
+    in-out property <[string]> papers;
+    in-out property <float> caliper: 0.1;
+    in-out property <float> hinge: 0;
+    in-out property <float> bleed: 3;
+    in-out property <string> result;
+    callback paper-chosen(int);
+    callback caliper-edited();
+    callback update();
+    callback save-template();
+    callback make-cover();
+}
+
+export component CoverPanel inherits Modal {
+    title: T.t("cover_title");
+    card-width: 580px;
+    card-height: 0px;
+    close => { CoverDlg.open = false; }
+    VerticalLayout {
+        padding: 16px;
+        spacing: 8px;
+        Text {
+            text: T.t("cover_intro");
+            wrap: word-wrap;
+        }
+        Row {
+            label: T.t("cover_size");
+            label-width: 170px;
+            NumField {
+                value <=> CoverDlg.w;
+                minimum: 20;
+                step: 1;
+                edited => { CoverDlg.update(); }
+            }
+            Text {
+                text: "×";
+                vertical-alignment: center;
+            }
+            NumField {
+                value <=> CoverDlg.h;
+                minimum: 20;
+                step: 1;
+                edited => { CoverDlg.update(); }
+            }
+        }
+        Row {
+            label: T.t("cover_pages");
+            label-width: 170px;
+            NumField {
+                value <=> CoverDlg.pages;
+                minimum: 4;
+                maximum: 5000;
+                step: 2;
+                decimals: 0;
+                suffix: "";
+                edited => { CoverDlg.update(); }
+            }
+        }
+        Row {
+            label: T.t("cover_paper");
+            label-width: 170px;
+            ComboBox {
+                model: CoverDlg.papers;
+                current-index <=> CoverDlg.paper;
+                selected => { CoverDlg.paper-chosen(self.current-index); }
+            }
+        }
+        Row {
+            label: T.t("cover_caliper");
+            label-width: 170px;
+            NumField {
+                value <=> CoverDlg.caliper;
+                minimum: 0.03;
+                maximum: 1;
+                step: 0.005;
+                decimals: 3;
+                edited => { CoverDlg.caliper-edited(); }
+            }
+        }
+        Row {
+            label: T.t("cover_hinge");
+            label-width: 170px;
+            NumField {
+                value <=> CoverDlg.hinge;
+                maximum: 20;
+                edited => { CoverDlg.update(); }
+            }
+        }
+        Row {
+            label: T.t("cover_bleed");
+            label-width: 170px;
+            NumField {
+                value <=> CoverDlg.bleed;
+                maximum: 10;
+                edited => { CoverDlg.update(); }
+            }
+        }
+        Text {
+            text: CoverDlg.result;
+            wrap: word-wrap;
+            font-weight: 600;
+        }
+        Hint { text: T.t("cover_caliper_tip") + " " + T.t("cover_check"); }
+        Text {
+            text: T.t("cover_step1");
+            font-weight: 700;
+        }
+        Hint { text: T.t("cover_step1_hint"); }
+        Button {
+            text: T.t("cover_save_tpl");
+            clicked => { CoverDlg.save-template(); }
+        }
+        Text {
+            text: T.t("cover_step2");
+            font-weight: 700;
+        }
+        Hint { text: T.t("cover_make_hint"); }
+        Button {
+            text: T.t("cover_make");
+            clicked => { CoverDlg.make-cover(); }
+        }
+        HorizontalLayout {
+            alignment: end;
+            Button {
+                text: T.t("close");
+                clicked => { CoverDlg.open = false; }
+            }
+        }
+    }
+}
+
+export struct SpotRow {
+    name: string,
+    usage: string,
+    cmyk: string,
+    print: string,
+    swatch: color,
+    aliases: string,
+}
+
+// Spot color library and the .ase export.
+export global SpotsDlg {
+    in-out property <bool> open;
+    in-out property <[SpotRow]> rows;
+    in-out property <int> current: 0;
+    callback copy-name(int);
+    callback save-ase();
+}
+
+export component SpotsPanel inherits Modal {
+    title: T.t("spots_title");
+    card-width: 780px;
+    card-height: 640px;
+    close => { SpotsDlg.open = false; }
+    VerticalLayout {
+        padding: 14px;
+        spacing: 8px;
+        Text {
+            text: T.t("spots_intro");
+            wrap: word-wrap;
+        }
+        // header and rows share the columns: name 170, use (rest), CMYK 120, printed 70
+        HorizontalLayout {
+            vertical-stretch: 0;
+            padding-left: 10px;
+            padding-right: 10px;
+            spacing: 10px;
+            Text { text: T.t("spots_col_name"); color: Theme.text-dim; font-weight: 600; width: 170px; }
+            Text { text: T.t("spots_col_use"); color: Theme.text-dim; font-weight: 600; horizontal-stretch: 1; }
+            Text { text: T.t("spots_col_cmyk"); color: Theme.text-dim; font-weight: 600; width: 120px; }
+            Text { text: T.t("spots_col_print"); color: Theme.text-dim; font-weight: 600; width: 70px; }
+        }
+        ScrollView {
+            vertical-stretch: 1;
+            VerticalLayout {
+                spacing: 2px;
+                for r[i] in SpotsDlg.rows: Rectangle {
+                    background: i == SpotsDlg.current ? Theme.selected : sta.has-hover ? Theme.control-hover : transparent;
+                    border-radius: 5px;
+                    sta := TouchArea {
+                        clicked => { SpotsDlg.current = i; }
+                        double-clicked => { SpotsDlg.copy-name(i); }
+                    }
+                    HorizontalLayout {
+                        padding: 8px;
+                        padding-left: 10px;
+                        padding-right: 10px;
+                        spacing: 10px;
+                        // swatch and name centered on one line, level with the first line of the use
+                        HorizontalLayout {
+                            width: 170px;
+                            height: 18px;
+                            spacing: 8px;
+                            alignment: start;
+                            Rectangle {
+                                width: 15px;
+                                height: 15px;
+                                y: (parent.height - 15px) / 2;
+                                border-radius: 3px;
+                                background: r.swatch;
+                                border-width: 1px;
+                                border-color: Theme.border;
+                            }
+                            Text {
+                                text: r.name;
+                                color: Theme.text;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                            }
+                        }
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            alignment: start;
+                            spacing: 2px;
+                            Text { text: r.usage; color: Theme.text; wrap: word-wrap; min-height: 18px; vertical-alignment: center; }
+                            Text { text: r.aliases; color: Theme.text-faint; font-size: 11px; wrap: word-wrap; }
+                        }
+                        VerticalLayout {
+                            width: 120px;
+                            alignment: start;
+                            Text { text: r.cmyk; color: Theme.text-dim; height: 18px; vertical-alignment: center; }
+                        }
+                        VerticalLayout {
+                            width: 70px;
+                            alignment: start;
+                            Text { text: r.print; color: Theme.text-dim; height: 18px; vertical-alignment: center; }
+                        }
+                    }
+                }
+            }
+        }
+        Hint { text: T.t("spots_howto"); }
+        HorizontalLayout {
+            spacing: 8px;
+            Button {
+                text: T.t("spots_copy");
+                clicked => { SpotsDlg.copy-name(SpotsDlg.current); }
+            }
+            Button {
+                text: T.t("spots_save");
+                clicked => { SpotsDlg.save-ase(); }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Button {
+                text: T.t("close");
+                clicked => { SpotsDlg.open = false; }
+            }
+        }
+    }
+}
+
+export struct Lesson {
+    title: string,
+    desc: string,
+    ok: bool,
+}
+
+// Help → Sample files: the lessons, opened with their preset.
+export global ExamplesDlg {
+    in-out property <bool> open;
+    in-out property <[Lesson]> lessons;
+    in-out property <bool> has-dir;
+    in-out property <int> current: 0;
+    callback open-lesson(int);
+    callback guide();
+    callback folder();
+}
+
+export component ExamplesPanel inherits Modal {
+    title: T.t("ex_title");
+    card-width: 640px;
+    card-height: 540px;
+    close => { ExamplesDlg.open = false; }
+    VerticalLayout {
+        padding: 14px;
+        spacing: 8px;
+        Text {
+            text: T.t("ex_intro");
+            wrap: word-wrap;
+        }
+        ScrollView {
+            vertical-stretch: 1;
+            VerticalLayout {
+                spacing: 2px;
+                for l[i] in ExamplesDlg.lessons: Rectangle {
+                    background: i == ExamplesDlg.current ? Theme.selected : transparent;
+                    border-radius: 3px;
+                    TouchArea {
+                        enabled: l.ok;
+                        clicked => { ExamplesDlg.current = i; }
+                        double-clicked => { ExamplesDlg.open-lesson(i); }
+                    }
+                    VerticalLayout {
+                        padding: 6px;
+                        Text {
+                            text: l.title;
+                            font-weight: 700;
+                            color: l.ok ? Theme.text : Theme.text-faint;
+                        }
+                        Text {
+                            text: l.desc;
+                            wrap: word-wrap;
+                            color: Theme.text-dim;
+                        }
+                    }
+                }
+            }
+        }
+        if !ExamplesDlg.has-dir: Text {
+            text: T.t("ex_missing");
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Button {
+                text: T.t("ex_open");
+                primary: true;
+                enabled: ExamplesDlg.has-dir;
+                clicked => { ExamplesDlg.open-lesson(ExamplesDlg.current); }
+            }
+            Button {
+                text: T.t("ex_guide");
+                clicked => { ExamplesDlg.guide(); }
+            }
+            Button {
+                text: T.t("ex_folder");
+                enabled: ExamplesDlg.has-dir;
+                clicked => { ExamplesDlg.folder(); }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Button {
+                text: T.t("close");
+                clicked => { ExamplesDlg.open = false; }
+            }
+        }
+    }
+}
+
+// About: version, license, links.
+export global AboutDlg {
+    in-out property <bool> open;
+    in-out property <string> version;
+    in-out property <string> components;
+    callback link(string);
+    callback show-license();
+    callback show-notices();
+}
+
+export component AboutPanel inherits Modal {
+    title: T.t("about_title");
+    card-width: 560px;
+    card-height: 0px;
+    close => { AboutDlg.open = false; }
+    VerticalLayout {
+        padding: 18px;
+        spacing: 12px;
+        HorizontalLayout {
+            spacing: 18px;
+            Image {
+                source: @image-url("../assets/logo-dark.png");
+                width: 96px;
+                height: 96px;
+            }
+            VerticalLayout {
+                spacing: 6px;
+                Text {
+                    text: "Imprimo";
+                    font-size: 26px;
+                    font-weight: 600;
+                }
+                Text { text: T.f("about_version", "v=" + AboutDlg.version); }
+                Text {
+                    text: T.t("about_desc");
+                    wrap: word-wrap;
+                }
+                Text { text: "© Maxim Darák"; }
+                Text {
+                    text: T.t("about_credits");
+                    wrap: word-wrap;
+                }
+            }
+        }
+        Text {
+            text: T.f("about_license", "gpl=GNU GPL v3.0");
+            wrap: word-wrap;
+        }
+        Text {
+            text: T.t("about_commercial");
+            wrap: word-wrap;
+        }
+        // no warranty, in plain words (the GPL says it in sections 15 and 16)
+        Text {
+            text: T.t("about_disclaimer");
+            wrap: word-wrap;
+            color: Theme.text-dim;
+            font-size: Theme.font-small;
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Button {
+                text: "github.com/imprimo-imposition/imprimo";
+                clicked => { AboutDlg.link("repo"); }
+            }
+            Button {
+                text: "ko-fi.com/imprimo";
+                clicked => { AboutDlg.link("support"); }
+            }
+        }
+        Text {
+            text: AboutDlg.components;
+            color: Theme.hint;
+            font-size: 11px;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Button {
+                text: T.t("about_show_license");
+                clicked => { AboutDlg.show-license(); }
+            }
+            Button {
+                text: T.t("about_show_notices");
+                clicked => { AboutDlg.show-notices(); }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Button {
+                text: T.t("close");
+                primary: true;
+                clicked => { AboutDlg.open = false; }
+            }
+        }
+    }
+}
+
+// A long read-only text (license, third-party notices) or the problem report.
+export global TextDlg {
+    in-out property <bool> open;
+    in-out property <string> dlg-title;
+    in-out property <string> intro;
+    in-out property <string> body;
+    in-out property <bool> editable;
+    in-out property <string> action1;
+    in-out property <string> action2;
+    callback act(int);
+}
+
+export component TextPanel inherits Modal {
+    title: TextDlg.dlg-title;
+    card-width: 720px;
+    card-height: 620px;
+    close => { TextDlg.open = false; }
+    VerticalLayout {
+        padding: 12px;
+        spacing: 8px;
+        if TextDlg.intro != "": Text {
+            text: TextDlg.intro;
+            wrap: word-wrap;
+        }
+        TextArea {
+            vertical-stretch: 1;
+            text <=> TextDlg.body;
+            read-only: !TextDlg.editable;
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            if TextDlg.action1 != "": Button {
+                text: TextDlg.action1;
+                clicked => { TextDlg.act(1); }
+            }
+            if TextDlg.action2 != "": Button {
+                text: TextDlg.action2;
+                clicked => { TextDlg.act(2); }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Button {
+                text: T.t("close");
+                clicked => { TextDlg.open = false; }
+            }
+        }
+    }
+}
+
+// Settings: language, appearance, update check (the gear in the top bar, app menu → Settings…).
+export global SettingsDlg {
+    in-out property <bool> open;
+    in-out property <string> version;
+}
+
+// Settings, grouped like macOS System Settings: a coloured icon tile per row, switches for
+// on/off, segments for two or three choices.
+component SettingGroup inherits VerticalLayout {
+    in property <string> caption;
+    spacing: 6px;
+    Text {
+        text: root.caption;
+        color: Theme.text-faint;
+        font-size: Theme.font-small;
+        font-weight: 600;
+        x: 2px;
+    }
+    Rectangle {
+        background: Theme.control;
+        border-radius: 9px;
+        border-width: 1px;
+        border-color: Theme.border;
+        VerticalLayout {
+            @children
+        }
+    }
+}
+
+component SettingRow inherits Rectangle {
+    in property <image> icon;
+    in property <color> tile;
+    in property <string> title;
+    in property <string> sub;
+    in property <bool> first;
+    min-height: 44px;
+    // the line between rows
+    if !root.first: Rectangle {
+        x: 46px;
+        y: 0;
+        width: parent.width - 46px;
+        height: 1px;
+        background: Theme.border;
+    }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        padding-top: 7px;
+        padding-bottom: 7px;
+        spacing: 10px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 26px;
+                height: 26px;
+                border-radius: 7px;
+                background: root.tile;
+                Icon {
+                    source: root.icon;
+                    width: 15px;
+                    height: 15px;
+                    tint: white;
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            spacing: 1px;
+            Text {
+                text: root.title;
+                color: Theme.text;
+            }
+            if root.sub != "": Text {
+                text: root.sub;
+                color: Theme.text-faint;
+                font-size: Theme.font-small;
+                wrap: word-wrap;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            @children
+        }
+    }
+}
+
+// two or three choices side by side
+component SegPick inherits Rectangle {
+    in property <[string]> items;
+    in property <int> current;
+    callback picked(int);
+    border-radius: Theme.radius + 1px;
+    clip: true;
+    background: Theme.border;
+    height: 26px;
+    HorizontalLayout {
+        spacing: 1px;
+        for it[i] in root.items: Rectangle {
+            background: i == root.current ? Theme.selected : sa.has-hover ? Theme.control-hover : Theme.panel;
+            min-width: st.preferred-width + 20px;
+            st := Text {
+                text: it;
+                font-size: Theme.font-small;
+                color: i == root.current ? Theme.selected-text : Theme.text;
+            }
+            sa := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.picked(i); }
+            }
+        }
+    }
+    Rectangle {
+        border-width: 1px;
+        border-color: Theme.border;
+        border-radius: Theme.radius + 1px;
+        background: transparent;
+    }
+}
+
+export component SettingsPanel inherits Modal {
+    in property <[string]> languages;
+    in property <int> language-index;
+    in property <int> theme-index;
+    in property <bool> updates-auto;
+    in property <bool> tool-labels;
+    in property <bool> save-summary;
+    in property <bool> novice;
+    callback level(bool);
+    callback wizard();
+    callback language(int);
+    callback theme(int);
+    callback updates-auto-changed(bool);
+    callback tool-labels-changed(bool);
+    callback save-summary-changed(bool);
+    callback accent(int);
+    callback check-updates();
+    title: T.t("settings_title");
+    card-width: 500px;
+    close => { SettingsDlg.open = false; }
+    VerticalLayout {
+        padding: 16px;
+        padding-top: 4px;
+        spacing: 14px;
+        SettingGroup {
+            caption: T.t("set_group_look");
+            SettingRow {
+                first: true;
+                icon: @image-url("icons/languages.svg");
+                tile: #3D8BF2;
+                title: T.t("language");
+                ComboBox {
+                    width: 150px;
+                    model: root.languages;
+                    current-index: root.language-index;
+                    selected => { root.language(self.current-index); }
+                }
+            }
+            SettingRow {
+                icon: @image-url("icons/sun.svg");
+                tile: #6E6E74;
+                title: T.t("appearance");
+                SegPick {
+                    items: [T.t("theme_system"), T.t("theme_light"), T.t("theme_dark")];
+                    current: root.theme-index;
+                    picked(i) => { root.theme(i); }
+                }
+            }
+            SettingRow {
+                icon: @image-url("icons/palette.svg");
+                tile: Theme.accent;
+                title: T.t("accent_label");
+                sub: T.t("accent_sub");
+                HorizontalLayout {
+                    spacing: 10px;
+                    for c[i] in [{ col: #7C7FF2, tip: T.t("accent_violet") }, { col: #3D8BF2, tip: T.t("accent_blue") }]: Rectangle {
+                        width: 24px;
+                        height: 24px;
+                        border-radius: 12px;
+                        border-width: (Theme.blue ? 1 : 0) == i ? 2px : 0px;
+                        border-color: Theme.selected-text;
+                        Rectangle {
+                            width: 16px;
+                            height: 16px;
+                            border-radius: 8px;
+                            background: c.col;
+                        }
+                        TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.accent(i); }
+                        }
+                    }
+                }
+            }
+        }
+        SettingGroup {
+            caption: T.t("set_group_work");
+            SettingRow {
+                first: true;
+                icon: @image-url("icons/graduation-cap.svg");
+                tile: #2E9D55;
+                title: T.t("level");
+                sub: T.t("level_sub");
+                SegPick {
+                    items: [T.t("level_novice"), T.t("level_advanced")];
+                    current: root.novice ? 0 : 1;
+                    picked(i) => { root.level(i == 0); }
+                }
+            }
+            SettingRow {
+                icon: @image-url("icons/wand-sparkles.svg");
+                tile: #C27A00;
+                title: T.t("wiz_action");
+                Button {
+                    text: T.t("set_run");
+                    clicked => { root.wizard(); }
+                }
+            }
+            SettingRow {
+                icon: @image-url("icons/tag.svg");
+                tile: #6E6E74;
+                title: T.t("set_tool_labels_t");
+                sub: T.t("set_tool_labels_s");
+                Switch {
+                    checked: root.tool-labels;
+                    toggled => { root.tool-labels-changed(self.checked); }
+                }
+            }
+            SettingRow {
+                icon: @image-url("icons/file-check.svg");
+                tile: #E0187A;
+                title: T.t("set_save_summary_t");
+                Switch {
+                    checked: root.save-summary;
+                    toggled => { root.save-summary-changed(self.checked); }
+                }
+            }
+        }
+        SettingGroup {
+            caption: T.t("set_group_updates");
+            SettingRow {
+                first: true;
+                icon: @image-url("icons/refresh-cw.svg");
+                tile: #00A3D9;
+                title: T.t("upd_auto_t");
+                sub: T.t("upd_auto_s");
+                Switch {
+                    checked: root.updates-auto;
+                    toggled => { root.updates-auto-changed(self.checked); }
+                }
+            }
+            SettingRow {
+                icon: @image-url("icons/info.svg");
+                tile: #6E6E74;
+                title: "Imprimo " + SettingsDlg.version;
+                Button {
+                    text: T.t("upd_now");
+                    clicked => { root.check-updates(); }
+                }
+            }
+        }
+        HorizontalLayout {
+            alignment: end;
+            Button {
+                text: T.t("close");
+                primary: true;
+                clicked => { SettingsDlg.open = false; }
+            }
+        }
+    }
+}
+
+// Small pills to pick one answer (wizard questions).
+component Choice inherits HorizontalLayout {
+    in property <[string]> items;
+    in-out property <int> current;
+    spacing: 4px;
+    alignment: end;
+    for it[i] in root.items: Rectangle {
+        width: max(54px, ct.preferred-width + 20px);
+        height: 26px;
+        border-radius: 13px;
+        background: i == root.current ? Theme.selected : cta.has-hover ? Theme.control-hover : Theme.control;
+        border-width: 1px;
+        border-color: i == root.current ? Theme.accent.with-alpha(0.7) : Theme.border;
+        ct := Text {
+            text: it;
+            font-size: 12px;
+            color: i == root.current ? Theme.accent : Theme.text;
+            font-weight: i == root.current ? 600 : 400;
+        }
+        cta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.current = i; }
+        }
+    }
+}
+
+// First start: beginner (with the guide) or advanced.
+export global WelcomeDlg {
+    in-out property <bool> open;
+}
+
+export component WelcomePanel inherits Modal {
+    callback chosen(bool, bool); // beginner?, ask again at the next start?
+    in-out property <bool> novice: true;
+    in-out property <bool> dont-ask: true;
+    title: T.t("welcome_title");
+    card-width: 520px;
+    close => { WelcomeDlg.open = false; root.chosen(root.novice, !root.dont-ask); }
+    VerticalLayout {
+        padding: 16px;
+        padding-top: 4px;
+        spacing: 12px;
+        Text {
+            text: T.t("welcome_intro");
+            color: Theme.text-dim;
+            wrap: word-wrap;
+        }
+        Rectangle {
+            height: 130px;
+            property <length> cw: (self.width - 10px) / 2;
+            for o[i] in [
+                { icon: @image-url("icons/wand-sparkles.svg"), name: T.t("level_novice"), desc: T.t("level_novice_d") },
+                { icon: @image-url("icons/settings.svg"), name: T.t("level_advanced"), desc: T.t("level_advanced_d") },
+            ]: Rectangle {
+                property <bool> on: (i == 0) == root.novice;
+                x: i * (parent.cw + 10px);
+                width: parent.cw;
+                height: parent.height;
+                border-radius: 10px;
+                background: self.on ? Theme.accent.with-alpha(0.16) : ota.has-hover ? Theme.control-hover : Theme.control;
+                border-width: 1px;
+                border-color: self.on ? Theme.accent.with-alpha(0.7) : Theme.border;
+                VerticalLayout {
+                    padding: 12px;
+                    spacing: 6px;
+                    alignment: start;
+                    Icon {
+                        source: o.icon;
+                        width: 22px;
+                        height: 22px;
+                        tint: on ? Theme.selected-text : Theme.text-dim;
+                    }
+                    Text {
+                        text: o.name;
+                        font-weight: 600;
+                        color: on ? Theme.selected-text : Theme.text;
+                    }
+                    Text {
+                        text: o.desc;
+                        color: Theme.text-dim;
+                        font-size: 11px;
+                        wrap: word-wrap;
+                    }
+                }
+                ota := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.novice = i == 0; }
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: 10px;
+            CheckBox {
+                text: T.t("welcome_dont_ask");
+                checked <=> root.dont-ask;
+                horizontal-stretch: 1;
+            }
+            Button {
+                text: T.t("wiz_continue");
+                primary: true;
+                clicked => { WelcomeDlg.open = false; root.chosen(root.novice, !root.dont-ask); }
+            }
+        }
+    }
+}
+
+// The guide “What are you printing?”: job, a few questions, summary.
+export global WizardDlg {
+    in-out property <bool> open;
+    in-out property <int> step: 0;
+    in-out property <int> job: 0;
+    in-out property <int> duplex: 0;  // 0 yes, 1 no
+    in-out property <int> sheet: 0;   // SRA3, A3, A4
+}
+
+export component WizardPanel inherits Modal {
+    in property <bool> has-file;
+    in property <bool> at-start;
+    callback at-start-changed(bool);
+    callback advanced();      // the level switch: go on without the guide
+    callback back-to-choice();
+    callback finish(int, bool, int); // job, both sides, sheet
+    property <[{icon: image, name: string}]> jobs: [
+        { icon: @image-url("icons/users.svg"), name: T.t("wiz_job_cards") },
+        { icon: @image-url("icons/stamp.svg"), name: T.t("wiz_job_labels") },
+        { icon: @image-url("icons/file-text.svg"), name: T.t("wiz_job_flyers") },
+        { icon: @image-url("icons/book-open.svg"), name: T.t("wiz_job_invite") },
+        { icon: @image-url("icons/book-copy.svg"), name: T.t("wiz_job_booklet") },
+        { icon: @image-url("icons/layers.svg"), name: T.t("wiz_job_book") },
+        { icon: @image-url("icons/scissors.svg"), name: T.t("wiz_job_tickets") },
+        { icon: @image-url("icons/grid-2x2.svg"), name: T.t("wiz_job_poster") },
+    ];
+    // cards, flyers and tickets ask about both sides; the rest is fixed by the job
+    property <bool> asks-duplex: WizardDlg.job == 0 || WizardDlg.job == 2 || WizardDlg.job == 6;
+    property <[string]> sheets: ["SRA3", "A3", "A4"];
+    property <[string]> presets: [
+        WizardDlg.duplex == 0 ? "preset_cards" : "preset_cards_1s", "preset_cards_1s",
+        WizardDlg.duplex == 0 ? "preset_cards" : "preset_cards_1s", "preset_invite", "preset_booklet",
+        "preset_signatures", "preset_tickets", "preset_poster"];
+    title: T.t("wiz_title");
+    card-width: 600px;
+    close => { WizardDlg.open = false; }
+    VerticalLayout {
+        padding: 16px;
+        padding-top: 0px;
+        spacing: 10px;
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: T.f("wiz_step", "n=" + (WizardDlg.step + 1));
+                color: Theme.text-faint;
+                font-size: 11px;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            // Beginner | Advanced – switching to advanced closes the guide
+            for lv[i] in [T.t("level_novice"), T.t("level_advanced")]: Rectangle {
+                width: lt.preferred-width + 20px;
+                height: 24px;
+                border-radius: 12px;
+                background: i == 0 ? Theme.selected : lta.has-hover ? Theme.control-hover : Theme.control;
+                border-width: 1px;
+                border-color: i == 0 ? Theme.accent.with-alpha(0.7) : Theme.border;
+                lt := Text {
+                    text: lv;
+                    font-size: 11px;
+                    color: i == 0 ? Theme.accent : Theme.text;
+                    font-weight: i == 0 ? 600 : 400;
+                }
+                lta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        if i == 1 {
+                            WizardDlg.open = false;
+                            root.advanced();
+                        }
+                    }
+                }
+            }
+        }
+        if WizardDlg.step == 0: VerticalLayout {
+            spacing: 10px;
+            Text {
+                text: T.t("wiz_intro");
+                color: Theme.text-dim;
+                wrap: word-wrap;
+            }
+            // 4 × 2 tiles of one size
+            Rectangle {
+                height: 2 * 74px + 8px;
+                property <length> cw: (self.width - 3 * 8px) / 4;
+                for j[i] in root.jobs: Rectangle {
+                    x: mod(i, 4) * (parent.cw + 8px);
+                    y: floor(i / 4) * (74px + 8px);
+                    width: parent.cw;
+                    height: 74px;
+                    border-radius: 8px;
+                    background: i == WizardDlg.job ? Theme.selected : jta.has-hover ? Theme.control-hover : Theme.control;
+                    border-width: 1px;
+                    border-color: i == WizardDlg.job ? Theme.accent.with-alpha(0.7) : Theme.border;
+                    Icon {
+                        y: 12px;
+                        source: j.icon;
+                        width: 20px;
+                        height: 20px;
+                        tint: i == WizardDlg.job ? Theme.selected-text : Theme.text-dim;
+                    }
+                    Text {
+                        x: 4px;
+                        y: 38px;
+                        width: parent.width - 8px;
+                        height: 32px;
+                        text: j.name;
+                        font-size: 11px;
+                        wrap: word-wrap;
+                        overflow: elide;
+                        horizontal-alignment: center;
+                        color: i == WizardDlg.job ? Theme.selected-text : Theme.text;
+                        font-weight: i == WizardDlg.job ? 600 : 400;
+                    }
+                    jta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { WizardDlg.job = i; }
+                        double-clicked => { WizardDlg.job = i; WizardDlg.step = 1; }
+                    }
+                }
+            }
+        }
+        if WizardDlg.step == 1: VerticalLayout {
+            spacing: 10px;
+            Text {
+                text: root.jobs[WizardDlg.job].name;
+                font-weight: 600;
+                color: Theme.text;
+            }
+            if root.asks-duplex: HorizontalLayout {
+                spacing: 10px;
+                Text {
+                    text: T.t("wiz_q_duplex");
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    color: Theme.text;
+                }
+                Choice {
+                    items: [T.t("yes"), T.t("no")];
+                    current <=> WizardDlg.duplex;
+                }
+            }
+            HorizontalLayout {
+                spacing: 10px;
+                Text {
+                    text: T.t("wiz_q_sheet");
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    color: Theme.text;
+                }
+                Choice {
+                    items: root.sheets;
+                    current <=> WizardDlg.sheet;
+                }
+            }
+            Text {
+                text: T.t("wiz_bleed_note");
+                color: Theme.text-faint;
+                font-size: 11px;
+                wrap: word-wrap;
+            }
+        }
+        if WizardDlg.step == 2: VerticalLayout {
+            spacing: 8px;
+            Text {
+                text: T.t("wiz_done");
+                font-weight: 600;
+                color: Theme.text;
+            }
+            Text {
+                text: root.jobs[WizardDlg.job].name
+                    + (root.asks-duplex ? " · " + (WizardDlg.duplex == 0 ? T.t("wiz_two") : T.t("wiz_one")) : "")
+                    + " · " + T.f("wiz_sheet", "s=" + root.sheets[WizardDlg.sheet]);
+                color: Theme.text;
+                wrap: word-wrap;
+            }
+            Text {
+                text: T.f("wiz_preset", "p=" + T.t(root.presets[WizardDlg.job]));
+                color: Theme.text-dim;
+                wrap: word-wrap;
+            }
+            Text {
+                text: T.t("wiz_after");
+                color: Theme.text-faint;
+                font-size: 11px;
+                wrap: word-wrap;
+            }
+        }
+        if WizardDlg.step == 0: CheckBox {
+            text: T.t("wiz_at_start");
+            checked: root.at-start;
+            toggled => { root.at-start-changed(self.checked); }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            if WizardDlg.step == 0: Button {
+                text: "← " + T.t("wiz_back_level");
+                clicked => {
+                    WizardDlg.open = false;
+                    root.back-to-choice();
+                }
+            }
+            if WizardDlg.step > 0: Button {
+                text: T.t("wiz_back");
+                clicked => { WizardDlg.step -= 1; }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            if WizardDlg.step < 2: Button {
+                text: T.t("wiz_next");
+                primary: true;
+                clicked => { WizardDlg.step += 1; }
+            }
+            if WizardDlg.step == 2: Button {
+                text: root.has-file ? T.t("wiz_apply") : T.t("wiz_open");
+                primary: true;
+                clicked => {
+                    WizardDlg.open = false;
+                    root.finish(WizardDlg.job, !root.asks-duplex || WizardDlg.duplex == 0, WizardDlg.sheet);
+                }
+            }
+        }
+    }
+}
+
+// Booklet: how the printed sheets become the booklet – an animation in four steps
+// (sheets, nesting, folding, the finished booklet). Saddle stitch: sheet k carries
+// N-2k+2 | 2k-1 on the front and 2k | N-2k+1 on the back (N = 4 × sheets).
+export global FoldDlg {
+    in-out property <bool> open;
+    in-out property <int> sheets: 3;
+}
+
+export component FoldPanel inherits Modal {
+    property <int> shown: min(FoldDlg.sheets, 6);
+    property <int> pages: FoldDlg.sheets * 4;
+    property <int> phase: 0;
+    property <length> stage-w: 540px;
+    property <length> stage-h: 230px;
+    property <length> sh: 120px;           // sheet height
+    property <length> sw: root.sh * 1.4;   // a spread of two pages
+    property <length> fan: root.shown > 1 ? min(70px, (root.stage-w - root.sw) / (root.shown - 1)) : 0px;
+    title: T.t("fold_title");
+    card-width: 600px;
+    close => { FoldDlg.open = false; }
+    Timer {
+        interval: 2200ms;
+        running: FoldDlg.open && root.phase < 3;
+        triggered => { root.phase += 1; }
+    }
+    VerticalLayout {
+        padding: 16px;
+        padding-top: 4px;
+        spacing: 10px;
+        Rectangle {
+            height: root.stage-h;
+            background: Theme.workspace;
+            border-radius: 8px;
+            clip: true;
+            // the sheets, the outer one (sheet 1) drawn last = on top; step 1 shows them
+            // side by side (smaller), then they go into one stack
+            for k in root.shown: sht := Rectangle {
+                property <int> sheet: root.shown - k;      // shown sheet number, last first
+                property <int> left: root.pages - 2 * self.sheet + 2;
+                property <int> right: 2 * self.sheet - 1;
+                property <length> h0: min(root.sh, (root.stage-w - 24px - (root.shown - 1) * 14px) / root.shown / 1.4);
+                property <length> row-w: root.shown * self.h0-w + (root.shown - 1) * 14px;
+                property <length> h0-w: self.h0 * 1.4;
+                property <length> xs: (parent.width - root.sw) / 2 + (self.sheet - 1) * 3px;
+                height: root.phase == 0 ? self.h0 : root.sh;
+                width: self.height * 1.4;
+                x: root.phase == 0 ? (parent.width - self.row-w) / 2 + (self.sheet - 1) * (self.h0-w + 14px)
+                    : root.phase == 3 ? self.xs - root.sw / 4 - 40px : self.xs;
+                y: root.phase == 0 ? (parent.height - self.h0) / 2 - 14px : (parent.height - root.sh) / 2 + (self.sheet - 1) * 3px - 8px;
+                animate x, y, height { duration: 900ms; easing: ease-in-out; }
+                // left page: folds away behind the right one
+                Rectangle {
+                    property <length> full: sht.width / 2;
+                    width: root.phase >= 2 ? 0px : self.full;
+                    x: self.full - self.width;
+                    height: parent.height;
+                    background: white;
+                    border-width: 1px;
+                    border-color: #b8bcc6;
+                    clip: true;
+                    animate width { duration: 900ms; easing: ease-in-out; }
+                    Text {
+                        text: sht.left;
+                        font-size: sht.height * 0.25;
+                        font-weight: 600;
+                        color: #3a3f4b;
+                    }
+                }
+                // right page
+                Rectangle {
+                    x: sht.width / 2;
+                    width: sht.width / 2;
+                    height: parent.height;
+                    background: white;
+                    border-width: 1px;
+                    border-color: #b8bcc6;
+                    Text {
+                        text: sht.right;
+                        font-size: sht.height * 0.25;
+                        font-weight: 600;
+                        color: sht.sheet == 1 ? #6b7cf0 : #3a3f4b;
+                    }
+                }
+                // the fold and the stitches
+                Rectangle {
+                    x: sht.width / 2 - 0.5px;
+                    width: 1px;
+                    height: parent.height;
+                    background: root.phase >= 1 ? #8b9cf5 : #b8bcc6;
+                }
+                for st in [0.28, 0.72]: Rectangle {
+                    x: sht.width / 2 - 2px;
+                    y: parent.height * st - 8px;
+                    width: 4px;
+                    height: 16px;
+                    border-radius: 2px;
+                    background: #5d6371;
+                    opacity: root.phase >= 2 ? 1 : 0;
+                    animate opacity { duration: 500ms; delay: 600ms; }
+                }
+                // sheet number and its back, under every sheet in step 1
+                Text {
+                    y: parent.height + 6px;
+                    width: parent.width;
+                    horizontal-alignment: center;
+                    text: T.f("fold_sheet", "n=" + sht.sheet) + "\n" + T.f("fold_back", "a=" + (2 * sht.sheet) + "|b=" + (root.pages - 2 * sht.sheet + 1));
+                    font-size: 11px;
+                    color: Theme.text-dim;
+                    opacity: root.phase == 0 ? 1 : 0;
+                    animate opacity { duration: 300ms; }
+                }
+            }
+            // step 4: the page order of the finished booklet
+            Text {
+                x: parent.width / 2 + 30px;
+                y: (parent.height - self.preferred-height) / 2;
+                width: parent.width / 2 - 50px;
+                text: "1 → 2 → 3 → … → " + root.pages;
+                font-size: 18px;
+                font-weight: 600;
+                color: Theme.accent;
+                wrap: word-wrap;
+                opacity: root.phase == 3 ? 1 : 0;
+                animate opacity { duration: 500ms; delay: 500ms; }
+            }
+            if FoldDlg.sheets > root.shown: Text {
+                x: 10px;
+                y: parent.height - 20px;
+                text: T.t("fold_more");
+                font-size: 11px;
+                color: Theme.text-faint;
+            }
+        }
+        Text {
+            text: [T.t("fold_s1"), T.t("fold_s2"), T.t("fold_s3"), T.t("fold_s4")][root.phase];
+            wrap: word-wrap;
+            color: Theme.text;
+            min-height: 34px;
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            for i in 4: Rectangle {
+                width: 22px;
+                height: 6px;
+                border-radius: 3px;
+                background: i <= root.phase ? Theme.accent : Theme.control-hover;
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.phase = i; }
+                }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Button {
+                text: T.t("fold_replay");
+                clicked => { root.phase = 0; }
+            }
+            Button {
+                text: T.t("close");
+                primary: true;
+                clicked => { FoldDlg.open = false; }
+            }
+        }
+    }
+}
+
+// Signatures (V2 / sewn): sheets → folded signatures → gathered one after another (spine
+// view with the collation marks) → milled and glued, or sewn.
+export struct SigInfo {
+    start: int,  // first page
+    pages: int,
+}
+
+export global SigFoldDlg {
+    in-out property <bool> open;
+    in-out property <[SigInfo]> sigs;
+    in-out property <bool> sewn;
+}
+
+export component SigFoldPanel inherits Modal {
+    property <int> shown: min(SigFoldDlg.sigs.length, 8);
+    property <int> phase: 0;
+    property <int> last-page: SigFoldDlg.sigs.length > 0 ? SigFoldDlg.sigs[SigFoldDlg.sigs.length - 1].start + SigFoldDlg.sigs[SigFoldDlg.sigs.length - 1].pages - 1 : 0;
+    property <length> stage-w: 540px;
+    property <length> stage-h: 230px;
+    property <length> gap: 12px;
+    // step 1: sheets in a row
+    property <length> sheet-w: min(110px, (root.stage-w - 24px - (root.shown - 1) * root.gap) / max(1, root.shown));
+    property <length> sheet-h: root.sheet-w * 0.72;
+    // step 2: folded signatures (a page)
+    property <length> page-w: root.sheet-w * 0.5;
+    property <length> page-h: root.page-w * 1.4;
+    // steps 3–4: spine view, one slab per signature, thickness by its pages
+    property <length> slab-h: 150px;
+    property <length> unit: min(2px, (root.stage-w - 120px) / max(1, root.last-page));
+    title: T.t("sigf_title");
+    card-width: 600px;
+    close => { SigFoldDlg.open = false; }
+    Timer {
+        interval: 2600ms;
+        running: SigFoldDlg.open && root.phase < 3;
+        triggered => { root.phase += 1; }
+    }
+    VerticalLayout {
+        padding: 16px;
+        padding-top: 4px;
+        spacing: 10px;
+        Rectangle {
+            height: root.stage-h;
+            background: Theme.workspace;
+            border-radius: 8px;
+            clip: true;
+            property <length> row-w: root.shown * root.sheet-w + (root.shown - 1) * root.gap;
+            property <length> slabs-w: (root.last-page / 1) * root.unit + root.shown * 6px;
+            for sg[i] in SigFoldDlg.sigs: sb := Rectangle {
+                property <length> thick: max(6px, sg.pages * root.unit + 4px);
+                property <length> spine-x: (parent.width - parent.slabs-w) / 2 + sg.start * root.unit + i * 6px;
+                visible: i < root.shown;
+                width: root.phase == 0 ? root.sheet-w : root.phase == 1 ? root.page-w : self.thick;
+                height: root.phase == 0 ? root.sheet-h : root.phase == 1 ? root.page-h : root.slab-h;
+                x: root.phase <= 1 ? (parent.width - parent.row-w) / 2 + i * (root.sheet-w + root.gap) + (root.phase == 1 ? (root.sheet-w - root.page-w) / 2 : 0px) : self.spine-x;
+                y: (parent.height - self.height) / 2 - (root.phase <= 1 ? 12px : 0px);
+                background: root.phase >= 2 ? #e9ebf0 : white;
+                border-width: 1px;
+                border-color: #b8bcc6;
+                animate x, y, width, height { duration: 1000ms; easing: ease-in-out; }
+                // fold lines on the flat sheet
+                Rectangle {
+                    x: parent.width / 2;
+                    width: 1px;
+                    height: parent.height;
+                    background: #8b9cf5;
+                    opacity: root.phase == 0 ? 1 : 0;
+                }
+                Rectangle {
+                    y: parent.height / 2;
+                    width: parent.width;
+                    height: 1px;
+                    background: #8b9cf5;
+                    opacity: root.phase == 0 && sg.pages >= 8 ? 1 : 0;
+                }
+                // the signature's thickness lines when folded
+                for l in min(6, sg.pages / 4): Rectangle {
+                    x: parent.width - 3px - l * 2px;
+                    width: 1px;
+                    height: parent.height;
+                    background: #c9ccd5;
+                    opacity: root.phase == 1 ? 1 : 0;
+                }
+                // collation mark: a black step on the spine, lower for every signature
+                Rectangle {
+                    x: 1px;
+                    width: parent.width - 2px;
+                    y: 8px + mod(i, 8) * ((root.slab-h - 30px) / 8);
+                    height: (root.slab-h - 30px) / 8;
+                    background: #202124;
+                    opacity: root.phase >= 2 ? 1 : 0;
+                    animate opacity { duration: 400ms; delay: 700ms; }
+                }
+                Text {
+                    y: parent.height + 6px;
+                    width: max(parent.width, 70px);
+                    x: (parent.width - self.width) / 2;
+                    horizontal-alignment: center;
+                    text: T.f("sigf_sig", "n=" + (i + 1)) + "\n" + T.f("sigf_pages", "a=" + sg.start + "|b=" + (sg.start + sg.pages - 1));
+                    font-size: 10px;
+                    color: Theme.text-dim;
+                    opacity: root.phase <= 1 ? 1 : 0;
+                    animate opacity { duration: 300ms; }
+                }
+            }
+            // step 4: glue under the milled spine, or the thread
+            Rectangle {
+                x: (parent.width - parent.slabs-w) / 2 - 6px;
+                width: parent.slabs-w + 6px;
+                y: (parent.height + root.slab-h) / 2 + 2px;
+                height: 8px;
+                border-radius: 3px;
+                background: SigFoldDlg.sewn ? transparent : #f2c14e;
+                opacity: root.phase == 3 ? 1 : 0;
+                animate opacity { duration: 500ms; }
+            }
+            if SigFoldDlg.sewn: Rectangle {
+                x: (parent.width - parent.slabs-w) / 2 - 6px;
+                width: parent.slabs-w + 6px;
+                y: (parent.height - 2px) / 2;
+                height: 2px;
+                background: #e0592a;
+                opacity: root.phase == 3 ? 1 : 0;
+                animate opacity { duration: 500ms; }
+            }
+            Text {
+                x: 14px;
+                y: 12px;
+                text: "1 → … → " + root.last-page;
+                font-size: 16px;
+                font-weight: 600;
+                color: Theme.accent;
+                opacity: root.phase == 3 ? 1 : 0;
+                animate opacity { duration: 500ms; delay: 500ms; }
+            }
+            if SigFoldDlg.sigs.length > root.shown: Text {
+                x: 10px;
+                y: parent.height - 20px;
+                text: T.t("fold_more");
+                font-size: 11px;
+                color: Theme.text-faint;
+            }
+        }
+        Text {
+            text: [T.t("sigf_s1"), T.t("sigf_s2"), T.t("sigf_s3"), SigFoldDlg.sewn ? T.t("sigf_s4_sewn") : T.t("sigf_s4_perfect")][root.phase];
+            wrap: word-wrap;
+            color: Theme.text;
+            min-height: 50px;
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            for i in 4: Rectangle {
+                width: 22px;
+                height: 6px;
+                border-radius: 3px;
+                background: i <= root.phase ? Theme.accent : Theme.control-hover;
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.phase = i; }
+                }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Button {
+                text: T.t("fold_replay");
+                clicked => { root.phase = 0; }
+            }
+            Button {
+                text: T.t("close");
+                primary: true;
+                clicked => { SigFoldDlg.open = false; }
+            }
+        }
+    }
+}
+
+// Hot folder: folder, preset, on/off and what happened.
+export global HotDlg {
+    in-out property <bool> open;
+    in-out property <string> dir;
+    in-out property <int> preset: 0;
+    in-out property <bool> on;
+    in-out property <int> count;
+    in-out property <[string]> log;
+    callback choose-dir();
+    callback clear-dir();
+    callback toggled(bool);
+    callback preset-changed(int);
+    callback open-dir();
+}
+
+export component HotPanel inherits Modal {
+    in property <[string]> presets;
+    title: T.t("hot_title");
+    card-width: 560px;
+    close => { HotDlg.open = false; }
+    VerticalLayout {
+        padding: 16px;
+        padding-top: 4px;
+        spacing: 10px;
+        Text {
+            text: T.t("hot_intro");
+            color: Theme.text-dim;
+            wrap: word-wrap;
+        }
+        Row {
+            label: T.t("hot_folder");
+            label-width: 110px;
+            Text {
+                text: HotDlg.dir != "" ? HotDlg.dir : T.t("hot_none");
+                color: HotDlg.dir != "" ? Theme.text : Theme.text-faint;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+                min-width: 0px;
+            }
+            Button {
+                text: T.t("hot_choose");
+                clicked => { HotDlg.choose-dir(); }
+            }
+            if HotDlg.dir != "": Button {
+                text: T.t("hot_clear");
+                clicked => { HotDlg.clear-dir(); }
+            }
+        }
+        Row {
+            label: T.t("hot_preset");
+            label-width: 110px;
+            ComboBox {
+                model: root.presets;
+                current-index <=> HotDlg.preset;
+                selected => { HotDlg.preset-changed(HotDlg.preset); }
+            }
+        }
+        Hint { text: T.t("hot_preset_tip"); }
+        CheckBox {
+            text: T.t("hot_on");
+            checked: HotDlg.on;
+            toggled => { HotDlg.toggled(self.checked); }
+        }
+        Text {
+            text: HotDlg.on ? T.f("hot_status_on", "n=" + HotDlg.count) : T.t("hot_status_off");
+            color: HotDlg.on ? Theme.ok : Theme.text-faint;
+            font-weight: 600;
+        }
+        if HotDlg.log.length > 0: Rectangle {
+            height: min(140px, HotDlg.log.length * 18px + 12px);
+            background: Theme.workspace;
+            border-radius: 6px;
+            Flickable {
+                x: 8px;
+                y: 6px;
+                width: parent.width - 16px;
+                height: parent.height - 12px;
+                content-height: HotDlg.log.length * 18px;
+                for l[i] in HotDlg.log: Text {
+                    y: i * 18px;
+                    width: parent.width;
+                    height: 18px;
+                    text: l;
+                    font-size: 11px;
+                    color: Theme.text-dim;
+                    overflow: elide;
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Button {
+                text: T.t("hot_open");
+                enabled: HotDlg.dir != "";
+                clicked => { HotDlg.open-dir(); }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Button {
+                text: T.t("close");
+                primary: true;
+                clicked => { HotDlg.open = false; }
+            }
+        }
+    }
+}
+
+// Batch: several PDFs, one preset, one go.
+export struct BatchRow {
+    name: string,
+    state: string, // "" waiting | ok | err
+    note: string,
+}
+
+export global BatchDlg {
+    in-out property <bool> open;
+    in-out property <[BatchRow]> rows;
+    in-out property <int> preset: 0;
+    in-out property <string> out-dir; // "" = next to the files
+    in-out property <bool> running;
+    in-out property <int> done;
+    in-out property <string> summary;
+    callback add();
+    callback clear();
+    callback remove(int);
+    callback choose-out();
+    callback start();
+    callback cancel();
+    callback open-out();
+}
+
+export component BatchPanel inherits Modal {
+    in property <[string]> presets;
+    title: T.t("batch_title");
+    card-width: 620px;
+    card-height: 560px;
+    close => { BatchDlg.open = false; }
+    VerticalLayout {
+        padding: 16px;
+        padding-top: 4px;
+        spacing: 10px;
+        Text {
+            text: T.t("batch_intro");
+            color: Theme.text-dim;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Button {
+                text: T.t("batch_add");
+                icon: @image-url("icons/plus.svg");
+                enabled: !BatchDlg.running;
+                clicked => { BatchDlg.add(); }
+            }
+            Button {
+                text: T.t("batch_clear");
+                enabled: !BatchDlg.running && BatchDlg.rows.length > 0;
+                clicked => { BatchDlg.clear(); }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Text {
+                text: T.f("batch_files", "n=" + BatchDlg.rows.length);
+                color: Theme.text-faint;
+                vertical-alignment: center;
+            }
+        }
+        Rectangle {
+            vertical-stretch: 1;
+            background: Theme.workspace;
+            border-radius: 6px;
+            clip: true;
+            if BatchDlg.rows.length == 0: Text {
+                width: parent.width - 40px;
+                text: T.t("batch_empty");
+                color: Theme.text-faint;
+                wrap: word-wrap;
+                horizontal-alignment: center;
+            }
+            Flickable {
+                content-height: BatchDlg.rows.length * 26px + 8px;
+                for r[i] in BatchDlg.rows: Rectangle {
+                    x: 6px;
+                    y: 4px + i * 26px;
+                    width: parent.width - 12px;
+                    height: 26px;
+                    border-radius: 4px;
+                    background: rta.has-hover ? Theme.control-hover : transparent;
+                    rta := TouchArea {}
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 4px;
+                        spacing: 8px;
+                        VerticalLayout {
+                            alignment: center;
+                            Icon {
+                                width: 14px;
+                                height: 14px;
+                                source: r.state == "ok" ? @image-url("icons/circle-check.svg") : r.state == "err" ? @image-url("icons/circle-x.svg") : @image-url("icons/file-text.svg");
+                                tint: r.state == "ok" ? Theme.ok : r.state == "err" ? Theme.error : Theme.text-faint;
+                            }
+                        }
+                        Text {
+                            text: r.name;
+                            color: Theme.text;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            min-width: 0px;
+                            horizontal-stretch: 1;
+                        }
+                        Text {
+                            text: r.note;
+                            color: r.state == "err" ? Theme.error : Theme.text-faint;
+                            font-size: 11px;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            min-width: 0px;
+                            horizontal-stretch: 1;
+                            horizontal-alignment: right;
+                        }
+                        if !BatchDlg.running && r.state == "": VerticalLayout {
+                            alignment: center;
+                            IconButton {
+                                width: 22px;
+                                height: 22px;
+                                icon: @image-url("icons/x.svg");
+                                clicked => { BatchDlg.remove(i); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Row {
+            label: T.t("hot_preset");
+            label-width: 100px;
+            ComboBox {
+                model: root.presets;
+                current-index <=> BatchDlg.preset;
+                enabled: !BatchDlg.running;
+            }
+        }
+        Row {
+            label: T.t("batch_out");
+            label-width: 100px;
+            Text {
+                text: BatchDlg.out-dir != "" ? BatchDlg.out-dir : T.t("batch_out_next");
+                color: BatchDlg.out-dir != "" ? Theme.text : Theme.text-dim;
+                vertical-alignment: center;
+                overflow: elide;
+                min-width: 0px;
+                horizontal-stretch: 1;
+            }
+            Button {
+                text: T.t("hot_choose");
+                enabled: !BatchDlg.running;
+                clicked => { BatchDlg.choose-out(); }
+            }
+        }
+        if BatchDlg.summary != "" || BatchDlg.running: Text {
+            text: BatchDlg.running ? T.f("batch_progress", "done=" + BatchDlg.done + "|total=" + BatchDlg.rows.length) : BatchDlg.summary;
+            color: BatchDlg.running ? Theme.text : Theme.ok;
+            font-weight: 600;
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Button {
+                text: T.t("hot_open");
+                enabled: !BatchDlg.running;
+                clicked => { BatchDlg.open-out(); }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            if BatchDlg.running: Button {
+                text: T.t("batch_cancel");
+                clicked => { BatchDlg.cancel(); }
+            }
+            if !BatchDlg.running: Button {
+                text: T.t("batch_start");
+                primary: true;
+                enabled: BatchDlg.rows.length > 0;
+                clicked => { BatchDlg.start(); }
+            }
+            Button {
+                text: T.t("close");
+                clicked => { BatchDlg.open = false; }
+            }
+        }
+    }
+}
+
+// The best press sheet: the PDF imposed on every common format, compared by waste.
+export struct SheetRow {
+    index: int,     // in the sheet format list
+    name: string,
+    per: string,    // pieces / pages per sheet
+    sheets: string,
+    use: float,     // 0..1, -1 = doesn't fit
+    best: bool,
+    current: bool,
+}
+
+export global SheetDlg {
+    in-out property <bool> open;
+    in-out property <[SheetRow]> rows;
+}
+
+export component SheetPanel inherits Modal {
+    callback apply(int);
+    title: T.t("best_title");
+    card-width: 620px;
+    close => { SheetDlg.open = false; }
+    VerticalLayout {
+        padding: 16px;
+        padding-top: 4px;
+        spacing: 8px;
+        Text {
+            text: T.t("best_intro");
+            color: Theme.text-dim;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 10px;
+            spacing: 10px;
+            Text { text: T.t("best_col_sheet"); color: Theme.text-faint; width: 150px; font-size: 11px; }
+            Text { text: T.t("best_col_per"); color: Theme.text-faint; width: 70px; font-size: 11px; horizontal-alignment: right; }
+            Text { text: T.t("best_col_sheets"); color: Theme.text-faint; width: 60px; font-size: 11px; horizontal-alignment: right; }
+            Text { text: T.t("best_col_use"); color: Theme.text-faint; horizontal-stretch: 1; font-size: 11px; }
+            Rectangle { width: 70px; }
+        }
+        for r in SheetDlg.rows: Rectangle {
+            height: 34px;
+            border-radius: 6px;
+            background: r.best ? Theme.ok.with-alpha(0.12) : r.current ? Theme.accent.with-alpha(0.12) : transparent;
+            border-width: r.best ? 1px : 0px;
+            border-color: Theme.ok.with-alpha(0.5);
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 6px;
+                spacing: 10px;
+                VerticalLayout {
+                    width: 150px;
+                    alignment: center;
+                    Text { text: r.name; color: Theme.text; font-weight: r.best || r.current ? 600 : 400; }
+                    if r.best || r.current: Text {
+                        text: r.best ? T.t("best_badge") : T.t("best_current");
+                        font-size: 10px;
+                        color: r.best ? Theme.ok : Theme.accent;
+                    }
+                }
+                Text { text: r.per; width: 70px; color: Theme.text; vertical-alignment: center; horizontal-alignment: right; }
+                Text { text: r.sheets; width: 60px; color: Theme.text; vertical-alignment: center; horizontal-alignment: right; }
+                HorizontalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 8px;
+                    if r.use >= 0: VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 1;
+                        Rectangle {
+                            height: 8px;
+                            border-radius: 4px;
+                            background: Theme.control-hover;
+                            Rectangle {
+                                x: 0;
+                                width: parent.width * clamp(r.use, 0, 1);
+                                height: parent.height;
+                                border-radius: 4px;
+                                background: r.best ? Theme.ok : Theme.accent;
+                            }
+                        }
+                    }
+                    Text {
+                        text: r.use >= 0 ? round(r.use * 100) + " %" : T.t("best_none");
+                        width: r.use >= 0 ? 40px : 120px;
+                        color: r.use >= 0 ? Theme.text : Theme.text-faint;
+                        vertical-alignment: center;
+                        horizontal-alignment: right;
+                    }
+                }
+                VerticalLayout {
+                    width: 70px;
+                    alignment: center;
+                    if r.use >= 0 && !r.current: Button {
+                        text: T.t("best_use");
+                        clicked => {
+                            SheetDlg.open = false;
+                            root.apply(r.index);
+                        }
+                    }
+                }
+            }
+        }
+        Text {
+            text: T.t("best_hint");
+            color: Theme.text-faint;
+            font-size: 11px;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            alignment: end;
+            Button {
+                text: T.t("close");
+                primary: true;
+                clicked => { SheetDlg.open = false; }
+            }
+        }
+    }
+}
+
+// Summary before saving: what files come out, the sheets, the standard and the checks.
+export global SaveDlg {
+    in-out property <bool> open;
+    in-out property <[string]> files;
+    in-out property <string> sheets;
+    in-out property <string> standard;
+    in-out property <string> run;
+    in-out property <string> folder;
+    in-out property <string> ink;
+    in-out property <bool> ink-warn;
+    in-out property <bool> errors;
+    callback confirm();
+}
+
+export component SavePanel inherits Modal {
+    in property <[IssueItem]> issues;
+    callback page(int);
+    callback settings();
+    title: T.t("sum_title");
+    card-width: 560px;
+    close => { SaveDlg.open = false; }
+    VerticalLayout {
+        padding: 16px;
+        padding-top: 8px;
+        spacing: 9px;
+        Row {
+            label: T.t("sum_files");
+            label-width: 110px;
+            VerticalLayout {
+                spacing: 2px;
+                for f in SaveDlg.files: Text {
+                    text: f;
+                    color: Theme.text;
+                    font-family: "Menlo";
+                    font-size: 11px;
+                    overflow: elide;
+                }
+            }
+        }
+        Row {
+            label: T.t("sum_folder");
+            label-width: 110px;
+            Text { text: SaveDlg.folder; color: Theme.text-dim; overflow: elide; vertical-alignment: center; }
+        }
+        Row {
+            label: T.t("sum_sheets");
+            label-width: 110px;
+            Text { text: SaveDlg.sheets; color: Theme.text; wrap: word-wrap; vertical-alignment: center; }
+        }
+        if SaveDlg.run != "": Row {
+            label: T.t("sum_run");
+            label-width: 110px;
+            Text { text: SaveDlg.run; color: Theme.text; wrap: word-wrap; vertical-alignment: center; }
+        }
+        Row {
+            label: T.t("sum_standard");
+            label-width: 110px;
+            Text { text: SaveDlg.standard; color: Theme.text; wrap: word-wrap; vertical-alignment: center; }
+        }
+        Row {
+            label: T.t("sum_check");
+            label-width: 110px;
+            VerticalLayout {
+                spacing: 2px;
+                if root.issues.length == 0: HorizontalLayout {
+                    spacing: 6px;
+                    Icon { source: @image-url("icons/circle-check.svg"); tint: Theme.ok; width: 14px; height: 14px; }
+                    Text { text: T.t("sum_no_issues"); color: Theme.text; }
+                }
+                for it in root.issues: Rectangle {
+                    border-radius: 4px;
+                    background: ita.has-hover && it.page >= 0 ? Theme.control-hover : transparent;
+                    HorizontalLayout {
+                        padding: 3px;
+                        spacing: 6px;
+                        VerticalLayout {
+                            alignment: start;
+                            padding-top: 1px;
+                            Icon {
+                                source: it.level == "error" ? @image-url("icons/circle-x.svg") : @image-url("icons/triangle-alert.svg");
+                                tint: it.level == "error" ? Theme.error : Theme.warn;
+                                width: 14px;
+                                height: 14px;
+                            }
+                        }
+                        Text {
+                            text: it.text;
+                            color: Theme.text;
+                            wrap: word-wrap;
+                            horizontal-stretch: 1;
+                            min-width: 0px;
+                        }
+                    }
+                    ita := TouchArea {
+                        mouse-cursor: it.page >= 0 ? pointer : default;
+                        clicked => {
+                            if it.page >= 0 {
+                                SaveDlg.open = false;
+                                root.page(it.page);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Row {
+            label: T.t("sum_ink");
+            label-width: 110px;
+            HorizontalLayout {
+                spacing: 6px;
+                if SaveDlg.ink-warn: VerticalLayout {
+                    alignment: start;
+                    padding-top: 1px;
+                    Icon { source: @image-url("icons/triangle-alert.svg"); tint: Theme.warn; width: 14px; height: 14px; }
+                }
+                Text {
+                    text: SaveDlg.ink;
+                    color: SaveDlg.ink-warn ? Theme.text : Theme.text-dim;
+                    wrap: word-wrap;
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            VerticalLayout {
+                alignment: start;
+                padding-top: 1px;
+                Icon { source: @image-url("icons/info.svg"); width: 14px; height: 14px; tint: Theme.text-dim; }
+            }
+            Text {
+                text: T.t("sum_proof");
+                color: Theme.text-dim;
+                wrap: word-wrap;
+                horizontal-stretch: 1;
+            }
+        }
+        Rectangle { height: 1px; background: Theme.divider; }
+        HorizontalLayout {
+            spacing: 8px;
+            Hint {
+                text: T.t("sum_hint");
+                vertical-alignment: center;
+            }
+            Button {
+                text: T.t("sum_settings");
+                clicked => {
+                    SaveDlg.open = false;
+                    root.settings();
+                }
+            }
+            Button {
+                text: SaveDlg.errors ? T.t("save_anyway") : T.t("sum_save");
+                primary: true;
+                clicked => {
+                    SaveDlg.open = false;
+                    SaveDlg.confirm();
+                }
+            }
+        }
+    }
+}
+
+// Keyboard shortcuts (? key, Help menu). `mod` is ⌘ on macOS, Ctrl elsewhere.
+export struct Shortcut {
+    keys: string,
+    text: string,
+    head: bool,
+}
+
+export global ShortcutsDlg {
+    in-out property <bool> open;
+    in-out property <string> mod: "Ctrl";
+}
+
+export component ShortcutsPanel inherits Modal {
+    property <string> m: ShortcutsDlg.mod;
+    property <[Shortcut]> left: [
+        { text: T.t("sc_file"), head: true },
+        { keys: m + " O", text: T.t("sc_open") },
+        { keys: m + " ⇧ O", text: T.t("proj_open") },
+        { keys: m + " S", text: T.t("proj_save") },
+        { keys: m + " ⇧ S", text: T.t("proj_save_as") },
+        { keys: m + " E", text: T.t("sc_save_pdf") },
+        { text: T.t("sc_edit"), head: true },
+        { keys: m + " Z", text: T.t("sc_undo") },
+        { keys: m + " ⇧ Z", text: T.t("sc_redo") },
+        { text: T.t("sc_pages"), head: true },
+        { keys: T.t("sc_click"), text: T.t("sc_select") },
+        { keys: "⇧ " + T.t("sc_click"), text: T.t("sc_range") },
+        { keys: m + " " + T.t("sc_click"), text: T.t("sc_toggle") },
+        { keys: T.t("sc_drag"), text: T.t("sc_move") },
+    ];
+    property <[Shortcut]> right: [
+        { text: T.t("sc_view"), head: true },
+        { keys: "← →", text: T.t("sc_prev_next") },
+        { keys: m + " +", text: T.t("zoom_in") },
+        { keys: m + " −", text: T.t("zoom_out") },
+        { keys: m + " 0", text: T.t("zoom_fit") },
+        { keys: m + " 1", text: T.t("zoom_100") },
+        { keys: m + " " + T.t("sc_wheel"), text: T.t("sc_zoom_wheel") },
+        { keys: T.t("sc_dblclick"), text: T.t("sc_double") },
+        { text: T.t("sc_tools"), head: true },
+        { keys: "V", text: T.t("tb_pointer") },
+        { keys: "H", text: T.t("tb_hand") },
+        { keys: "M", text: T.t("tb_measure") },
+        { keys: "M + ⇧", text: T.t("sc_measure") },
+        { keys: "Z", text: T.t("tb_zoom") },
+        { keys: T.t("sc_space"), text: T.t("sc_space_text") },
+        { keys: T.t("sc_middle"), text: T.t("sc_middle_text") },
+        { keys: "Esc", text: T.t("sc_escape") },
+        { keys: "?", text: T.t("sc_this") },
+    ];
+    title: T.t("sc_title");
+    card-width: 720px;
+    close => { ShortcutsDlg.open = false; }
+    VerticalLayout {
+        padding: 16px;
+        padding-top: 4px;
+        spacing: 10px;
+        HorizontalLayout {
+            spacing: 28px;
+            for col in [root.left, root.right]: VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: start;
+                spacing: 3px;
+                for sc in col: HorizontalLayout {
+                    spacing: 10px;
+                    padding-top: sc.head ? 8px : 0px;
+                    if sc.head: Text {
+                        text: sc.text;
+                        color: Theme.text;
+                        font-weight: 600;
+                    }
+                    if !sc.head: HorizontalLayout {
+                        width: 118px;
+                        alignment: start;
+                        Rectangle {
+                            height: 20px;
+                            width: kt.preferred-width + 12px;
+                            border-radius: 4px;
+                            border-width: 1px;
+                            border-color: Theme.border;
+                            background: Theme.control;
+                            kt := Text {
+                                text: sc.keys;
+                                color: Theme.text;
+                                font-size: Theme.font-small;
+                            }
+                        }
+                    }
+                    if !sc.head: Text {
+                        text: sc.text;
+                        color: Theme.text-dim;
+                        vertical-alignment: center;
+                        wrap: word-wrap;
+                        horizontal-stretch: 1;
+                    }
+                }
+            }
+        }
+        Hint { text: T.t("sc_hint"); }
+    }
+}

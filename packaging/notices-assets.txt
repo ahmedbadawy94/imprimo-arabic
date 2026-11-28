@@ -1,0 +1,15 @@
+Files in imprimo/assets
+-----------------------
+
+DejaVu Sans Condensed font – Bitstream Vera / DejaVu license
+  https://dejavu-fonts.github.io  ·  text: LICENSE-DejaVu.txt (in the package; source: crates/imprimo-core/assets)
+
+FOGRA39L Coated ICC profile – "free of known copyright restrictions"
+  (as stated in the profile), from the colorprofiles package on CTAN (Ross Moore).
+
+Icon (Imprimo RS, the "work in progress" icon) – by Maxim Darák, part of Imprimo (GPL-3.0-or-later).
+
+
+
+Lucide icons (lucide-static 0.460.0) – ISC License, Lucide Contributors (portions
+  MIT, Cole Bemis / Feather). https://lucide.dev · text: crates/imprimo-app/ui/icons/LICENSE-lucide.txt

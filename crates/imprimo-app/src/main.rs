@@ -271,6 +271,21 @@ fn own_header(ui: &AppWindow, style: Header) {
             }
         }
     });
+    // X11 / Windows report a maximized window a moment after the resize was drawn: check
+    // the state now and then too, so the corners and the maximize button follow
+    let w = ui.as_weak();
+    let t = slint::Timer::default();
+    t.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(250), move || {
+        if let Some(ui) = w.upgrade() {
+            let st = ui.window().with_winit_window(|win| win.is_maximized() || win.fullscreen().is_some());
+            if let Some(max) = st {
+                if ui.get_win_maximized() != max {
+                    ui.set_win_maximized(max);
+                }
+            }
+        }
+    });
+    std::mem::forget(t); // runs as long as the app
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]

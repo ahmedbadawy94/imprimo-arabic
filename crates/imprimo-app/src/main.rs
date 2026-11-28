@@ -623,6 +623,21 @@ fn main() -> Result<(), slint::PlatformError> {
                 frame_theme(&ui);
             }
         });
+        // Linux: no "not responding" from GNOME while a file dialog is open
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            let w = ui.as_weak();
+            let t = std::rc::Rc::new(slint::Timer::default());
+            let tw = std::rc::Rc::downgrade(&t);
+            t.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(100), move || {
+                if w.upgrade().is_none_or(|ui| linux::no_ping(&ui)) {
+                    if let Some(t) = tw.upgrade() {
+                        t.stop();
+                    }
+                }
+            });
+            std::mem::forget(t);
+        }
     }
     #[cfg(target_os = "macos")]
     {

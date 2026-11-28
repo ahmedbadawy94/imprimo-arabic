@@ -85,3 +85,29 @@ pub fn install_desktop_entry() {
         let _ = std::process::Command::new("gtk-update-icon-cache").args(["-f", "-t"]).arg(&hicolor).output();
     }
 }
+
+/// GNOME asks a window that announces _NET_WM_PING whether it still responds. While the system
+/// file dialog (XDG portal) is open, Imprimo waits for it and can't answer, so GNOME shows
+/// "not responding" after a few seconds. The window announces only WM_DELETE_WINDOW instead.
+/// Returns false while the native window doesn't exist yet.
+pub fn no_ping(ui: &crate::AppWindow) -> bool {
+    use slint::winit_030::winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
+    use slint::winit_030::WinitWindowAccessor;
+    use slint::ComponentHandle;
+    ui.window()
+        .with_winit_window(|w| {
+            let (Ok(wh), Ok(dh)) = (w.window_handle(), w.display_handle()) else { return };
+            let (RawWindowHandle::Xlib(win), RawDisplayHandle::Xlib(disp)) = (wh.as_raw(), dh.as_raw()) else { return };
+            let Some(display) = disp.display else { return };
+            let Ok(xlib) = x11_dl::xlib::Xlib::open() else { return };
+            // SAFETY: the display and window come from winit's live X11 window, on its thread
+            unsafe {
+                let d = display.as_ptr() as *mut x11_dl::xlib::Display;
+                let name = c"WM_DELETE_WINDOW";
+                let mut del = (xlib.XInternAtom)(d, name.as_ptr(), 0);
+                (xlib.XSetWMProtocols)(d, win.window, &mut del, 1);
+                (xlib.XFlush)(d);
+            }
+        })
+        .is_some()
+}

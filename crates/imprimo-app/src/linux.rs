@@ -32,27 +32,36 @@ fn data_home() -> Option<PathBuf> {
 }
 
 /// Writes ~/.local/share/applications/sk.darak.imprimo.rs.desktop and the icon when they
-/// are missing or point to another copy of the app (moved or a new version unpacked).
+/// are missing, differ or point to another copy of the app (moved or a new version unpacked).
+/// The entry names the icon by its absolute path, so GNOME finds it without an icon theme
+/// cache; the desktop database and the icon cache are refreshed when the tools exist.
 pub fn install_desktop_entry() {
     let (Some(home), Ok(exe)) = (data_home(), std::env::current_exe()) else { return };
     let exe = exe.to_string_lossy().into_owned();
-    let desktop = home.join("applications").join(format!("{APP_ID}.desktop"));
-    let icon = home.join("icons/hicolor/256x256/apps").join(format!("{APP_ID}.png"));
+    let apps = home.join("applications");
+    let desktop = apps.join(format!("{APP_ID}.desktop"));
+    let hicolor = home.join("icons/hicolor");
+    let icon = hicolor.join("256x256/apps").join(format!("{APP_ID}.png"));
     let entry = format!(
         "[Desktop Entry]\nType=Application\nName=Imprimo RS\nGenericName=PDF imposition\nComment=Imposition of print-ready PDFs\n\
-         Exec=\"{exe}\" %f\nIcon={APP_ID}\nTerminal=false\nCategories=Graphics;Publishing;\nMimeType=application/pdf;\n\
-         StartupWMClass={APP_ID}\nStartupNotify=true\n"
+         Exec=\"{exe}\" %f\nIcon={}\nTerminal=false\nCategories=Graphics;Publishing;\nMimeType=application/pdf;\n\
+         StartupWMClass={APP_ID}\nStartupNotify=true\n",
+        icon.to_string_lossy()
     );
-    if std::fs::read_to_string(&desktop).ok().as_deref() != Some(entry.as_str()) {
-        if let Some(d) = desktop.parent() {
-            let _ = std::fs::create_dir_all(d);
-        }
-        let _ = std::fs::write(&desktop, entry);
-    }
-    if !icon.exists() {
+    let mut changed = false;
+    if std::fs::read(&icon).ok().as_deref() != Some(ICON) {
         if let Some(d) = icon.parent() {
             let _ = std::fs::create_dir_all(d);
         }
-        let _ = std::fs::write(&icon, ICON);
+        changed |= std::fs::write(&icon, ICON).is_ok();
+    }
+    if std::fs::read_to_string(&desktop).ok().as_deref() != Some(entry.as_str()) {
+        let _ = std::fs::create_dir_all(&apps);
+        changed |= std::fs::write(&desktop, entry).is_ok();
+    }
+    if changed {
+        // both are optional helpers; without them GNOME picks the files up a little later
+        let _ = std::process::Command::new("update-desktop-database").arg(&apps).output();
+        let _ = std::process::Command::new("gtk-update-icon-cache").args(["-f", "-t"]).arg(&hicolor).output();
     }
 }

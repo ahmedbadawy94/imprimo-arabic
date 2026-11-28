@@ -158,6 +158,10 @@ fn main() -> Result<(), slint::PlatformError> {
         eprintln!("backend: {e}");
     }
     let ui = AppWindow::new()?;
+    // Linux: the window's class / app id = the .desktop file's name (dock name and icon);
+    // Slint needs its context first, so after the window exists, before it is shown
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let _ = slint::set_xdg_app_id(linux::APP_ID);
     MAIN_UI.with(|m| *m.borrow_mut() = Some(ui.as_weak()));
     #[cfg(target_os = "macos")]
     macos_open::install();

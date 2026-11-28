@@ -244,6 +244,7 @@ fn own_header(ui: &AppWindow) {
                         ui.set_lights_inset(inset);
                     }
                     if !full {
+                        macos_open::hook_resize(&ui);
                         macos_open::place_lights(&ui);
                     }
                 }

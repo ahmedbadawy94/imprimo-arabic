@@ -272,7 +272,12 @@ fn ns_window(ui: &crate::AppWindow) -> Option<*mut AnyObject> {
 /// (AppKit puts them back at the top of its 28 pt title bar whenever it lays it out,
 /// so this runs before every frame and only changes frames that moved).
 pub fn place_lights(ui: &crate::AppWindow) {
-    let Some(win) = ns_window(ui) else { return };
+    if let Some(win) = ns_window(ui) {
+        place_lights_win(win);
+    }
+}
+
+fn place_lights_win(win: *mut AnyObject) {
     // SAFETY: main thread; the standard buttons and their title bar views belong to the window
     unsafe {
         let close: *mut AnyObject = msg_send![&*win, standardWindowButton: 0usize];
@@ -330,6 +335,44 @@ pub fn double_click_action() -> &'static str {
             "Minimize" => "minimize",
             "None" => "none",
             _ => "toggle-maximize", // Maximize (zoom), Fill
+        }
+    }
+}
+
+
+static ORIG_DID_RESIZE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+extern "C-unwind" fn did_resize(this: *mut AnyObject, cmd: Sel, note: *mut AnyObject) {
+    let orig = ORIG_DID_RESIZE.load(std::sync::atomic::Ordering::Relaxed);
+    if orig != 0 {
+        // SAFETY: the method winit had before, with the same signature
+        let f: extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject) = unsafe { std::mem::transmute(orig) };
+        f(this, cmd, note);
+    }
+    if !note.is_null() {
+        // SAFETY: the notification's object is the window that resized
+        let win: *mut AnyObject = unsafe { msg_send![&*note, object] };
+        if !win.is_null() {
+            place_lights_win(win);
+        }
+    }
+}
+
+/// The traffic lights go back to the top bar in the same moment AppKit moves them
+/// (windowDidResize: of winit's window delegate), so they never jump on zoom or resize.
+pub fn hook_resize(ui: &crate::AppWindow) {
+    let Some(win) = ns_window(ui) else { return };
+    // SAFETY: main thread; wraps one method of winit's delegate class, once
+    unsafe {
+        let d: *mut AnyObject = msg_send![&*win, delegate];
+        if d.is_null() || ORIG_DID_RESIZE.load(std::sync::atomic::Ordering::Relaxed) != 0 {
+            return;
+        }
+        let cls = objc2::ffi::object_getClass(d) as *mut AnyClass;
+        let imp: objc2::runtime::Imp = std::mem::transmute(did_resize as extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject));
+        let old = objc2::ffi::class_replaceMethod(cls, sel!(windowDidResize:), imp, c"v@:@".as_ptr());
+        if let Some(old) = old {
+            ORIG_DID_RESIZE.store(old as usize, std::sync::atomic::Ordering::Relaxed);
         }
     }
 }

@@ -49,7 +49,7 @@ fn stored_theme() -> Option<slint::winit_030::winit::window::Theme> {
 /// Can the X11 libraries winit needs be loaded?
 fn x11_libs() -> bool {
     use std::ffi::{c_char, c_int, c_void};
-    extern "C" {
+    unsafe extern "C" {
         fn dlopen(filename: *const c_char, flag: c_int) -> *mut c_void;
     }
     const RTLD_LAZY: c_int = 1;

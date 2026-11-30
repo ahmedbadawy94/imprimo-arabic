@@ -3166,6 +3166,14 @@ impl App {
         self.apply_edits(ui);
     }
 
+    /// The page thumbnail under (x, y) in the left panel (with its label below), -1 for none.
+    pub fn page_at(&self, x: f32, y: f32) -> i32 {
+        self.pages
+            .iter()
+            .position(|t| x >= t.x - 3.0 && x <= t.x + t.w + 3.0 && y >= t.y - 3.0 && y <= t.y + t.h + 18.0)
+            .map_or(-1, |i| i as i32)
+    }
+
     /// A drop at (x, y) in the left panel: before the page under the pointer (nearest).
     pub fn page_drop(&mut self, ui: &AppWindow, from: usize, x: f64, y: f64) {
         let mut best: Option<(usize, f64)> = None;

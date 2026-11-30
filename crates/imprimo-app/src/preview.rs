@@ -488,11 +488,18 @@ impl Worker {
         if let Some(d) = self.docs.get(path) {
             return Ok(d.handle);
         }
-        let h = unsafe { self.b.FPDF_LoadDocument(&path.to_string_lossy(), None) };
+        // Windows: pdfium opens a path in the ANSI code page, so a folder like
+        // "OneDrive\Pracovná plocha" fails – the file is read here and given from memory
+        let (h, bytes) = if cfg!(windows) || !path.to_string_lossy().is_ascii() {
+            let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+            (unsafe { self.b.FPDF_LoadMemDocument64(&bytes, None) }, Some(bytes))
+        } else {
+            (unsafe { self.b.FPDF_LoadDocument(&path.to_string_lossy(), None) }, None)
+        };
         if h.is_null() {
             return Err(format!("pdfium: cannot open {}", path.display()));
         }
-        self.docs.insert(path.to_path_buf(), Doc { handle: h, _bytes: None });
+        self.docs.insert(path.to_path_buf(), Doc { handle: h, _bytes: bytes });
         Ok(h)
     }
 

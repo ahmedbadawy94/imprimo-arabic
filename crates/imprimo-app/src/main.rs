@@ -544,6 +544,7 @@ fn main() -> Result<(), slint::PlatformError> {
     on!(on_page_clicked, |ui, a, i: i32| a.page_clicked(&ui, i as usize));
     on!(on_page_select, |ui, a, i: i32, range: bool, toggle: bool| a.page_select(&ui, i.max(0) as usize, range, toggle));
     on!(on_page_edit, |ui, a, op: slint::SharedString| a.page_edit(&ui, &op));
+    ui.on_page_at(|x, y| with_app(|a| a.page_at(x, y)).unwrap_or(-1));
     on!(on_page_drop, |ui, a, from: i32, x: f32, y: f32| a.page_drop(&ui, from.max(0) as usize, x as f64, y as f64));
     on!(on_reset_edits, |ui, a| a.reset_edits(&ui));
     on!(on_append_pdf, |ui, a| {

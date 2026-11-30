@@ -686,6 +686,8 @@ export component AppWindow inherits Window {
     callback page-select(int, bool, bool);
     callback page-edit(string);
     callback page-drop(int, length, length);
+    // the page thumbnail under (x, y) in the left panel, -1 for none
+    pure callback page-at(length, length) -> int;
     callback append-pdf();
     callback reset-edits();
     in property <bool> pages-edited;
@@ -990,16 +992,16 @@ export component AppWindow inherits Window {
                             clicked => { SettingsDlg.open = true; }
                         }
                         // window buttons of our own header (Linux)
-                        if root.csd && root.win-right.length > 0 && !root.windows-buttons: Rectangle {
-                            width: 13px;
+                        if root.csd && root.win-right.length > 0: Rectangle {
+                            width: root.windows-buttons ? 21px : 13px;
                             Rectangle {
-                                x: 6px;
+                                x: (parent.width - 1px) / 2;
                                 width: 1px;
                                 height: 22px;
                                 background: Theme.border;
                             }
                         }
-                        if root.csd && root.windows-buttons: Rectangle { width: 6px; }
+                        if root.csd && root.windows-buttons: Rectangle { width: 4px; }
                         if root.csd && root.win-right.length > 0: WinButtons {
                             kinds: root.win-right;
                             windows: root.windows-buttons;
@@ -1227,25 +1229,38 @@ export component AppWindow inherits Window {
                                 border-width: p.selected ? 3px : 0px;
                                 border-color: Theme.accent;
                             }
-                            // click selects, a drag moves the page (or the selection)
-                            pta := TouchArea {
-                                mouse-cursor: self.pressed && root.page-drag-i == i ? move : pointer;
-                                pointer-event(e) => {
-                                    if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
-                                        root.page-drag-i = -1;
-                                        root.page-select(i, e.modifiers.shift, e.modifiers.control || e.modifiers.meta);
-                                    }
-                                    if e.kind == PointerEventKind.up && root.page-drag-i == i {
-                                        root.page-drop(i, p.x + self.mouse-x, p.y + self.mouse-y);
-                                        root.page-drag-i = -1;
+                        }
+                        // one area for the whole list: click selects, a drag moves the page (or the
+                        // selection). Not one per thumbnail: the list is rebuilt while dragging, and a
+                        // thumbnail's own area would vanish with the pointer still down.
+                        TouchArea {
+                            x: 0;
+                            y: 0;
+                            width: parent.width;
+                            height: max(parent.height, root.pages-height);
+                            property <int> down-i: -1;
+                            mouse-cursor: root.page-drag-i >= 0 ? move : root.page-at(self.mouse-x, self.mouse-y) >= 0 ? pointer : default;
+                            pointer-event(e) => {
+                                if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                                    root.page-drag-i = -1;
+                                    self.down-i = root.page-at(self.mouse-x, self.mouse-y);
+                                    if self.down-i >= 0 {
+                                        root.page-select(self.down-i, e.modifiers.shift, e.modifiers.control || e.modifiers.meta);
                                     }
                                 }
-                                moved => {
-                                    if self.pressed && (abs(self.mouse-x - self.pressed-x) > 8px || abs(self.mouse-y - self.pressed-y) > 8px) {
-                                        root.page-drag-i = i;
-                                        root.page-drag-x = p.x + self.mouse-x;
-                                        root.page-drag-y = p.y + self.mouse-y;
+                                if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel {
+                                    if e.kind == PointerEventKind.up && root.page-drag-i >= 0 {
+                                        root.page-drop(root.page-drag-i, self.mouse-x, self.mouse-y);
                                     }
+                                    root.page-drag-i = -1;
+                                    self.down-i = -1;
+                                }
+                            }
+                            moved => {
+                                if self.pressed && self.down-i >= 0 && (abs(self.mouse-x - self.pressed-x) > 8px || abs(self.mouse-y - self.pressed-y) > 8px) {
+                                    root.page-drag-i = self.down-i;
+                                    root.page-drag-x = self.mouse-x;
+                                    root.page-drag-y = self.mouse-y;
                                 }
                             }
                         }

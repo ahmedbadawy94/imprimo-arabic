@@ -96,7 +96,7 @@ pub fn three(text: &str, a: &str, b: &str, c: &str) -> i32 {
 }
 
 pub fn open_pdf(title: &str, dir: &str) -> Option<String> {
-    crate::dialogs::file(|| rfd::FileDialog::new()
+    crate::dialogs::file(|d| d
         .set_title(title)
         .set_directory(dir)
         .add_filter(t("pdf_open_filter").split('(').next().unwrap_or("PDF").trim(), &["pdf", "PDF"])
@@ -105,7 +105,7 @@ pub fn open_pdf(title: &str, dir: &str) -> Option<String> {
 }
 
 pub fn open_pdfs(title: &str, dir: &str) -> Vec<String> {
-    crate::dialogs::file(|| rfd::FileDialog::new()
+    crate::dialogs::file(|d| d
         .set_title(title)
         .set_directory(dir)
         .add_filter("PDF", &["pdf", "PDF"])
@@ -123,11 +123,18 @@ thread_local! {
 /// Every open/save/folder dialog goes through here: one at a time (a second click while
 /// one is open does nothing), and a failure inside the system dialog (macOS once returned
 /// no panel) becomes a message instead of a crash.
-pub fn file<R>(f: impl FnOnce() -> Option<R>) -> Option<R> {
+pub fn file<R>(f: impl FnOnce(rfd::FileDialog) -> Option<R>) -> Option<R> {
     if FILE_DIALOG_OPEN.with(|o| o.replace(true)) {
         return None;
     }
-    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
+    // Windows: the dialog belongs to Imprimo's window (in front of it, never behind)
+    #[allow(unused_mut)]
+    let mut base = rfd::FileDialog::new();
+    #[cfg(windows)]
+    if let Some(owner) = Owner::main() {
+        base = base.set_parent(&owner);
+    }
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(base)));
     FILE_DIALOG_OPEN.with(|o| o.set(false));
     match r {
         Ok(v) => v,

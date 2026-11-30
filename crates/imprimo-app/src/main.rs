@@ -442,7 +442,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let _ = slint::quit_event_loop();
     });
     on!(on_open_project, |ui, a| {
-        let Some(p) = crate::dialogs::file(|| rfd::FileDialog::new()
+        let Some(p) = crate::dialogs::file(|d| d
             .set_title(t("proj_open").trim_end_matches('…'))
             .set_directory(&a.last_dir)
             .add_filter(t("proj_filter"), &["imprimo"])
@@ -473,7 +473,7 @@ fn main() -> Result<(), slint::PlatformError> {
     });
     on!(on_job_manage, |ui, a| manage_presets(&ui, a));
     on!(on_job_import, |ui, a| {
-        let Some(p) = crate::dialogs::file(|| rfd::FileDialog::new().set_title(t("job_import_action")).set_directory(&a.last_dir).add_filter("JSON", &["json"]).pick_file()) else {
+        let Some(p) = crate::dialogs::file(|d| d.set_title(t("job_import_action")).set_directory(&a.last_dir).add_filter("JSON", &["json"]).pick_file()) else {
             return;
         };
         let res = std::fs::read_to_string(&p).map_err(|e| e.to_string()).and_then(|txt| imprimo_core::presets::loads(&txt));
@@ -493,7 +493,7 @@ fn main() -> Result<(), slint::PlatformError> {
             dialogs::info(&t("job_none_to_export"));
             return;
         }
-        let Some(p) = crate::dialogs::file(|| rfd::FileDialog::new()
+        let Some(p) = crate::dialogs::file(|d| d
             .set_title(t("job_export_action"))
             .set_directory(&a.last_dir)
             .set_file_name("imprimo-predvolby.json")
@@ -647,7 +647,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let w = ui.as_weak();
         g.on_choose_out(move || {
             let Some(ui) = w.upgrade() else { return };
-            if let Some(p) = crate::dialogs::file(|| rfd::FileDialog::new().set_title(t("batch_out")).pick_folder()) {
+            if let Some(p) = crate::dialogs::file(|d| d.set_title(t("batch_out")).pick_folder()) {
                 ui.global::<BatchDlg>().set_out_dir(p.to_string_lossy().as_ref().into());
             }
         });
@@ -682,7 +682,7 @@ fn main() -> Result<(), slint::PlatformError> {
         g.on_choose_dir(move || {
             let Some(ui) = w.upgrade() else { return };
             let start = ui.global::<HotDlg>().get_dir().to_string();
-            if let Some(p) = crate::dialogs::file(|| rfd::FileDialog::new().set_title(t("hot_title")).set_directory(&start).pick_folder()) {
+            if let Some(p) = crate::dialogs::file(|d| d.set_title(t("hot_title")).set_directory(&start).pick_folder()) {
                 let dir = p.to_string_lossy().into_owned();
                 ui.global::<HotDlg>().set_dir(dir.as_str().into());
                 with_app(|a| {
@@ -745,7 +745,7 @@ fn main() -> Result<(), slint::PlatformError> {
     on!(on_save_calibration, |ui, a| {
         let s = a.read_settings(&ui);
         let (sw, sh) = a.plan.as_ref().map(|p| (p.sheet_w, p.sheet_h)).unwrap_or((imprimo_core::geom::mm(s.sheet_w), imprimo_core::geom::mm(s.sheet_h)));
-        let Some(p) = crate::dialogs::file(|| rfd::FileDialog::new()
+        let Some(p) = crate::dialogs::file(|d| d
             .set_title(t("backfix_cal_title"))
             .set_directory(&a.last_dir)
             .set_file_name("imprimo-calibration.pdf")

@@ -996,24 +996,24 @@ export component AppWindow inherits Window {
                             tip: T.t("settings_tip");
                             clicked => { SettingsDlg.open = true; }
                         }
-                        // window buttons of our own header (Linux)
-                        if root.csd && root.win-right.length > 0: Rectangle {
-                            width: root.windows-buttons ? 21px : 13px;
-                            Rectangle {
-                                x: (parent.width - 1px) / 2;
-                                width: 1px;
-                                height: 22px;
-                                background: Theme.border;
-                            }
-                        }
-                        if root.csd && root.windows-buttons: Rectangle { width: 4px; }
-                        if root.csd && root.win-right.length > 0: WinButtons {
-                            kinds: root.win-right;
-                            windows: root.windows-buttons;
-                            maximized: root.win-maximized;
-                            act(k) => { root.win-button(k); }
-                        }
                     }
+                }
+                // window buttons of our own header (Windows, Linux): outside the icons' row, so the
+                // icons stay centered next to the full-height Windows buttons
+                if root.csd && root.win-right.length > 0: Rectangle {
+                    width: root.windows-buttons ? 21px : 13px;
+                    Rectangle {
+                        x: (parent.width - 1px) / 2;
+                        width: 1px;
+                        height: 22px;
+                        background: Theme.border;
+                    }
+                }
+                if root.csd && root.win-right.length > 0: WinButtons {
+                    kinds: root.win-right;
+                    windows: root.windows-buttons;
+                    maximized: root.win-maximized;
+                    act(k) => { root.win-button(k); }
                 }
             }
             Rectangle {

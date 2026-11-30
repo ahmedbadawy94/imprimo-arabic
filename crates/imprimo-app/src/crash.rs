@@ -23,6 +23,37 @@ pub fn config_dir() -> Option<std::path::PathBuf> {
     directories::ProjectDirs::from("sk", "Imprimo", "Imprimo").map(|d| d.config_dir().to_path_buf())
 }
 
+static DIAG: Mutex<(bool, usize)> = Mutex::new((false, 0));
+
+/// A short diagnostic log of this session (imprimo-diag.log next to settings.json):
+/// how the preview starts and what it renders, to find problems on a system we cannot
+/// test ourselves. Started anew at every launch, at most 400 lines.
+pub fn diag(msg: impl AsRef<str>) {
+    let Some(p) = config_dir().map(|d| d.join("imprimo-diag.log")) else { return };
+    let Ok(mut st) = DIAG.lock() else { return };
+    if st.1 >= 400 {
+        return;
+    }
+    if let Some(dir) = p.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let first = !st.0;
+    let f = if first {
+        std::fs::File::create(&p)
+    } else {
+        std::fs::OpenOptions::new().append(true).open(&p)
+    };
+    if let Ok(mut f) = f {
+        if first {
+            let _ = writeln!(f, "{} {} {} {}", imprimo_core::APP_NAME, imprimo_core::VERSION, std::env::consts::OS, std::env::consts::ARCH);
+        }
+        let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() % 100_000_000).unwrap_or(0);
+        let _ = writeln!(f, "{t:>9} {}", msg.as_ref());
+    }
+    st.0 = true;
+    st.1 += 1;
+}
+
 /// The last error of this session (for Help → Report a problem…).
 pub fn last() -> Option<String> {
     LAST.lock().ok().and_then(|l| l.clone())

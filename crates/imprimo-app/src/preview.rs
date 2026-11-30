@@ -277,9 +277,12 @@ fn load_pdfium() -> Result<Box<dyn PdfiumLibraryBindings>, String> {
     for d in &dirs {
         let p = d.join(&name);
         if p.exists() {
-            return Pdfium::bind_to_library(&p).map_err(|e| format!("pdfium {}: {e}", p.display()));
+            let r = Pdfium::bind_to_library(&p).map_err(|e| format!("pdfium {}: {e}", p.display()));
+            crate::crash::diag(format!("pdfium {}: {}", p.display(), if r.is_ok() { "loaded".into() } else { r.as_ref().err().cloned().unwrap_or_default() }));
+            return r;
         }
     }
+    crate::crash::diag(format!("pdfium not next to the app, searched {dirs:?}"));
     Pdfium::bind_to_system_library().map_err(|e| format!("pdfium not found ({e})"))
 }
 
@@ -325,6 +328,7 @@ struct Worker {
 
 fn worker(b: Box<dyn PdfiumLibraryBindings>, rx: Receiver<Request>, on_reply: impl Fn(Reply)) {
     unsafe { b.FPDF_InitLibrary() };
+    crate::crash::diag("preview worker started");
     let mut w = Worker { stats: Stats::default(), wanted: vec![], b, docs: HashMap::new(), proxies: HashMap::new(), cache: vec![], size: 0, mupdf: None, sep_doc: None };
     let mut pending: Vec<Request> = vec![];
     let mut page_job: Option<(PreviewSource, u32, u64, usize)> = None;
@@ -372,11 +376,22 @@ fn worker(b: Box<dyn PdfiumLibraryBindings>, rx: Receiver<Request>, on_reply: im
         }
         if let Some(Request::Sheet { frame, side, w: pw, h: ph, s2w, bg, token }) = sheet {
             w.wanted.clear();
+            let t0 = std::time::Instant::now();
+            crate::crash::diag(format!("sheet {token}: {pw}x{ph}"));
             let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| w.sheet(&frame, side, pw, ph, &s2w, bg)));
             match res {
-                Ok(Ok(img)) => on_reply(Reply::Sheet { img, token }),
-                Ok(Err(e)) => on_reply(Reply::Error(e)),
-                Err(_) => on_reply(Reply::Error("preview crashed".into())),
+                Ok(Ok(img)) => {
+                    crate::crash::diag(format!("sheet {token}: ok {}x{} in {} ms", img.width(), img.height(), t0.elapsed().as_millis()));
+                    on_reply(Reply::Sheet { img, token })
+                }
+                Ok(Err(e)) => {
+                    crate::crash::diag(format!("sheet {token}: error {e}"));
+                    on_reply(Reply::Error(e))
+                }
+                Err(_) => {
+                    crate::crash::diag(format!("sheet {token}: crashed"));
+                    on_reply(Reply::Error("preview crashed".into()))
+                }
             }
             // sharpen: render the wanted bitmaps unless the user already moved on
             let wanted = std::mem::take(&mut w.wanted);
@@ -458,8 +473,15 @@ fn worker(b: Box<dyn PdfiumLibraryBindings>, rx: Receiver<Request>, on_reply: im
                 let info = &source.infos[next];
                 let lv = (size as f64 / info.vis_w.max(info.vis_h)).min(8.0);
                 let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| w.page_thumb(&source, info, lv)));
-                if let Ok(Ok(img)) = res {
-                    on_reply(Reply::Page { index: next, img, token });
+                match res {
+                    Ok(Ok(img)) => {
+                        if next < 3 {
+                            crate::crash::diag(format!("page {next}: ok {}x{}", img.width(), img.height()));
+                        }
+                        on_reply(Reply::Page { index: next, img, token });
+                    }
+                    Ok(Err(e)) => crate::crash::diag(format!("page {next}: error {e}")),
+                    Err(_) => crate::crash::diag(format!("page {next}: crashed")),
                 }
                 next += 1;
             }

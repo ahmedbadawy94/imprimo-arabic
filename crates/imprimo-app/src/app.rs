@@ -264,7 +264,10 @@ impl App {
         let _ = weak;
         match started {
             Ok(p) => app.borrow_mut().preview = Some(p),
-            Err(e) => ui.set_preview_message(ss(format!("{}\n{e}", t("preview_fail").replace("{err}", "")))),
+            Err(e) => {
+                crate::crash::diag(format!("preview did not start: {e}"));
+                ui.set_preview_message(ss(format!("{}\n{e}", t("preview_fail").replace("{err}", ""))))
+            }
         }
         {
             let mut a = app.borrow_mut();
@@ -2163,7 +2166,11 @@ impl App {
                 self.sent.remove(0);
             }
             self.place_image(ui, &s2w, dpr);
-            let Some(preview) = &self.preview else { return };
+            let Some(preview) = &self.preview else {
+                crate::crash::diag("ui: no preview worker – sheet not requested");
+                return;
+            };
+            crate::crash::diag(format!("ui: request sheet {}", self.token));
             preview.send(Request::Sheet {
                 frame,
                 side: self.side_idx,
@@ -2180,6 +2187,7 @@ impl App {
     fn on_reply(&mut self, ui: &AppWindow, reply: Reply) {
         match reply {
             Reply::Sheet { img, token } => {
+                crate::crash::diag(format!("ui: sheet {token} (current {}) {}x{} scale {}", self.token, img.width(), img.height(), ui.window().scale_factor()));
                 if token == self.token {
                     self.waiting = false;
                     self.busy_timer.stop();
@@ -2244,6 +2252,7 @@ impl App {
                 }
             }
             Reply::Error(e) => {
+                crate::crash::diag(format!("ui: error {e}"));
                 self.waiting = false;
                 ui.set_busy(false);
                 ui.set_preview_message(ss(tf("preview_fail", &[("err", &e)])));
@@ -2299,6 +2308,7 @@ impl App {
         self.page_token += 1;
         let dpr = ui.window().scale_factor() as f64;
         let source = PreviewSource { path, doc: main_doc, infos, map: PageMap::Same, opacity: 1.0, fill: ("off".into(), 0.0) };
+        crate::crash::diag(format!("ui: request {} page thumbnails", source.infos.len()));
         p.send(Request::Pages { source, size: (col_w * 1.3 * dpr) as u32, token: self.page_token });
     }
 

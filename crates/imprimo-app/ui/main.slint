@@ -501,6 +501,8 @@ export component AppWindow inherits Window {
     in property <length> piece-label-y;
     in-out property <bool> save-summary: true;   // summary before saving
     callback save-summary-changed(bool);
+    in-out property <bool> ask-close: true;   // ask before closing a job that is not saved
+    callback ask-close-changed(bool);
     callback accent-changed(bool);
     // macOS: the title bar takes the top bar's colour (also after light / dark changes)
     callback chrome-changed();
@@ -688,6 +690,9 @@ export component AppWindow inherits Window {
     callback page-drop(int, length, length);
     // the page thumbnail under (x, y) in the left panel, -1 for none
     pure callback page-at(length, length) -> int;
+    // where a dragged page lands: before thumbnail k (k = count: at the end), -1 none
+    pure callback page-slot(length, length) -> int;
+    in-out property <int> page-drag-slot: -1;
     callback append-pdf();
     callback reset-edits();
     in property <bool> pages-edited;
@@ -1185,6 +1190,9 @@ export component AppWindow inherits Window {
                             y: p.y;
                             width: p.w;
                             height: p.h + 18px;
+                            // the page being moved (with the selection it belongs to) fades out
+                            opacity: root.page-drag-i >= 0 && root.page-drag-i < root.pages.length
+                                && (i == root.page-drag-i || (p.selected && root.pages[root.page-drag-i].selected)) ? 0.35 : 1;
                             Rectangle {
                                 x: -3px;
                                 y: -3px;
@@ -1253,6 +1261,7 @@ export component AppWindow inherits Window {
                                         root.page-drop(root.page-drag-i, self.mouse-x, self.mouse-y);
                                     }
                                     root.page-drag-i = -1;
+                                    root.page-drag-slot = -1;
                                     self.down-i = -1;
                                 }
                             }
@@ -1261,6 +1270,33 @@ export component AppWindow inherits Window {
                                     root.page-drag-i = self.down-i;
                                     root.page-drag-x = self.mouse-x;
                                     root.page-drag-y = self.mouse-y;
+                                    root.page-drag-slot = root.page-slot(self.mouse-x, self.mouse-y);
+                                }
+                            }
+                        }
+                        // where the page lands: a line before thumbnail k (or after the last one)
+                        if root.page-drag-i >= 0 && root.page-drag-slot >= 0 && root.pages.length > 0: dropline := Rectangle {
+                            property <bool> end: root.page-drag-slot >= root.pages.length;
+                            property <Thumb> t: root.pages[self.end ? root.pages.length - 1 : root.page-drag-slot];
+                            x: self.end ? self.t.x + self.t.w + 5px : self.t.x - 8px;
+                            y: self.t.y - 4px;
+                            width: 3px;
+                            height: self.t.h + 8px;
+                            border-radius: 1.5px;
+                            background: Theme.accent;
+                            Rectangle {
+                                x: 8px;
+                                y: parent.height - 2px;
+                                width: lbl.preferred-width + 12px;
+                                height: 20px;
+                                border-radius: 5px;
+                                background: Theme.tooltip;
+                                border-width: 1px;
+                                border-color: Theme.border;
+                                lbl := Text {
+                                    text: dropline.end ? T.t("page_drop_end") : T.f("page_drop_before", "p=" + dropline.t.label);
+                                    color: Theme.tooltip-text;
+                                    font-size: 11px;
                                 }
                             }
                         }
@@ -3606,6 +3642,7 @@ export component AppWindow inherits Window {
         updates-auto: root.updates-auto;
         tool-labels: root.show-tool-labels;
         save-summary: root.save-summary;
+        ask-close: root.ask-close;
         novice: root.novice;
         level(n) => {
             root.novice = n;
@@ -3624,6 +3661,10 @@ export component AppWindow inherits Window {
         tool-labels-changed(on) => {
             root.show-tool-labels = on;
             root.tool-labels-changed(on);
+        }
+        ask-close-changed(on) => {
+            root.ask-close = on;
+            root.ask-close-changed(on);
         }
         save-summary-changed(on) => {
             root.save-summary = on;

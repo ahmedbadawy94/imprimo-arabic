@@ -3140,32 +3140,6 @@ impl App {
         self.set_dirty(ui, true);
     }
 
-    /// Drag and drop in the left panel: the selection (or page `from`) goes before `to`.
-    pub fn page_move(&mut self, ui: &AppWindow, from: usize, to: usize) {
-        use imprimo_core::pages::identity;
-        let Some(base) = self.base.clone() else { return };
-        let Some(infos) = &self.infos else { return };
-        let (Some(f), Some(t_)) = (infos.get(from).map(|x| x.pdf_page), infos.get(to).map(|x| x.pdf_page)) else { return };
-        let mut list = self.edits.clone().unwrap_or_else(|| identity(&base));
-        let moving: Vec<usize> = if self.page_sel.contains(&f) { self.page_sel.iter().cloned().collect() } else { vec![f] };
-        if moving.contains(&t_) {
-            return;
-        }
-        let items: Vec<_> = moving.iter().map(|i| list[*i].clone()).collect();
-        let before = moving.iter().filter(|i| **i < t_).count();
-        for i in moving.iter().rev() {
-            list.remove(*i);
-        }
-        let at = if f < t_ { t_ + 1 - before } else { t_ - before };
-        let at = at.min(list.len());
-        for (k, it) in items.into_iter().enumerate() {
-            list.insert(at + k, it);
-        }
-        self.page_sel = (at..at + moving.len()).collect();
-        self.edits = Some(list);
-        self.apply_edits(ui);
-    }
-
     /// The page thumbnail under (x, y) in the left panel (with its label below), -1 for none.
     pub fn page_at(&self, x: f32, y: f32) -> i32 {
         self.pages
@@ -3174,21 +3148,63 @@ impl App {
             .map_or(-1, |i| i as i32)
     }
 
-    /// A drop at (x, y) in the left panel: before the page under the pointer (nearest).
-    pub fn page_drop(&mut self, ui: &AppWindow, from: usize, x: f64, y: f64) {
-        let mut best: Option<(usize, f64)> = None;
+    /// Where a dragged page would land for the pointer at (x, y): before thumbnail `k`
+    /// (0..=n, n = at the end) – the left half of a thumbnail is before it, the right half
+    /// after it; between thumbnails the nearest one counts.
+    pub fn page_slot(&self, x: f32, y: f32) -> i32 {
+        let mut best: Option<(usize, f32)> = None;
         for (i, th) in self.pages.iter().enumerate() {
-            let (cx, cy) = (th.x as f64 + th.w as f64 / 2.0, th.y as f64 + th.h as f64 / 2.0);
-            let d = (cx - x).hypot(cy - y);
+            let inside = x >= th.x - 3.0 && x <= th.x + th.w + 3.0 && y >= th.y - 3.0 && y <= th.y + th.h + 18.0;
+            let d = if inside { 0.0 } else { (th.x + th.w / 2.0 - x).hypot(th.y + th.h / 2.0 - y) };
             if best.is_none_or(|b| d < b.1) {
                 best = Some((i, d));
             }
         }
-        if let Some((to, _)) = best {
-            if to != from {
-                self.page_move(ui, from, to);
+        match best {
+            Some((i, _)) => {
+                let th = &self.pages[i];
+                (if x < th.x + th.w / 2.0 { i } else { i + 1 }) as i32
             }
+            None => -1,
         }
+    }
+
+    /// A drop at (x, y) in the left panel: the page (or the selection) goes to the slot shown
+    /// by the line while dragging.
+    pub fn page_drop(&mut self, ui: &AppWindow, from: usize, x: f64, y: f64) {
+        let slot = self.page_slot(x as f32, y as f32);
+        if slot >= 0 {
+            self.page_move_to_slot(ui, from, slot as usize);
+        }
+    }
+
+    /// Moves page `from` (or the selection it belongs to) before thumbnail `slot`.
+    fn page_move_to_slot(&mut self, ui: &AppWindow, from: usize, slot: usize) {
+        use imprimo_core::pages::identity;
+        let Some(base) = self.base.clone() else { return };
+        let Some(infos) = &self.infos else { return };
+        let Some(f) = infos.get(from).map(|x| x.pdf_page) else { return };
+        let mut list = self.edits.clone().unwrap_or_else(|| identity(&base));
+        let s = infos.get(slot).map_or(list.len(), |x| x.pdf_page);
+        let mut moving: Vec<usize> = if self.page_sel.contains(&f) { self.page_sel.iter().cloned().collect() } else { vec![f] };
+        moving.sort_unstable();
+        // dropped onto itself (a contiguous block right before or after its own place)
+        let contiguous = moving.windows(2).all(|w| w[1] == w[0] + 1);
+        if contiguous && s >= moving[0] && s <= moving[moving.len() - 1] + 1 {
+            return;
+        }
+        let items: Vec<_> = moving.iter().map(|i| list[*i].clone()).collect();
+        let before = moving.iter().filter(|i| **i < s).count();
+        for i in moving.iter().rev() {
+            list.remove(*i);
+        }
+        let at = (s - before).min(list.len());
+        for (k, it) in items.into_iter().enumerate() {
+            list.insert(at + k, it);
+        }
+        self.page_sel = (at..at + moving.len()).collect();
+        self.edits = Some(list);
+        self.apply_edits(ui);
     }
 
     pub fn append_pdfs(&mut self, ui: &AppWindow, paths: Vec<String>) {
@@ -4123,8 +4139,17 @@ impl App {
         }
     }
 
-    /// Unsaved project changes: save, discard or stay (false).
-    pub fn may_close(&mut self, ui: &AppWindow) -> bool {
+    /// Unsaved project changes: save, discard or stay (false). `quitting`: Imprimo closes –
+    /// a job that is not a project yet (a PDF with its imposition set up) is asked about too.
+    pub fn may_close(&mut self, ui: &AppWindow, quitting: bool) -> bool {
+        if quitting && self.dirty && self.project.is_none() && self.store.bool("ask_close", true) {
+            let name = self.path.as_deref().map(|p| Path::new(p).file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()).unwrap_or_default();
+            return match crate::dialogs::three(&tf("close_unsaved", &[("name", &name)]), &t("close_save"), &t("close_discard"), &t("cancel")) {
+                1 => self.save_project(ui, true),
+                2 => true,
+                _ => false,
+            };
+        }
         if !self.dirty || self.project.is_none() {
             return true;
         }

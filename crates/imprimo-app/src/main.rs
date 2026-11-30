@@ -417,7 +417,7 @@ fn main() -> Result<(), slint::PlatformError> {
     });
     on!(on_save, |ui, a| a.save(&ui));
     on!(on_quit_app, |ui, a| {
-        if !a.may_close(&ui) {
+        if !a.may_close(&ui, true) {
             return;
         }
         a.store_settings(&ui);
@@ -433,7 +433,7 @@ fn main() -> Result<(), slint::PlatformError> {
         else {
             return;
         };
-        if a.may_close(&ui) {
+        if a.may_close(&ui, false) {
             a.open_project(&ui, &p.to_string_lossy());
         }
     });
@@ -545,6 +545,7 @@ fn main() -> Result<(), slint::PlatformError> {
     on!(on_page_select, |ui, a, i: i32, range: bool, toggle: bool| a.page_select(&ui, i.max(0) as usize, range, toggle));
     on!(on_page_edit, |ui, a, op: slint::SharedString| a.page_edit(&ui, &op));
     ui.on_page_at(|x, y| with_app(|a| a.page_at(x, y)).unwrap_or(-1));
+    ui.on_page_slot(|x, y| with_app(|a| a.page_slot(x, y)).unwrap_or(-1));
     on!(on_page_drop, |ui, a, from: i32, x: f32, y: f32| a.page_drop(&ui, from.max(0) as usize, x as f64, y as f64));
     on!(on_reset_edits, |ui, a| a.reset_edits(&ui));
     on!(on_append_pdf, |ui, a| {
@@ -864,6 +865,10 @@ fn main() -> Result<(), slint::PlatformError> {
         let _ = &ui;
         a.store.set("save_summary", on);
     });
+    on!(on_ask_close_changed, |ui, a, on: bool| {
+        let _ = &ui;
+        a.store.set("ask_close", on);
+    });
     on!(on_tool_labels_changed, |ui, a, on: bool| {
         let _ = &ui;
         a.store.set("tool_labels", on);
@@ -908,6 +913,7 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.set_updates_auto(a.store.bool("updates/auto", true));
         ui.set_show_tool_labels(a.store.bool("tool_labels", true));
         ui.set_save_summary(a.store.bool("save_summary", true));
+        ui.set_ask_close(a.store.bool("ask_close", true));
         let blue = a.store.str("accent", "violet") == "blue";
         ui.global::<Theme>().set_blue(blue);
         #[cfg(target_os = "macos")]
@@ -1254,7 +1260,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let w = ui.as_weak();
         move || {
             if let Some(ui) = w.upgrade() {
-                if with_app(|a| a.may_close(&ui)) == Some(false) {
+                if with_app(|a| a.may_close(&ui, true)) == Some(false) {
                     return slint::CloseRequestResponse::KeepWindowShown;
                 }
                 with_app(|a| {

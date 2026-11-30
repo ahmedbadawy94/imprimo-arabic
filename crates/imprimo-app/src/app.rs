@@ -4126,6 +4126,11 @@ impl App {
             Err(e) => crate::dialogs::error(&tf("save_fail", &[("err", &e)])),
             Ok(written) => {
                 self.store_settings(ui);
+                // the job's result is saved: no question when it closes (a project keeps
+                // its own unsaved state)
+                if self.project.is_none() {
+                    self.set_dirty(ui, false);
+                }
                 let first = written.first().cloned().unwrap_or(path.clone());
                 self.status(ui, &tf("saved_status", &[("path", &first)]), 10);
                 let files = written.iter().map(|p| basename(p)).collect::<Vec<_>>().join("\n");
@@ -4139,12 +4144,14 @@ impl App {
         }
     }
 
-    /// Unsaved project changes: save, discard or stay (false). `quitting`: Imprimo closes –
-    /// a job that is not a project yet (a PDF with its imposition set up) is asked about too.
+    /// Before the open job goes away (Imprimo closes when `quitting`, else another file or
+    /// project opens): unsaved project changes, or a job that is not a project yet (a PDF with
+    /// its imposition set up) – save, discard or stay (false).
     pub fn may_close(&mut self, ui: &AppWindow, quitting: bool) -> bool {
-        if quitting && self.dirty && self.project.is_none() && self.store.bool("ask_close", true) {
+        if self.dirty && self.project.is_none() && self.store.bool("ask_close", true) {
             let name = self.path.as_deref().map(|p| Path::new(p).file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()).unwrap_or_default();
-            return match crate::dialogs::three(&tf("close_unsaved", &[("name", &name)]), &t("close_save"), &t("close_discard"), &t("cancel")) {
+            let key = if quitting { "close_unsaved" } else { "open_unsaved" };
+            return match crate::dialogs::three(&tf(key, &[("name", &name)]), &t("close_save"), &t("close_discard"), &t("cancel")) {
                 1 => self.save_project(ui, true),
                 2 => true,
                 _ => false,
@@ -4172,7 +4179,9 @@ impl App {
     pub fn drop_files(&mut self, ui: &AppWindow, paths: Vec<String>) {
         if let Some(p) = paths.iter().find(|p| p.to_lowercase().ends_with(".imprimo")) {
             let p = p.clone();
-            self.open_project(ui, &p);
+            if self.may_close(ui, false) {
+                self.open_project(ui, &p);
+            }
             return;
         }
         if ui.global::<crate::BatchDlg>().get_open() && !ui.global::<crate::BatchDlg>().get_running() {
@@ -4187,7 +4196,9 @@ impl App {
             self.add_jobs(ui, pdfs);
             return;
         }
-        self.open_file(ui, &pdfs[0]);
+        if self.may_close(ui, false) {
+            self.open_file(ui, &pdfs[0]);
+        }
     }
 
     pub fn cleanup(&mut self) {
@@ -4209,6 +4220,9 @@ impl App {
 
     /// Opens an assembled cover for imposing: one per sheet position, creases on the spine.
     pub fn open_cover(&mut self, ui: &AppWindow, path: &str, creases: &[f64], two_sided: bool) {
+        if !self.may_close(ui, false) {
+            return;
+        }
         self.open_file(ui, path);
         if self.src.is_none() {
             return;

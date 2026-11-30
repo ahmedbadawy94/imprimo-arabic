@@ -243,6 +243,9 @@ pub fn examples(ui: &AppWindow) {
         ui.global::<ExamplesDlg>().set_open(false);
         let path = dir.join(pdf).to_string_lossy().into_owned();
         with_app(|a| {
+            if !a.may_close(&ui, false) {
+                return;
+            }
             a.open_file(&ui, &path);
             if !preset.is_empty() && a.src.is_some() {
                 let idx = imprimo_core::presets::builtins().iter().position(|p| p.builtin == *preset);

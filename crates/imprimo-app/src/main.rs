@@ -403,12 +403,16 @@ fn main() -> Result<(), slint::PlatformError> {
     on!(on_sheet_changed, |ui, a| a.sheet_changed(&ui));
     on!(on_open_file, |ui, a| {
         if let Some(p) = dialogs::open_pdf(&t("open_title"), &a.last_dir.clone()) {
-            a.open_file(&ui, &p);
+            if a.may_close(&ui, false) {
+                a.open_file(&ui, &p);
+            }
         }
     });
     on!(on_open_recent, |ui, a, i: i32| {
         if let Some(p) = a.recent().get(i as usize).cloned() {
-            a.open_any(&ui, &p);
+            if a.may_close(&ui, false) {
+                a.open_any(&ui, &p);
+            }
         }
     });
     on!(on_clear_recent, |ui, a| {

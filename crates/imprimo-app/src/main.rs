@@ -372,6 +372,19 @@ fn main() -> Result<(), slint::PlatformError> {
     #[cfg(all(unix, not(target_os = "macos")))]
     let _ = slint::set_xdg_app_id(linux::APP_ID);
     MAIN_UI.with(|m| *m.borrow_mut() = Some(ui.as_weak()));
+    // Windows: started straight from the ZIP (Explorer unpacks only Imprimo.exe into a temp
+    // folder – no pdfium, no examples): say how to unpack it first
+    #[cfg(windows)]
+    if let Ok(exe) = std::env::current_exe() {
+        let dir = exe.parent().map(|d| d.to_path_buf()).unwrap_or_default();
+        let in_temp = std::env::var_os("TEMP").is_some_and(|t| dir.starts_with(&t));
+        if in_temp && !dir.join("pdfium.dll").exists() {
+            crash::diag(format!("started from a ZIP: {}", dir.display()));
+            slint::Timer::single_shot(std::time::Duration::from_millis(400), || {
+                dialogs::warn(&t("run_from_zip"));
+            });
+        }
+    }
     #[cfg(target_os = "macos")]
     macos_open::install();
 

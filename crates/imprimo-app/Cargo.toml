@@ -28,6 +28,11 @@ arboard = { version = "3", default-features = false }
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 slint = { version = "1.19", features = ["unstable-winit-030", "renderer-skia"] }
 
+# Windows: message boxes with Imprimo's own button names (TaskDialog; the app manifest in
+# build.rs asks for Common Controls 6)
+[target.'cfg(windows)'.dependencies]
+rfd = { version = "0.18", features = ["common-controls-v6"] }
+
 # Linux: window properties through Xlib (already used by winit)
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
 x11-dl = "2.21"

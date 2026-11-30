@@ -2601,7 +2601,11 @@ impl App {
     // ------------------------------------------------------------ project
 
     pub fn set_dirty(&mut self, ui: &AppWindow, dirty: bool) {
-        self.dirty = dirty && self.src.is_some();
+        let dirty = dirty && self.src.is_some();
+        if dirty != self.dirty {
+            crate::crash::diag(format!("job {}", if dirty { "changed" } else { "saved / fresh" }));
+        }
+        self.dirty = dirty;
         let name = self.project.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned());
         let mut title = format!("{APP_NAME} {VERSION}");
         if let Some(n) = name {

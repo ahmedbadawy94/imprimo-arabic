@@ -4,8 +4,57 @@ use imprimo_core::i18n::t;
 use imprimo_core::APP_NAME;
 use rfd::{MessageButtons, MessageDialog, MessageDialogResult, MessageLevel};
 
-fn dlg(level: MessageLevel, text: &str) -> MessageDialog {
-    MessageDialog::new().set_level(level).set_title(APP_NAME).set_description(text)
+fn dlg(level: MessageLevel, text: &str) -> Dlg {
+    Dlg(MessageDialog::new().set_level(level).set_title(APP_NAME).set_description(text))
+}
+
+/// A message box that belongs to Imprimo's window on Windows: always in front of it and
+/// modal (without an owner it could open behind the window – Imprimo then seemed stuck).
+struct Dlg(MessageDialog);
+
+impl Dlg {
+    fn set_buttons(self, b: MessageButtons) -> Dlg {
+        Dlg(self.0.set_buttons(b))
+    }
+
+    fn show(self) -> MessageDialogResult {
+        #[cfg(windows)]
+        if let Some(owner) = Owner::main() {
+            return self.0.set_parent(&owner).show();
+        }
+        self.0.show()
+    }
+}
+
+/// The main window's handle, copied out of winit (the dialog runs its own message loop, so
+/// winit's window must not stay borrowed meanwhile).
+#[cfg(windows)]
+struct Owner(slint::winit_030::winit::raw_window_handle::RawWindowHandle);
+
+#[cfg(windows)]
+impl Owner {
+    fn main() -> Option<Owner> {
+        use slint::winit_030::winit::raw_window_handle::HasWindowHandle;
+        use slint::winit_030::WinitWindowAccessor;
+        use slint::ComponentHandle;
+        let ui = crate::main_ui()?;
+        ui.window().with_winit_window(|w| w.window_handle().ok().map(|h| Owner(h.as_raw()))).flatten()
+    }
+}
+
+#[cfg(windows)]
+impl slint::winit_030::winit::raw_window_handle::HasWindowHandle for Owner {
+    fn window_handle(&self) -> Result<slint::winit_030::winit::raw_window_handle::WindowHandle<'_>, slint::winit_030::winit::raw_window_handle::HandleError> {
+        // SAFETY: the main window lives as long as the app, longer than any dialog
+        Ok(unsafe { slint::winit_030::winit::raw_window_handle::WindowHandle::borrow_raw(self.0) })
+    }
+}
+
+#[cfg(windows)]
+impl slint::winit_030::winit::raw_window_handle::HasDisplayHandle for Owner {
+    fn display_handle(&self) -> Result<slint::winit_030::winit::raw_window_handle::DisplayHandle<'_>, slint::winit_030::winit::raw_window_handle::HandleError> {
+        Ok(slint::winit_030::winit::raw_window_handle::DisplayHandle::windows())
+    }
 }
 
 pub fn info(text: &str) {

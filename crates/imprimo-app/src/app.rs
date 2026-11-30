@@ -25,6 +25,9 @@ use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use crate::preview::{Frame, Preview, PreviewSource, Reply, Request, Tags};
 use crate::store::Store;
+#[path = "job.rs"]
+mod job;
+
 use crate::{AppWindow, CheckItem, FileLine, IssueItem, JobRow, LayerData, PickCell, Thumb, Tick};
 
 pub const TILE_TARGETS: [(&str, f64, f64); 7] =
@@ -168,6 +171,16 @@ pub struct App {
     busy_timer: slint::Timer,
     waiting: bool,
     overview_left: usize,
+    /// job tabs (job.rs): the active job is in the fields above
+    tabs: Vec<job::Tab>,
+    active_tab: usize,
+    tab_clock: u64,
+    /// while a tab is restored: the PDFs it read before
+    doc_cache: HashMap<String, Arc<Document>>,
+    /// a tab is restored: no recent files, last folder or tips
+    quiet_open: bool,
+    /// the tab row waits until a switch is complete
+    tabs_hold: bool,
 }
 
 pub type Shared = Rc<RefCell<App>>;
@@ -245,6 +258,12 @@ impl App {
             busy_timer: slint::Timer::default(),
             waiting: false,
             overview_left: 0,
+            tabs: vec![],
+            active_tab: 0,
+            tab_clock: 0,
+            doc_cache: HashMap::new(),
+            quiet_open: false,
+            tabs_hold: false,
         }));
         // preview worker: replies come back on the UI thread
         let weak = Rc::downgrade(&app);
@@ -980,14 +999,13 @@ impl App {
     // ------------------------------------------------------------ files
 
     pub fn open_file(&mut self, ui: &AppWindow, path: &str) {
-        let doc = match open_pdf(path) {
+        let doc = match self.pdf(path) {
             Ok(d) => d,
             Err(e) => {
                 crate::dialogs::warn(&e.0);
                 return;
             }
         };
-        let doc = Arc::new(doc);
         self.src = Some(doc.clone());
         self.base = Some(doc.clone());
         self.extra_docs.clear();
@@ -999,11 +1017,13 @@ impl App {
         ui.set_pages_edited(false);
         ui.set_page_sel_count(0);
         self.path = Some(path.to_string());
-        if let Some(d) = Path::new(path).parent() {
-            self.last_dir = d.to_string_lossy().into_owned();
+        if !self.quiet_open {
+            if let Some(d) = Path::new(path).parent() {
+                self.last_dir = d.to_string_lossy().into_owned();
+            }
+            self.add_recent(path);
+            self.fill_recent(ui);
         }
-        self.add_recent(path);
-        self.fill_recent(ui);
         self.infos = None;
         self.infos_key = None;
         self.crease_key = None;
@@ -1027,8 +1047,9 @@ impl App {
         self.describe_source(ui);
         self.rebuild_layer_rows(ui);
         self.refresh(ui);
+        self.sync_tabs(ui);
         // three short tips the first time a PDF is open (Help → Tips shows them again)
-        if !self.store.bool("tips_done", false) && ui.get_level_known() {
+        if !self.quiet_open && !self.store.bool("tips_done", false) && ui.get_level_known() {
             ui.set_tip_step(1);
         }
     }
@@ -1431,13 +1452,13 @@ impl App {
     // ------------------------------------------------------------ layers
 
     fn load_layer(&self, ui: &AppWindow, path: &str, kind: &str) -> Result<LayerEntry, String> {
-        let doc = open_pdf(path).map_err(|e| e.0)?;
+        let doc = self.pdf(path).map_err(|e| e.0)?;
         let s = self.read_settings(ui);
         let infos = analyze(&doc, s.assume_bleed, s.split_spreads).map_err(|e| e.0)?;
         let findings = scan(&doc, None);
         let kind = if kind.is_empty() { guess_kind(path, findings.spots.keys().map(|s| s.as_str())) } else { kind.to_string() };
         let layer = Layer::new(path, &kind);
-        Ok(LayerEntry { layer, doc: Arc::new(doc), infos: Arc::new(infos), findings })
+        Ok(LayerEntry { layer, doc, infos: Arc::new(infos), findings })
     }
 
     pub fn add_layer(&mut self, ui: &AppWindow) {
@@ -2615,6 +2636,7 @@ impl App {
             title.push_str(" •");
         }
         ui.set_app_title(ss(title));
+        self.sync_tabs(ui);
     }
 
     fn file_ref(p: &str, dir: &Path) -> serde_json::Value {
@@ -2761,10 +2783,17 @@ impl App {
             }
         };
         let dir = Path::new(path).parent().map(|d| d.to_path_buf()).unwrap_or_default();
+        self.load_project(ui, &v, &dir, Some(PathBuf::from(path)));
+    }
+
+    /// A project's job (from a file, or a tab's snapshot) replaces the open one.
+    fn load_project(&mut self, ui: &AppWindow, v: &serde_json::Value, dir: &Path, project: Option<PathBuf>) {
+        let dir = dir.to_path_buf();
+        let cached: std::collections::HashSet<String> = self.doc_cache.keys().cloned().collect();
         let mut search: Vec<PathBuf> = vec![dir.clone()];
         let resolve = |f: &serde_json::Value, search: &[PathBuf]| -> Option<String> {
             let abs = f.get("path").and_then(|x| x.as_str()).unwrap_or("");
-            if !abs.is_empty() && Path::new(abs).is_file() {
+            if !abs.is_empty() && (cached.contains(abs) || Path::new(abs).is_file()) {
                 return Some(abs.to_string());
             }
             let rel = f.get("rel").and_then(|x| x.as_str()).unwrap_or("");
@@ -2804,9 +2833,9 @@ impl App {
         // appended PDFs and page edits
         let mut ok_extra = true;
         for f in v.get("appended").and_then(|a| a.as_array()).cloned().unwrap_or_default() {
-            match resolve(&f, &search).and_then(|p| open_pdf(&p).ok().map(|d| (p, d))) {
+            match resolve(&f, &search).and_then(|p| self.pdf(&p).ok().map(|d| (p, d))) {
                 Some((p, d)) => {
-                    self.extra_docs.push(Arc::new(d));
+                    self.extra_docs.push(d);
                     self.extra_paths.push(p);
                 }
                 None => {
@@ -2861,8 +2890,8 @@ impl App {
                     continue;
                 }
                 let f = j.get("file").cloned().unwrap_or_default();
-                match resolve(&f, &search).and_then(|p| open_pdf(&p).ok().map(|d| (p, d))) {
-                    Some((p, d)) => self.jobs.push(Job { path: p, doc: Arc::new(d), qty, main: false }),
+                match resolve(&f, &search).and_then(|p| self.pdf(&p).ok().map(|d| (p, d))) {
+                    Some((p, d)) => self.jobs.push(Job { path: p, doc: d, qty, main: false }),
                     None => skipped.push(name_of(&f)),
                 }
             }
@@ -2872,9 +2901,12 @@ impl App {
             ui.set_run_qty(q as f32);
         }
         self.refresh(ui);
-        self.project = Some(PathBuf::from(path));
-        self.add_recent(path);
-        self.fill_recent(ui);
+        if let (Some(p), false) = (&project, self.quiet_open) {
+            let p = p.to_string_lossy().into_owned();
+            self.add_recent(&p);
+            self.fill_recent(ui);
+        }
+        self.project = project;
         self.set_dirty(ui, false);
         if !skipped.is_empty() {
             crate::dialogs::warn(&tf("proj_skipped", &[("names", &skipped.join("\n"))]));
@@ -4162,9 +4194,13 @@ impl App {
     /// project opens): unsaved project changes, or a job that is not a project yet (a PDF with
     /// its imposition set up) – save, discard or stay (false).
     pub fn may_close(&mut self, ui: &AppWindow, quitting: bool) -> bool {
+        self.may_close_job(ui, if quitting { "close_unsaved" } else { "open_unsaved" })
+    }
+
+    /// The open job goes away: `key` is the question for a job that is not a project yet.
+    pub fn may_close_job(&mut self, ui: &AppWindow, key: &str) -> bool {
         if self.dirty && self.project.is_none() && self.store.bool("ask_close", true) {
             let name = self.path.as_deref().map(|p| Path::new(p).file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()).unwrap_or_default();
-            let key = if quitting { "close_unsaved" } else { "open_unsaved" };
             return match crate::dialogs::three(&tf(key, &[("name", &name)]), &t("close_save"), &t("close_discard"), &t("cancel")) {
                 1 => self.save_project(ui, true),
                 2 => true,
@@ -4193,9 +4229,7 @@ impl App {
     pub fn drop_files(&mut self, ui: &AppWindow, paths: Vec<String>) {
         if let Some(p) = paths.iter().find(|p| p.to_lowercase().ends_with(".imprimo")) {
             let p = p.clone();
-            if self.may_close(ui, false) {
-                self.open_project(ui, &p);
-            }
+            self.open_in_tab(ui, |a| a.open_project(ui, &p));
             return;
         }
         if ui.global::<crate::BatchDlg>().get_open() && !ui.global::<crate::BatchDlg>().get_running() {
@@ -4210,8 +4244,9 @@ impl App {
             self.add_jobs(ui, pdfs);
             return;
         }
-        if self.may_close(ui, false) {
-            self.open_file(ui, &pdfs[0]);
+        // every dropped PDF in its own tab
+        for p in pdfs {
+            self.open_in_tab(ui, |a| a.open_file(ui, &p));
         }
     }
 
@@ -4234,11 +4269,7 @@ impl App {
 
     /// Opens an assembled cover for imposing: one per sheet position, creases on the spine.
     pub fn open_cover(&mut self, ui: &AppWindow, path: &str, creases: &[f64], two_sided: bool) {
-        if !self.may_close(ui, false) {
-            return;
-        }
-        self.open_file(ui, path);
-        if self.src.is_none() {
+        if !self.open_in_tab(ui, |a| a.open_file(ui, path)) {
             return;
         }
         self.loading = true;

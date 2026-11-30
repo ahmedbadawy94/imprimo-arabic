@@ -189,6 +189,99 @@ export struct FileLine {
     gray: bool,
 }
 
+// one job tab under the top bar
+export struct JobTab {
+    name: string,
+    dirty: bool,
+    active: bool,
+}
+
+// A job tab: name, dot while unsaved, ✕ to close.
+component JobTabItem inherits Rectangle {
+    in property <string> name;
+    in property <bool> dirty;
+    in property <bool> active;
+    callback select();
+    callback close();
+    min-width: 90px;
+    max-width: 220px;
+    preferred-width: 220px;
+    horizontal-stretch: 1;
+    border-top-left-radius: 6px;
+    border-top-right-radius: 6px;
+    background: root.active ? Theme.panel : ta.has-hover ? Theme.control-hover : transparent;
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.select(); }
+        pointer-event(e) => {
+            // middle click closes, like in a browser
+            if e.kind == PointerEventKind.up && e.button == PointerEventButton.middle { root.close(); }
+        }
+    }
+    if root.active: Rectangle {
+        x: 0px;
+        y: 0px;
+        height: 2px;
+        width: parent.width;
+        border-top-left-radius: 6px;
+        border-top-right-radius: 6px;
+        background: Theme.accent;
+    }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 4px;
+        spacing: 6px;
+        if root.dirty: VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 7px;
+                height: 7px;
+                border-radius: 3.5px;
+                background: Theme.accent;
+                TouchArea {
+                    changed has-hover => {
+                        Tip.hover(self.has-hover, T.t("tab_unsaved_tip"), root.absolute-position.x + 14px, root.absolute-position.y + root.height + 4px);
+                    }
+                }
+            }
+        }
+        Text {
+            text: root.name;
+            color: root.active ? Theme.text : Theme.text-dim;
+            font-weight: root.active ? 600 : 400;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+            min-width: 0px;
+        }
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 20px;
+                height: 20px;
+                border-radius: 4px;
+                background: xa.has-hover ? Theme.control-press : transparent;
+                opacity: root.active || ta.has-hover || xa.has-hover ? 1.0 : 0.55;
+                Icon {
+                    source: @image-url("icons/x.svg");
+                    width: 12px;
+                    height: 12px;
+                }
+                xa := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        Tip.hover(false, "", 0, 0);
+                        root.close();
+                    }
+                    changed has-hover => {
+                        Tip.hover(self.has-hover, T.t("tab_close_tip"), self.absolute-position.x + 10px, self.absolute-position.y + 26px);
+                    }
+                }
+            }
+        }
+    }
+}
+
 export struct Box4 {
     x: length,
     y: length,
@@ -436,6 +529,13 @@ export component AppWindow inherits Window {
     in-out property <int> job-index;
     in property <[string]> icc-names: [];
     in property <[FileLine]> file-lines: [];
+    // job tabs under the top bar (job.rs)
+    in property <[JobTab]> job-tabs: [];
+    in property <int> job-tab-active;
+    callback job-tab-select(int);
+    callback job-tab-close(int);
+    callback job-tab-new();
+    callback job-tab-step(int);
     in property <[CheckItem]> preflight: [];
     in property <[IssueItem]> issues: [];
     in property <[LayerData]> layers: [];
@@ -721,7 +821,16 @@ export component AppWindow inherits Window {
             if e.text == "?" { ShortcutsDlg.open = true; return accept; }
             // Cmd/Ctrl shortcuts: undo everywhere; on Windows/Linux also the menu ones
             // (the macOS menu bar handles those itself)
+            // Ctrl+Tab / Ctrl+Shift+Tab: next / previous job tab
+            if e.modifiers.control && (e.text == Key.Tab || e.text == Key.Backtab) {
+                root.job-tab-step(e.modifiers.shift || e.text == Key.Backtab ? -1 : 1);
+                return accept;
+            }
             if e.modifiers.control || e.modifiers.meta {
+                if (e.text == "w" || e.text == "W") && root.job-tabs.length > 0 {
+                    root.job-tab-close(root.job-tab-active);
+                    return accept;
+                }
                 if e.text == "z" || e.text == "Z" {
                     if e.modifiers.shift { if root.can-redo { root.redo(); } } else { if root.can-undo { root.undo(); } }
                     return accept;
@@ -1020,6 +1129,42 @@ export component AppWindow inherits Window {
                 y: parent.height - 1px;
                 height: 1px;
                 background: Theme.divider;
+            }
+        }
+
+        // ---------------------------------------------------------------- job tabs
+        if root.job-tabs.length > 0: Rectangle {
+            height: 34px;
+            background: Theme.track;
+            Rectangle {
+                y: parent.height - 1px;
+                height: 1px;
+                background: Theme.divider;
+            }
+            HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 8px;
+                padding-top: 4px;
+                spacing: 2px;
+                for jt[i] in root.job-tabs: JobTabItem {
+                    name: jt.name;
+                    dirty: jt.dirty;
+                    active: jt.active;
+                    select => { root.job-tab-select(i); }
+                    close => { root.job-tab-close(i); }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    padding-left: 2px;
+                    IconButton {
+                        width: 26px;
+                        height: 26px;
+                        icon: @image-url("icons/plus.svg");
+                        tip: T.t("tab_new_tip");
+                        clicked => { root.job-tab-new(); }
+                    }
+                }
+                Rectangle { horizontal-stretch: 1; }
             }
         }
 

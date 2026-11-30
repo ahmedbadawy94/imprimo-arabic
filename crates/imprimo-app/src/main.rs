@@ -416,16 +416,12 @@ fn main() -> Result<(), slint::PlatformError> {
     on!(on_sheet_changed, |ui, a| a.sheet_changed(&ui));
     on!(on_open_file, |ui, a| {
         if let Some(p) = dialogs::open_pdf(&t("open_title"), &a.last_dir.clone()) {
-            if a.may_close(&ui, false) {
-                a.open_file(&ui, &p);
-            }
+            a.open_in_tab(&ui, |a| a.open_file(&ui, &p));
         }
     });
     on!(on_open_recent, |ui, a, i: i32| {
         if let Some(p) = a.recent().get(i as usize).cloned() {
-            if a.may_close(&ui, false) {
-                a.open_any(&ui, &p);
-            }
+            a.open_in_tab(&ui, |a| a.open_any(&ui, &p));
         }
     });
     on!(on_clear_recent, |ui, a| {
@@ -434,7 +430,7 @@ fn main() -> Result<(), slint::PlatformError> {
     });
     on!(on_save, |ui, a| a.save(&ui));
     on!(on_quit_app, |ui, a| {
-        if !a.may_close(&ui, true) {
+        if !a.may_quit(&ui) {
             return;
         }
         a.store_settings(&ui);
@@ -450,10 +446,13 @@ fn main() -> Result<(), slint::PlatformError> {
         else {
             return;
         };
-        if a.may_close(&ui, false) {
-            a.open_project(&ui, &p.to_string_lossy());
-        }
+        let p = p.to_string_lossy().into_owned();
+        a.open_in_tab(&ui, |a| a.open_project(&ui, &p));
     });
+    on!(on_job_tab_select, |ui, a, i: i32| a.tab_select(&ui, i.max(0) as usize));
+    on!(on_job_tab_close, |ui, a, i: i32| a.tab_close(&ui, i.max(0) as usize));
+    on!(on_job_tab_new, |ui, a| a.tab_new(&ui));
+    on!(on_job_tab_step, |ui, a, d: i32| a.tab_step(&ui, d));
     on!(on_save_project, |ui, a| {
         a.save_project(&ui, false);
     });
@@ -1277,7 +1276,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let w = ui.as_weak();
         move || {
             if let Some(ui) = w.upgrade() {
-                if with_app(|a| a.may_close(&ui, true)) == Some(false) {
+                if with_app(|a| a.may_quit(&ui)) == Some(false) {
                     return slint::CloseRequestResponse::KeepWindowShown;
                 }
                 with_app(|a| {

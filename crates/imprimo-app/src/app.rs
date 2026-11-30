@@ -1729,6 +1729,9 @@ impl App {
                 self.clear_stats(ui);
                 self.update_nav(ui);
                 self.update_picker(ui);
+                // the pages on the left are this PDF's even when it does not fit the sheet
+                self.request_pages(ui);
+                self.request_sides(ui);
                 return;
             }
         };
@@ -2292,7 +2295,14 @@ impl App {
 
     /// Left panel: one thumbnail per source page (two columns), rendered by the worker.
     fn request_pages(&mut self, ui: &AppWindow) {
-        let Some(infos) = self.infos.clone() else { return };
+        let Some(infos) = self.infos.clone() else {
+            // no pages known (the PDF could not be analyzed): no thumbnails of another PDF
+            if self.pages_for.take().is_some() || !self.pages.is_empty() {
+                self.pages.clear();
+                self.pages_model.set_vec(vec![]);
+            }
+            return;
+        };
         if self.pages_for.as_ref().is_some_and(|p| Arc::ptr_eq(p, &infos)) {
             return;
         }

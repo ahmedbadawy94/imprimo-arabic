@@ -66,7 +66,7 @@ upright page (0..w × 0..h) to the sheet.
 tools/fetch_pdfium.sh mac-univ            # once: pdfium into vendor/
 cargo run -p imprimo-app -- file.pdf      # run (debug)
 cargo test -p imprimo-core
-tools/package_mac.sh                      # macOS package → dist/
+tools/package_mac.sh                      # macOS package → dist/, replaces /Applications/Imprimo.app
 IMPRIMO_DEBUG_WINDOW=settings tools/shot.sh cfg.json file.pdf out.png   # screenshot of a panel
 ```
 

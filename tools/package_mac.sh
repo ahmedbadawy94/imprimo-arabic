@@ -67,3 +67,18 @@ cp LICENSE dist/LICENSE.txt
 cp THIRD-PARTY-NOTICES.txt dist/
 (cd dist && zip -qry "Imprimo-$V-macOS.zip" "Imprimo.app" README.txt LICENSE.txt THIRD-PARTY-NOTICES.txt)
 ls -la dist
+
+# Replace /Applications/Imprimo.app with the new build (local development Mac).
+# Only Imprimo 0.9+ (bundle id sk.darak.imprimo.rs) and only when it is not running;
+# IMPRIMO_NO_INSTALL=1 skips this.
+DEST=/Applications/Imprimo.app
+if [ -z "$IMPRIMO_NO_INSTALL" ]; then
+  if [ -d "$DEST" ] && [ "$(defaults read "$DEST/Contents/Info" CFBundleIdentifier 2>/dev/null)" != "sk.darak.imprimo.rs" ]; then
+    echo "install: $DEST is another app (not Imprimo 0.9) – left alone"
+  elif pgrep -f "$DEST/Contents/MacOS/imprimo" >/dev/null; then
+    echo "install: Imprimo is running – quit it and copy dist/Imprimo.app to /Applications yourself"
+  else
+    rm -rf "$DEST.new" && ditto dist/Imprimo.app "$DEST.new" && rm -rf "$DEST" && mv "$DEST.new" "$DEST" \
+      && echo "install: $DEST replaced with $V"
+  fi
+fi

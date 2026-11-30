@@ -504,6 +504,8 @@ impl Worker {
         }
         self.cache.clear();
         self.size = 0;
+        // keyed by the plan's address, which a new job may get again
+        self.sep_doc = None;
     }
 
     fn doc(&mut self, path: &Path) -> Result<FPDF_DOCUMENT, String> {

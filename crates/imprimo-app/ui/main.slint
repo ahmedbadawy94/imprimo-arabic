@@ -209,7 +209,7 @@ component JobTabItem inherits Rectangle {
     horizontal-stretch: 1;
     border-top-left-radius: 6px;
     border-top-right-radius: 6px;
-    background: root.active ? Theme.panel : ta.has-hover ? Theme.control-hover : transparent;
+    background: root.active ? Theme.panel : ta.has-hover ? (Theme.dark ? Theme.control-hover : #E8E8EC) : transparent;
     ta := TouchArea {
         mouse-cursor: pointer;
         clicked => { root.select(); }
@@ -1133,13 +1133,15 @@ export component AppWindow inherits Window {
         }
 
         // ---------------------------------------------------------------- job tabs
+        // a darker strip with a line under it; the active tab has the panel's colour and
+        // covers the line, so it joins the toolbar below
         if root.job-tabs.length > 0: Rectangle {
             height: 34px;
-            background: Theme.track;
+            background: Theme.dark ? Theme.track : #D9D9DE;
             Rectangle {
                 y: parent.height - 1px;
                 height: 1px;
-                background: Theme.divider;
+                background: Theme.dark ? Theme.border : #C4C4CA;
             }
             HorizontalLayout {
                 padding-left: 8px;

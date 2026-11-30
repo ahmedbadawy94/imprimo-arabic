@@ -316,10 +316,10 @@ impl App {
         self.thumbs_model.set_vec(vec![]);
         self.pages.clear();
         self.pages_model.set_vec(vec![]);
-        self.pages_for = 0;
+        self.pages_for = None;
         self.sides.clear();
         self.sides_model.set_vec(vec![]);
-        self.sides_for = 0;
+        self.sides_for = None;
         if let Some(p) = &self.preview {
             p.send(Request::Clear);
         }

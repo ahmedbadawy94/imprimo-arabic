@@ -136,7 +136,8 @@ pub struct App {
     thumbs_model: Rc<VecModel<Thumb>>,
     pages: Vec<Thumb>,
     pages_model: Rc<VecModel<Thumb>>,
-    pages_for: usize, // the infos the page thumbnails show (pointer)
+    /// the infos the page thumbnails show (held, so a new one never gets the same address)
+    pages_for: Option<Arc<Vec<PageInfo>>>,
     pub hot: Option<crate::hotfolder::HotFolder>,
     pub project: Option<PathBuf>,
     sep_plates: Option<Arc<crate::seps::Plates>>,
@@ -152,7 +153,8 @@ pub struct App {
     batch_cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
     sides: Vec<Thumb>, // left panel, Sheets tab
     sides_model: Rc<VecModel<Thumb>>,
-    sides_for: usize, // the plan the sheet thumbnails show (pointer)
+    /// the plan the sheet thumbnails show (held, like pages_for)
+    sides_for: Option<Arc<Plan>>,
     side_token: u64,
     page_token: u64,
     /// undo / redo: (settings, sheet key) after every change
@@ -224,7 +226,7 @@ impl App {
             thumbs_model: Rc::new(VecModel::default()),
             pages: vec![],
             pages_model: Rc::new(VecModel::default()),
-            pages_for: 0,
+            pages_for: None,
             hot: None,
             project: None,
             sep_plates: None,
@@ -240,7 +242,7 @@ impl App {
             batch_cancel: None,
             sides: vec![],
             sides_model: Rc::new(VecModel::default()),
-            sides_for: 0,
+            sides_for: None,
             side_token: 0,
             page_token: 0,
             history: vec![],
@@ -2291,11 +2293,10 @@ impl App {
     /// Left panel: one thumbnail per source page (two columns), rendered by the worker.
     fn request_pages(&mut self, ui: &AppWindow) {
         let Some(infos) = self.infos.clone() else { return };
-        let key = Arc::as_ptr(&infos) as usize;
-        if key == self.pages_for {
+        if self.pages_for.as_ref().is_some_and(|p| Arc::ptr_eq(p, &infos)) {
             return;
         }
-        self.pages_for = key;
+        self.pages_for = Some(infos.clone());
         // two columns between the panel's 12 px margins, edges in line with the buttons
         // above (panel 220 px: 12 + 92 + 12 + 92 + 12)
         let (pad, gap, top) = (12.0f64, 12.0f64, 12.0f64);
@@ -2570,14 +2571,13 @@ impl App {
         let Some(plan) = self.plan.clone() else {
             self.sides.clear();
             self.sides_model.set_vec(vec![]);
-            self.sides_for = 0;
+            self.sides_for = None;
             return;
         };
-        let key = Arc::as_ptr(&plan) as usize;
-        if key == self.sides_for {
+        if self.sides_for.as_ref().is_some_and(|p| Arc::ptr_eq(p, &plan)) {
             return;
         }
-        self.sides_for = key;
+        self.sides_for = Some(plan.clone());
         let (box_w, gap) = (190.0f64, 14.0f64);
         let k = (box_w / plan.sheet_w).min(box_w * 1.2 / plan.sheet_h);
         let (w, h) = (plan.sheet_w * k, plan.sheet_h * k);
@@ -3312,8 +3312,8 @@ impl App {
         self.infos = None;
         self.infos_key = None;
         self.crease_key = None;
-        self.pages_for = 0;
-        self.sides_for = 0;
+        self.pages_for = None;
+        self.sides_for = None;
         self.reset_jobs();
         let f = scan(&doc, None);
         self.findings = Some(f.clone());

@@ -460,8 +460,13 @@ pub struct RenderOptions<'a> {
     pub layered: bool,
     pub dummy: bool,
     pub stamp: Option<String>,
+    /// told (sides done, sides) before each sheet side; false stops with `CANCELLED`
+    pub progress: Option<&'a dyn Fn(usize, usize) -> bool>,
     pub _p: std::marker::PhantomData<&'a ()>,
 }
+
+/// The error of `render_sources` when `progress` stopped it.
+pub const CANCELLED: &str = "cancelled";
 
 /// An imposed document plus, for every source, which of its objects were copied where
 /// (so metadata copied later, e.g. the source layers, points to the same objects).
@@ -550,7 +555,13 @@ pub fn render_sources(sources: &[Source], plan: &Plan, s: &Settings, o: &RenderO
     let pages_id = out.new_object_id();
     let mut kids = vec![];
     let indices: Vec<usize> = o.side_indices.clone().unwrap_or_else(|| (0..plan.sides.len()).collect());
-    for si in indices {
+    let total = indices.len();
+    for (done, si) in indices.into_iter().enumerate() {
+        if let Some(p) = o.progress {
+            if !p(done, total) {
+                return Err(CANCELLED.into());
+            }
+        }
         let side = &plan.sides[si];
         let mut xobjs = Dictionary::new();
         let mut ops: Vec<String> = vec![];

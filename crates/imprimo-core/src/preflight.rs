@@ -527,10 +527,11 @@ pub fn evaluate(
     out_intent_id: Option<&str>,
     encrypted: bool,
 ) -> Vec<(Level, String)> {
-    evaluate_pages(f, family, selected, src_intent_id, out_intent_id, encrypted).into_iter().map(|(l, t, _)| (l, t)).collect()
+    evaluate_pages(f, family, selected, src_intent_id, out_intent_id, encrypted, false).into_iter().map(|(l, t, _)| (l, t)).collect()
 }
 
 /// Like `evaluate`, plus the source pages each check concerns (empty when not page specific).
+/// `curves`: the export converts text to outlines.
 pub fn evaluate_pages(
     f: &Findings,
     family: Option<&str>,
@@ -538,6 +539,7 @@ pub fn evaluate_pages(
     src_intent_id: Option<&str>,
     out_intent_id: Option<&str>,
     encrypted: bool,
+    curves: bool,
 ) -> Vec<(Level, String, Pages)> {
     let sel = selected;
     let mut out = vec![];
@@ -554,9 +556,12 @@ pub fn evaluate_pages(
             names.push('…');
         }
         let pp: Pages = f.fonts_missing.values().flatten().filter(|p| sel.contains(p)).cloned().collect();
-        out.push((err_or_warn, tf("pf_fonts", &[("fonts", &names)]), pp));
+        out.push((err_or_warn, tf("pf_fonts", &[("fonts", &names)]), pp.clone()));
+        if curves {
+            out.push((Level::Warn, t("pf_fonts_curves_missing"), pp));
+        }
     } else {
-        out.push((Level::Ok, t("pf_fonts_ok"), Pages::new()));
+        out.push((Level::Ok, t(if curves { "pf_fonts_curves_ok" } else { "pf_fonts_ok" }), Pages::new()));
     }
     if hit(&f.rgb_device) {
         out.push((err_or_warn, t("pf_rgb_device") + &pages_txt(&f.rgb_device, sel), f.rgb_device.intersection(sel).cloned().collect()));

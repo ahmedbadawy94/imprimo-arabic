@@ -81,6 +81,7 @@ pub struct Settings {
     pub milling: f64,
     pub collation_marks: bool,
     pub export_dummy: bool,
+    pub text_to_curves: bool, // export: text → outlines (fonts that can't be converted stay text)
 }
 
 /// One number on the piece: position (mm from the top-left corner), size, turn, color.
@@ -198,6 +199,7 @@ impl Default for Settings {
             milling: 3.0,
             collation_marks: true,
             export_dummy: false,
+            text_to_curves: false,
         }
     }
 }

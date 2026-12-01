@@ -108,7 +108,7 @@ fn preflight(path: &str) {
 fn export_all(input: &str, output: &str, s: &Settings, layers: &[(String, String)]) {
     use imprimo_core::export::{export_outputs, open_pdf, ExportWants, LoadedLayer};
     use imprimo_core::render::Layer;
-    let run = || -> Result<Vec<String>, imprimo_core::ImposeError> {
+    let run = || -> Result<imprimo_core::export::Exported, imprimo_core::ImposeError> {
         let src = open_pdf(input)?;
         let infos = imprimo_core::analyze(&src, s.assume_bleed, s.split_spreads)?;
         let plan = imprimo_core::build_plan(&infos, s, None)?;
@@ -126,12 +126,16 @@ fn export_all(input: &str, output: &str, s: &Settings, layers: &[(String, String
             dummy: s.export_dummy && (s.mode == "booklet" || s.mode == "signatures"),
         };
         let name = std::path::Path::new(input).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        export_outputs(&src, &infos, &prof, &plan, s, &loaded, output, &want, &name)
+        export_outputs(&src, &infos, &prof, &plan, s, &loaded, output, &want, &name, &|_| true)
     };
     match run() {
-        Ok(w) => {
-            for p in w {
+        Ok(ex) => {
+            for p in ex.written {
                 println!("{p}");
+            }
+            if let Some(c) = ex.curves {
+                let kept = c.kept.into_iter().collect::<Vec<_>>().join(", ");
+                println!("Text to outlines: {} glyphs{}", c.glyphs, if kept.is_empty() { String::new() } else { format!(", left as text: {kept}") });
             }
         }
         Err(e) => {

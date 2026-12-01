@@ -257,6 +257,11 @@ impl App {
 
     /// Before Imprimo closes: one question for all unsaved jobs.
     pub fn may_quit(&mut self, ui: &AppWindow) -> bool {
+        if self.exporting() {
+            // the file being written would stay half done
+            crate::dialogs::warn(&t("export_wait"));
+            return false;
+        }
         let ask_new = self.store.bool("ask_close", true);
         let needs = |dirty: bool, project: bool| dirty && (project || ask_new);
         let mut list: Vec<usize> = vec![];

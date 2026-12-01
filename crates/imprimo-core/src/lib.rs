@@ -10,6 +10,7 @@ pub mod export;
 pub mod fonts;
 pub mod geom;
 pub mod i18n;
+pub mod outline;
 pub mod pages;
 pub mod pdf;
 pub mod pdfinfo;

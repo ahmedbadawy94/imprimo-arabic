@@ -659,6 +659,9 @@ fn main() -> Result<(), slint::PlatformError> {
         g.on_cancel(|| {
             with_app(|a| a.batch_stop());
         });
+        ui.global::<ExportDlg>().on_cancel(|| {
+            with_app(|a| a.export_stop());
+        });
         let w = ui.as_weak();
         g.on_open_out(move || {
             let Some(ui) = w.upgrade() else { return };
@@ -1135,6 +1138,25 @@ fn main() -> Result<(), slint::PlatformError> {
                     with_app(|a| a.debug_piece(&ui));
                 }
                 "keys" => ui.global::<ShortcutsDlg>().set_open(true),
+                // the saving progress card with sample values
+                "export" => {
+                    let g = ui.global::<ExportDlg>();
+                    g.set_running(true);
+                    g.set_file(imprimo_core::i18n::tf("export_busy_file", &[("name", &"brozura_A5_imposed.pdf"), ("i", &1), ("n", &2)]).into());
+                    g.set_step(imprimo_core::i18n::tf("export_busy_sheet", &[("i", &7), ("n", &12)]).into());
+                    g.set_fraction(0.58);
+                    g.set_open(true);
+                }
+                // the Output step; "output-curves" with text to outlines switched on
+                "output" | "output-curves" => {
+                    ui.set_tab(2);
+                    if which == "output-curves" {
+                        let mut f = ui.get_form();
+                        f.out_curves = true;
+                        ui.set_form(f);
+                        with_app(|a| a.changed(&ui));
+                    }
+                }
                 "save" => {
                     with_app(|a| a.save(&ui));
                 }

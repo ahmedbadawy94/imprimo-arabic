@@ -151,6 +151,8 @@ pub struct App {
     pub dirty: bool,
     pub batch: Vec<PathBuf>,
     batch_cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
+    /// set while the imposed PDF is being saved (worker thread)
+    export_cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
     sides: Vec<Thumb>, // left panel, Sheets tab
     sides_model: Rc<VecModel<Thumb>>,
     /// the plan the sheet thumbnails show (held, like pages_for)
@@ -240,6 +242,7 @@ impl App {
             dirty: false,
             batch: vec![],
             batch_cancel: None,
+            export_cancel: None,
             sides: vec![],
             sides_model: Rc::new(VecModel::default()),
             sides_for: None,
@@ -507,6 +510,7 @@ impl App {
             milling: f.milling as f64,
             collation_marks: f.collation,
             export_dummy: f.out_dummy,
+            text_to_curves: f.out_curves,
         };
         // creases: what the preset / the detected PDF gives
         if s.crease == "pdf" {
@@ -592,6 +596,7 @@ impl App {
         f.milling = s.milling as f32;
         f.collation = s.collation_marks;
         f.out_dummy = s.export_dummy;
+        f.out_curves = s.text_to_curves;
         f.crease = idx(&CREASE_PRESETS, &s.crease).unwrap_or(0);
         f.crease_dir = idx(&["v", "h"], &s.crease_dir).unwrap_or(0);
         f.crease_pos = ss(if s.crease == "custom" { s.crease_pos.as_str() } else { "" });
@@ -783,7 +788,8 @@ impl App {
             "PDF/X-3:2003".into(),
             "PDF/X-4".into(),
         ];
-        st.s_export = ss(stds.get(f.std as usize).cloned().unwrap_or_default());
+        let std_name = stds.get(f.std as usize).cloned().unwrap_or_default();
+        st.s_export = ss(if f.out_curves { format!("{std_name}{sep}{}", t("sum_curves_short")) } else { std_name });
         ui.set_st(st);
     }
 
@@ -1020,6 +1026,8 @@ impl App {
         ui.set_page_sel_count(0);
         self.path = Some(path.to_string());
         if !self.quiet_open {
+            // a new PDF starts at the first step (a restored tab keeps its own step)
+            ui.set_tab(0);
             if let Some(d) = Path::new(path).parent() {
                 self.last_dir = d.to_string_lossy().into_owned();
             }
@@ -1804,7 +1812,15 @@ impl App {
         let mut items: Vec<(Level, String, BTreeSet<usize>)> = ex.warnings.iter().map(|w| (Level::Warn, w.clone(), BTreeSet::new())).collect();
         let f = self.findings.as_ref()?;
         let out_id = if ex.intent.as_deref() == Some("icc") { ex.intent_id.clone() } else { None };
-        items.extend(imprimo_core::preflight::evaluate_pages(f, ex.family.as_deref(), &self.selected_pages(ui, false), src_id.as_deref(), out_id.as_deref(), prof.encrypted));
+        items.extend(imprimo_core::preflight::evaluate_pages(
+            f,
+            ex.family.as_deref(),
+            &self.selected_pages(ui, false),
+            src_id.as_deref(),
+            out_id.as_deref(),
+            prof.encrypted,
+            s.text_to_curves,
+        ));
         if s.color_bar {
             if let Some(p) = &self.plan {
                 let bleed = mm(s.bleed.max(0.0));
@@ -4078,6 +4094,7 @@ impl App {
         g.set_files(model(files.into_iter().map(|f| ss(&f)).collect()));
         g.set_folder(ss(&folder));
         g.set_sheets(ss(&sheets));
+        let standard = if s.text_to_curves { format!("{standard} · {}", t("sum_curves")) } else { standard };
         g.set_standard(ss(&standard));
         let run_lines = ui.get_run_lines();
         let run = if ui.get_run_total().is_empty() {
@@ -4097,6 +4114,9 @@ impl App {
     /// Ask for the file name and write the outputs; `summary_seen` skips the error question
     /// (the summary already showed the errors and the user chose "Save anyway").
     pub fn save_now(&mut self, ui: &AppWindow, summary_seen: bool) {
+        if self.exporting() {
+            return;
+        }
         let (Some(plan), Some(src_path)) = (self.plan.clone(), self.path.clone()) else { return };
         let s = self.read_settings(ui);
         let printed: Vec<&LayerEntry> = self.layers.iter().filter(|e| e.layer.kind != "crease").collect();
@@ -4177,20 +4197,106 @@ impl App {
                 .collect()
         };
         let prof = self.profile.clone().unwrap_or_default();
-        let res = export_outputs(&src, &infos, &prof, &plan, &s, &loaded, &path, &want, &basename(&src_path));
-        match res {
-            Err(e) => crate::dialogs::error(&tf("save_fail", &[("err", &e)])),
-            Ok(written) => {
-                self.store_settings(ui);
-                // the job's result is saved: no question when it closes (a project keeps
-                // its own unsaved state)
-                if self.project.is_none() {
-                    self.set_dirty(ui, false);
+        self.store_settings(ui);
+        // saving runs on a worker thread; the card with its progress shows after 0.5 s
+        let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.export_cancel = Some(cancel.clone());
+        let g = ui.global::<crate::ExportDlg>();
+        g.set_running(true);
+        g.set_fraction(0.0);
+        g.set_file(ss(""));
+        g.set_step(ss(""));
+        let w = ui.as_weak();
+        slint::Timer::single_shot(std::time::Duration::from_millis(500), move || {
+            if let Some(ui) = w.upgrade() {
+                let g = ui.global::<crate::ExportDlg>();
+                if g.get_running() {
+                    g.set_open(true);
                 }
+            }
+        });
+        let w = ui.as_weak();
+        let name = basename(&src_path);
+        std::thread::spawn(move || {
+            let shown = std::cell::Cell::new((usize::MAX, String::new()));
+            let wp = w.clone();
+            let stop = cancel.clone();
+            let progress = move |p: &imprimo_core::export::Progress| -> bool {
+                if stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    return false;
+                }
+                let file = tf("export_busy_file", &[("name", &basename(&p.path)), ("i", &p.file), ("n", &p.files)]);
+                let step = match p.stage {
+                    imprimo_core::export::Stage::Sheet(i, n) => tf("export_busy_sheet", &[("i", &(i + 1)), ("n", &n)]),
+                    imprimo_core::export::Stage::Curves => t("export_busy_curves"),
+                    imprimo_core::export::Stage::Write => t("export_busy_write"),
+                };
+                // the event loop only hears about visible changes
+                let key = ((p.fraction * 200.0) as usize, step.clone());
+                let last = shown.replace(key.clone());
+                if last != key {
+                    let (w, frac) = (wp.clone(), p.fraction as f32);
+                    let _ = slint::invoke_from_event_loop(move || {
+                        let Some(ui) = w.upgrade() else { return };
+                        let g = ui.global::<crate::ExportDlg>();
+                        g.set_file(ss(file));
+                        g.set_step(ss(step));
+                        g.set_fraction(frac);
+                    });
+                }
+                true
+            };
+            let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                export_outputs(&src, &infos, &prof, &plan, &s, &loaded, &path, &want, &name, &progress)
+            }))
+            .unwrap_or_else(|e| {
+                let msg = e.downcast_ref::<String>().cloned().or_else(|| e.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default();
+                Err(imprimo_core::ImposeError(msg))
+            });
+            let cancelled = cancel.load(std::sync::atomic::Ordering::Relaxed);
+            let _ = slint::invoke_from_event_loop(move || {
+                let Some(ui) = w.upgrade() else { return };
+                let g = ui.global::<crate::ExportDlg>();
+                g.set_open(false);
+                g.set_running(false);
+                with_app(|a| a.export_done(&ui, res, path, cancelled));
+            });
+        });
+    }
+
+    /// Escape or Cancel on the progress card.
+    pub fn export_stop(&mut self) {
+        if let Some(c) = &self.export_cancel {
+            c.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
+    pub fn exporting(&self) -> bool {
+        self.export_cancel.is_some()
+    }
+
+    /// Saving finished (on the worker thread): the result, or the error.
+    fn export_done(&mut self, ui: &AppWindow, res: Result<imprimo_core::export::Exported, imprimo_core::ImposeError>, path: String, cancelled: bool) {
+        self.export_cancel = None;
+        match res {
+            Err(_) if cancelled => self.status(ui, &t("export_cancelled"), 6),
+            Err(e) => crate::dialogs::error(&tf("save_fail", &[("err", &e)])),
+            Ok(ex) => {
+                let written = ex.written;
+                // the export is not a saved job: closing still asks to save the project
                 let first = written.first().cloned().unwrap_or(path.clone());
-                self.status(ui, &tf("saved_status", &[("path", &first)]), 10);
+                let mut status = tf("saved_status", &[("path", &first)]);
                 let files = written.iter().map(|p| basename(p)).collect::<Vec<_>>().join("\n");
-                let msg = tf("saved_files", &[("n", &written.len()), ("files", &files)]);
+                let mut msg = tf("saved_files", &[("n", &written.len()), ("files", &files)]);
+                if let Some(c) = &ex.curves {
+                    status += &format!(" · {}", tf("curves_done", &[("glyphs", &c.glyphs)]));
+                    if !c.kept.is_empty() {
+                        let fonts = c.kept.iter().cloned().collect::<Vec<_>>().join(", ");
+                        status += &format!(" · {}", tf("curves_kept_short", &[("fonts", &fonts)]));
+                        msg += &format!("\n\n{}", tf("curves_kept", &[("fonts", &fonts)]));
+                    }
+                }
+                self.status(ui, &status, 10);
                 match crate::dialogs::three(&msg, &t("open_saved"), &t("open_folder"), &t("close")) {
                     1 => crate::open_path(&first),
                     2 => crate::open_path(&Path::new(&path).parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default()),

@@ -2284,3 +2284,96 @@ export component ShortcutsPanel inherits Modal {
         Hint { text: T.t("sc_hint"); }
     }
 }
+
+// Saving the imposed PDF on a worker thread: progress and Cancel. Nothing behind the card
+// takes clicks or keys while it is open (Escape = Cancel).
+export global ExportDlg {
+    in-out property <bool> open;
+    in-out property <bool> running;
+    in-out property <string> file;
+    in-out property <string> step;
+    in-out property <float> fraction;
+    callback cancel();
+}
+
+export component ExportPanel inherits Rectangle {
+    background: Theme.dark ? #00000060 : #00000026;
+    TouchArea {
+        scroll-event(e) => { accept }
+    }
+    fs := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Escape {
+                ExportDlg.cancel();
+            }
+            accept
+        }
+        card := Rectangle {
+            width: min(340px, root.width - 40px);
+            height: col.preferred-height;
+            x: (root.width - self.width) / 2;
+            y: (root.height - self.height) / 2;
+            background: Theme.panel;
+            border-radius: 10px;
+            border-width: 1px;
+            border-color: Theme.border;
+            drop-shadow-blur: 24px;
+            drop-shadow-offset-y: 6px;
+            drop-shadow-color: Theme.shadow;
+            TouchArea {}
+            col := VerticalLayout {
+                padding: 16px;
+                spacing: 4px;
+                Text {
+                    text: T.t("export_busy_title");
+                    color: Theme.text;
+                    font-size: 14px;
+                    font-weight: 700;
+                }
+                Text {
+                    text: ExportDlg.file;
+                    color: Theme.text-dim;
+                    font-size: Theme.font-small;
+                    overflow: elide;
+                }
+                Rectangle { height: 8px; }
+                Rectangle {
+                    height: 6px;
+                    border-radius: 3px;
+                    background: Theme.track;
+                    Rectangle {
+                        x: 0;
+                        width: parent.width * clamp(ExportDlg.fraction, 0, 1);
+                        height: parent.height;
+                        border-radius: 3px;
+                        background: Theme.accent;
+                        animate width { duration: 150ms; }
+                    }
+                }
+                HorizontalLayout {
+                    padding-top: 4px;
+                    Text {
+                        text: ExportDlg.step;
+                        color: Theme.text-dim;
+                        font-size: Theme.font-small;
+                        horizontal-stretch: 1;
+                    }
+                    Text {
+                        text: round(ExportDlg.fraction * 100) + " %";
+                        color: Theme.text-dim;
+                        font-size: Theme.font-small;
+                    }
+                }
+                HorizontalLayout {
+                    padding-top: 10px;
+                    alignment: end;
+                    Button {
+                        text: T.t("cancel");
+                        clicked => { ExportDlg.cancel(); }
+                    }
+                }
+            }
+        }
+    }
+    init => { fs.focus(); }
+}

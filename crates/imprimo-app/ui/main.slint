@@ -3,9 +3,9 @@
 import { Palette } from "std-widgets.slint";
 import { T, Tip, Theme, Icon, Hint, Label, StepHeader, Section, Row, Button, IconButton, ToolItem, ToolGroup, ToolBoxButton, CheckBox, Switch, ComboBox, LineEdit, NumField, IntField, ToolBtn, Segmented, SegItem, Tabs, ScrollView, CheckItem, CheckList, IssueItem } from "widgets.slint";
 
-import { InputDlg, InputPanel, PresetsDlg, PresetsPanel, CoverDlg, CoverPanel, SpotsDlg, SpotsPanel, SpotRow, ExamplesDlg, ExamplesPanel, Lesson, AboutDlg, AboutPanel, TextDlg, TextPanel, SettingsDlg, SettingsPanel, WelcomeDlg, WelcomePanel, WizardDlg, WizardPanel, FoldDlg, FoldPanel, SigFoldDlg, SigFoldPanel, SigInfo, HotDlg, HotPanel, BatchDlg, BatchPanel, BatchRow, SheetDlg, SheetPanel, SheetRow, SaveDlg, SavePanel, ShortcutsDlg, ShortcutsPanel } from "dialogs.slint";
+import { InputDlg, InputPanel, PresetsDlg, PresetsPanel, CoverDlg, CoverPanel, SpotsDlg, SpotsPanel, SpotRow, ExamplesDlg, ExamplesPanel, Lesson, AboutDlg, AboutPanel, TextDlg, TextPanel, SettingsDlg, SettingsPanel, WelcomeDlg, WelcomePanel, WizardDlg, WizardPanel, FoldDlg, FoldPanel, SigFoldDlg, SigFoldPanel, SigInfo, HotDlg, HotPanel, BatchDlg, BatchPanel, BatchRow, SheetDlg, SheetPanel, SheetRow, SaveDlg, SavePanel, ShortcutsDlg, ShortcutsPanel, ExportDlg, ExportPanel } from "dialogs.slint";
 
-export { SaveDlg, ShortcutsDlg, T, Theme, CheckItem, IssueItem, SegItem, InputDlg, PresetsDlg, CoverDlg, SpotsDlg, SpotRow, ExamplesDlg, Lesson, AboutDlg, TextDlg, SettingsDlg, WelcomeDlg, WizardDlg, FoldDlg, SigFoldDlg, SigInfo, HotDlg, BatchDlg, BatchRow, SheetDlg, SheetRow, Palette }
+export { SaveDlg, ExportDlg, ShortcutsDlg, T, Theme, CheckItem, IssueItem, SegItem, InputDlg, PresetsDlg, CoverDlg, SpotsDlg, SpotRow, ExamplesDlg, Lesson, AboutDlg, TextDlg, SettingsDlg, WelcomeDlg, WizardDlg, FoldDlg, SigFoldDlg, SigInfo, HotDlg, BatchDlg, BatchRow, SheetDlg, SheetRow, Palette }
 
 // Every value of the panel; Rust turns it into imprimo_core::Settings.
 export struct Form {
@@ -71,6 +71,7 @@ export struct Form {
     out-layers: bool,
     out-combined: bool,
     out-dummy: bool,
+    out-curves: bool,
 }
 
 // What the panel shows besides the values (filled by Rust after every change).
@@ -3415,6 +3416,17 @@ export component AppWindow inherits Window {
                             enabled: root.st.dummy-enabled;
                             toggled => { root.changed(); }
                         }
+                        Text {
+                            text: T.t("out_font_label");
+                            font-weight: 700;
+                        }
+                        CheckBox {
+                            text: T.t("out_curves");
+                            tip: T.t("out_curves_tip");
+                            checked <=> root.form.out-curves;
+                            toggled => { root.changed(); }
+                        }
+                        if root.form.out-curves: Hint { text: T.t("out_curves_sub"); }
                         if root.st.preflight-title != "": Text {
                             text: root.st.preflight-title;
                             font-weight: 700;
@@ -3666,10 +3678,10 @@ export component AppWindow inherits Window {
                 VerticalLayout {
                     alignment: center;
                     save-btn := Button {
-                        text: T.t("save");
+                        text: ExportDlg.running ? T.t("export_busy_button") : T.t("save");
                         icon: @image-url("icons/file-output.svg");
                         primary: true;
-                        enabled: root.can-save;
+                        enabled: root.can-save && !ExportDlg.running;
                         clicked => { root.save(); }
                     }
                 }
@@ -3774,6 +3786,7 @@ export component AppWindow inherits Window {
         page(i) => { root.page-clicked(i); }
         settings => { root.tab = 2; }
     }
+    if ExportDlg.open: ExportPanel { x: 0; y: 0; width: root.width; height: root.height; }
     if ShortcutsDlg.open: ShortcutsPanel { x: 0; y: 0; width: root.width; height: root.height; }
     if ExamplesDlg.open: ExamplesPanel { x: 0; y: 0; width: root.width; height: root.height; }
     if AboutDlg.open: AboutPanel { x: 0; y: 0; width: root.width; height: root.height; }
@@ -3877,21 +3890,29 @@ export component AppWindow inherits Window {
         running: Tip.pending != "" && Tip.text == "";
         triggered => { Tip.text = Tip.pending; }
     }
-    if Tip.text != "": Rectangle {
-        x: Tip.right ? Tip.x : clamp(Tip.x - (tipl.preferred-width + 16px) / 2, 4px, root.width - tipl.preferred-width - 20px);
+    if Tip.text != "": tipr := Rectangle {
+        // long tips wrap at 340 px; the tip stays inside the window
+        x: Tip.right ? min(Tip.x, root.width - self.width - 4px) : clamp(Tip.x - self.width / 2, 4px, root.width - self.width - 4px);
         y: Tip.y;
-        width: tipl.preferred-width + 16px;
-        height: 24px;
+        width: min(tipm.preferred-width + 16px, 340px);
+        height: max(24px, tipl.preferred-height + 10px);
         border-radius: 5px;
         background: Theme.tooltip;
         border-width: 1px;
         border-color: Theme.border;
         drop-shadow-blur: 8px;
         drop-shadow-color: Theme.shadow;
+        tipm := Text {
+            text: Tip.text;
+            font-size: 11px;
+            visible: false;
+        }
         tipl := Text {
+            width: tipr.width - 16px;
             text: Tip.text;
             color: Theme.tooltip-text;
             font-size: 11px;
+            wrap: word-wrap;
         }
     }
     // the open menu of the in-window menu bar: a click outside the menus closes it, the

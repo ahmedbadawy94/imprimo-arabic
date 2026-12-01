@@ -13,3 +13,4 @@ chrono.workspace = true
 uuid.workspace = true
 unicode-normalization.workspace = true
 thiserror.workspace = true
+ttf-parser = { version = "0.25", default-features = false, features = ["std", "glyph-names"] }

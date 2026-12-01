@@ -9,8 +9,9 @@ use crate::crease::{apply_detected, detect_any};
 use crate::i18n::{t, tf};
 use crate::pdf::{as_array, name, text_obj, Copier};
 use crate::pdfinfo::{detect_profile, icc_info, standard, SourceProfile, BUNDLED_ICC};
+use crate::outline::{text_to_curves, CurveStats};
 use crate::plan::{build_plan, Plan};
-use crate::render::{render_sources, Layer, Rendered, RenderOptions, Source};
+use crate::render::{render_sources, Layer, Rendered, RenderOptions, Source, CANCELLED};
 use crate::settings::Settings;
 use crate::{ImposeError, APP_NAME, VERSION};
 
@@ -367,7 +368,48 @@ pub struct ExportWants {
     pub dummy: bool,
 }
 
-/// Write the selected outputs; returns the written paths.
+/// What `export_outputs` wrote.
+#[derive(Debug, Default)]
+pub struct Exported {
+    pub written: Vec<String>,
+    /// text to outlines (None when switched off): all outputs together
+    pub curves: Option<CurveStats>,
+}
+
+/// Text → outlines when the settings ask for it (before the PDF/X finishing touches).
+fn outline_text(doc: &mut Document, s: &Settings, acc: &mut Option<CurveStats>) {
+    if !s.text_to_curves {
+        return;
+    }
+    let st = text_to_curves(doc);
+    let a = acc.get_or_insert_with(CurveStats::default);
+    a.glyphs += st.glyphs;
+    a.kept.extend(st.kept);
+}
+
+/// Where saving is (for a progress bar).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Stage {
+    /// sheet side `0` of `1` drawn
+    Sheet(usize, usize),
+    Curves,
+    Write,
+}
+
+#[derive(Debug, Clone)]
+pub struct Progress {
+    /// 1-based number of the output file, of `files`
+    pub file: usize,
+    pub files: usize,
+    pub path: String,
+    pub stage: Stage,
+    /// 0..1 over all files
+    pub fraction: f64,
+}
+
+/// Write the selected outputs; returns the written paths. `progress` is told where saving
+/// is; when it returns false, saving stops (the file being made is not written) and the
+/// error is `export_cancelled`.
 #[allow(clippy::too_many_arguments)]
 pub fn export_outputs(
     src: &Document,
@@ -379,17 +421,52 @@ pub fn export_outputs(
     base_path: &str,
     want: &ExportWants,
     filename: &str,
-) -> Result<Vec<String>, ImposeError> {
+    progress: &dyn Fn(&Progress) -> bool,
+) -> Result<Exported, ImposeError> {
     let paths = output_paths(base_path, &layers.iter().map(|l| &l.layer).collect::<Vec<_>>());
+    let combined = want.combined && !layers.is_empty();
+    let files = want.print as usize + if want.layers { paths.layers.len() } else { 0 } + combined as usize + want.dummy as usize;
+    let files = files.max(1);
+    let file = std::cell::Cell::new(0usize);
+    let cur_path = std::cell::RefCell::new(String::new());
+    let cancelled = || ImposeError(t("export_cancelled"));
+    // share of one file: drawing the sheets, then text to outlines, then writing
+    let (draw_end, curves_end) = if s.text_to_curves { (0.75, 0.9) } else { (0.85, 0.85) };
+    let report = |stage: Stage| -> bool {
+        let within = match stage {
+            Stage::Sheet(i, n) => draw_end * i as f64 / n.max(1) as f64,
+            Stage::Curves => draw_end,
+            Stage::Write => curves_end,
+        };
+        let f = file.get();
+        progress(&Progress { file: f, files, path: cur_path.borrow().clone(), stage, fraction: ((f.max(1) - 1) as f64 + within) / files as f64 })
+    };
+    let sheet_cb = |i: usize, n: usize| report(Stage::Sheet(i, n));
+    let begin = |path: &str| {
+        file.set(file.get() + 1);
+        *cur_path.borrow_mut() = path.to_string();
+    };
     let mut written = vec![];
+    let mut curves: Option<CurveStats> = None;
     let opts = |label: Option<String>, layered: bool, dummy: bool| RenderOptions {
         filename: filename.to_string(),
         label,
         layered,
         dummy,
+        progress: Some(&sheet_cb),
         ..Default::default()
     };
-    let emit = |mut out: Rendered, path: &str, pdfx: bool, written: &mut Vec<String>| -> Result<(), ImposeError> {
+    let render = |srcs: &[Source], o: &RenderOptions| render_sources(srcs, plan, s, o).map_err(|e| if e == CANCELLED { cancelled() } else { ImposeError(e) });
+    let mut emit = |mut out: Rendered, path: &str, pdfx: bool, written: &mut Vec<String>| -> Result<(), ImposeError> {
+        if pdfx && s.text_to_curves {
+            if !report(Stage::Curves) {
+                return Err(cancelled());
+            }
+            outline_text(&mut out.doc, s, &mut curves); // the fold dummy (no PDF/X) is a test print only
+        }
+        if !report(Stage::Write) {
+            return Err(cancelled());
+        }
         let so = if pdfx {
             finalize(&mut out, src, prof, s, filename)
         } else {
@@ -400,19 +477,22 @@ pub fn export_outputs(
         Ok(())
     };
     if want.print {
-        let out = render_sources(&[Source::print(src, infos)], plan, s, &opts(None, false, false)).map_err(ImposeError)?;
+        begin(&paths.print);
+        let out = render(&[Source::print(src, infos)], &opts(None, false, false))?;
         emit(out, &paths.print, true, &mut written)?;
     }
     if want.layers {
         for (ll, path) in layers.iter().zip(&paths.layers) {
+            begin(path);
             let srcs = [ll.layer.source(&ll.doc, &ll.infos, "L", None, None)];
-            let out = render_sources(&srcs, plan, s, &opts(Some(ll.layer.display_name()), false, false)).map_err(ImposeError)?;
+            let out = render(&srcs, &opts(Some(ll.layer.display_name()), false, false))?;
             emit(out, path, true, &mut written)?;
         }
     }
     let fam = resolve_export(s, prof).family;
     let layered = !matches!(fam.as_deref(), Some("x1a") | Some("x3"));
-    if want.combined && !layers.is_empty() {
+    if combined {
+        begin(&paths.combined);
         let mut srcs = vec![];
         for (k, ll) in layers.iter().filter(|l| l.layer.position == "below").enumerate() {
             srcs.push(ll.layer.source(&ll.doc, &ll.infos, &format!("B{k}"), Some(ll.layer.display_name()), None));
@@ -423,14 +503,15 @@ pub fn export_outputs(
         for (k, ll) in layers.iter().filter(|l| l.layer.position != "below").enumerate() {
             srcs.push(ll.layer.source(&ll.doc, &ll.infos, &format!("A{k}"), Some(ll.layer.display_name()), None));
         }
-        let out = render_sources(&srcs, plan, s, &opts(None, layered, false)).map_err(ImposeError)?;
+        let out = render(&srcs, &opts(None, layered, false))?;
         emit(out, &paths.combined, true, &mut written)?;
     }
     if want.dummy {
-        let out = render_sources(&[], plan, s, &opts(Some(t("dummy_label")), false, true)).map_err(ImposeError)?;
+        begin(&paths.dummy);
+        let out = render(&[], &opts(Some(t("dummy_label")), false, true))?;
         emit(out, &paths.dummy, false, &mut written)?; // a test print only: no PDF/X
     }
-    Ok(written)
+    Ok(Exported { written, curves })
 }
 
 /// Open a PDF for imposing (decrypted when it only has an owner password).
@@ -455,8 +536,58 @@ pub fn impose_file(in_path: &str, out_path: &str, s: &Settings) -> Result<Plan, 
     let name = Path::new(in_path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let mut out = render_sources(&[Source::print(&src, &infos)], &plan, &s, &RenderOptions { filename: name.clone(), ..Default::default() })
         .map_err(ImposeError)?;
+    outline_text(&mut out.doc, &s, &mut None);
     let so = finalize(&mut out, &src, &prof, &s, &name);
     save(&mut out.doc, Path::new(out_path), so)?;
     Ok(plan)
 }
 
+
+#[cfg(test)]
+mod progress_tests {
+    use super::*;
+
+    fn job() -> (Document, Vec<PageInfo>, Plan, Settings) {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/05_brozura_A5_12_stran.pdf");
+        let src = open_pdf(path).unwrap();
+        let mut s = Settings::default();
+        s.mode = "booklet".into();
+        s.text_to_curves = true;
+        s.export_dummy = true;
+        let infos = analyze(&src, 0.0, true).unwrap();
+        let plan = build_plan(&infos, &s, None).unwrap();
+        (src, infos, plan, s)
+    }
+
+    #[test]
+    fn progress_goes_up_and_cancel_stops() {
+        let (src, infos, plan, s) = job();
+        let prof = detect_profile(&src);
+        let dir = std::env::temp_dir().join(format!("imprimo-progress-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let base = dir.join("x_imposed.pdf").to_string_lossy().into_owned();
+        let want = ExportWants { print: true, layers: false, combined: false, dummy: true };
+        let seen = std::cell::RefCell::new(vec![]);
+        let ex = export_outputs(&src, &infos, &prof, &plan, &s, &[], &base, &want, "x.pdf", &|p| {
+            seen.borrow_mut().push((p.file, p.stage.clone(), p.fraction));
+            true
+        })
+        .unwrap();
+        assert_eq!(ex.written.len(), 2);
+        let seen = seen.into_inner();
+        assert!(seen.windows(2).all(|w| w[1].2 >= w[0].2), "{seen:?}");
+        assert!(seen.iter().any(|x| x.1 == Stage::Curves && x.0 == 1));
+        assert!(!seen.iter().any(|x| x.1 == Stage::Curves && x.0 == 2)); // no outlines on the dummy
+        assert!(seen.last().unwrap().2 < 1.0 && seen.last().unwrap().0 == 2);
+
+        let base2 = dir.join("y_imposed.pdf").to_string_lossy().into_owned();
+        let calls = std::cell::Cell::new(0);
+        let r = export_outputs(&src, &infos, &prof, &plan, &s, &[], &base2, &want, "x.pdf", &|_| {
+            calls.set(calls.get() + 1);
+            calls.get() < 2
+        });
+        assert_eq!(r.unwrap_err().0, t("export_cancelled"));
+        assert!(!Path::new(&base2).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

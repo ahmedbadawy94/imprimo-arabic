@@ -452,6 +452,8 @@ export component CheckBox inherits Rectangle {
     in property <string> text;
     in-out property <bool> checked;
     in property <bool> enabled: true;
+    // optional tooltip under the box
+    in property <string> tip;
     callback toggled();
     min-height: 22px;
     lay := HorizontalLayout {
@@ -486,8 +488,14 @@ export component CheckBox inherits Rectangle {
         enabled: root.enabled;
         mouse-cursor: pointer;
         clicked => {
+            Tip.hover(false, root.tip, 0, 0);
             root.checked = !root.checked;
             root.toggled();
+        }
+        changed has-hover => {
+            if root.tip != "" {
+                Tip.hover-at(self.has-hover, root.tip, root.absolute-position.x, root.absolute-position.y + root.height + 6px, true);
+            }
         }
     }
 }

@@ -577,7 +577,7 @@ fn main() -> Result<(), slint::PlatformError> {
     });
     on!(on_undo, |ui, a| a.undo_redo(&ui, -1));
     on!(on_tab_changed, |ui, a, i: i32| {
-        let _ = &ui;
+        app::relayout_soon(&ui);
         a.store.set("tab", i as i64)
     });
     on!(on_redo, |ui, a| a.undo_redo(&ui, 1));
@@ -1312,6 +1312,9 @@ fn main() -> Result<(), slint::PlatformError> {
             slint::CloseRequestResponse::HideWindow
         }
     });
+
+    // Windows: message boxes and file dialogs belong to the main window (in front of it)
+    slint::Timer::single_shot(std::time::Duration::from_millis(300), dialogs::remember_owner);
 
     ui.run()
 }

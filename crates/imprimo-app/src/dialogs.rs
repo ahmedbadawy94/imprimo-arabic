@@ -33,13 +33,34 @@ struct Owner(slint::winit_030::winit::raw_window_handle::RawWindowHandle);
 
 #[cfg(windows)]
 impl Owner {
+    /// The handle is remembered: a dialog opened when the work of another thread finishes
+    /// (saving) did not always get it from winit, and then opened behind the window.
     fn main() -> Option<Owner> {
         use slint::winit_030::winit::raw_window_handle::HasWindowHandle;
         use slint::winit_030::WinitWindowAccessor;
         use slint::ComponentHandle;
-        let ui = crate::main_ui()?;
-        ui.window().with_winit_window(|w| w.window_handle().ok().map(|h| Owner(h.as_raw()))).flatten()
+        let fresh = crate::main_ui().and_then(|ui| ui.window().with_winit_window(|w| w.window_handle().ok().map(|h| h.as_raw())).flatten());
+        if let Some(h) = fresh {
+            OWNER.with(|o| o.set(Some(h)));
+            return Some(Owner(h));
+        }
+        let kept = OWNER.with(|o| o.get());
+        if kept.is_none() {
+            crate::crash::diag("dialog without an owner window");
+        }
+        kept.map(Owner)
     }
+}
+
+#[cfg(windows)]
+thread_local! {
+    static OWNER: std::cell::Cell<Option<slint::winit_030::winit::raw_window_handle::RawWindowHandle>> = const { std::cell::Cell::new(None) };
+}
+
+/// Windows: remembers the main window's handle once it exists (see `Owner::main`).
+pub fn remember_owner() {
+    #[cfg(windows)]
+    let _ = Owner::main();
 }
 
 #[cfg(windows)]

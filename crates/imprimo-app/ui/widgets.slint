@@ -144,6 +144,13 @@ export component StepHeader inherits HorizontalLayout {
     }
 }
 
+// Bumped by Rust a moment after the panel changes (a PDF opened, mode, step): the sections
+// measure their wrapped texts again. On Windows a section sometimes kept a height one or two
+// lines short and the next one overlapped it until it was clicked.
+export global Relayout {
+    in-out property <int> n;
+}
+
 // Inspector group: title, gray summary of the values when closed, collapsible body.
 export component Section inherits VerticalLayout {
     in property <string> title;
@@ -201,13 +208,13 @@ export component Section inherits VerticalLayout {
         body := VerticalLayout {
             padding-left: 14px;
             padding-right: 14px;
-            padding-bottom: 10px;
+            padding-bottom: 10px + Relayout.n * 0px;
             spacing: 7px;
             @children
         }
     }
     Rectangle {
-        height: 1px;
+        height: 1px + Relayout.n * 0px;
         background: Theme.divider;
     }
 }

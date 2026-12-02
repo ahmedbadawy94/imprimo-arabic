@@ -1682,6 +1682,7 @@ impl App {
     // ------------------------------------------------------------ refresh
 
     pub fn refresh(&mut self, ui: &AppWindow) {
+        relayout_soon(ui);
         self.update_visibility(ui);
         self.sync_job(ui);
         let Some(src) = self.src.clone() else {
@@ -4259,7 +4260,14 @@ impl App {
                 let g = ui.global::<crate::ExportDlg>();
                 g.set_open(false);
                 g.set_running(false);
-                with_app(|a| a.export_done(&ui, res, path, cancelled));
+                // the result (a message box) opens from a timer, after the card is gone, like
+                // every other dialog (opened right in this callback it could land behind the
+                // window on Windows)
+                let w = ui.as_weak();
+                slint::Timer::single_shot(std::time::Duration::from_millis(30), move || {
+                    let Some(ui) = w.upgrade() else { return };
+                    with_app(|a| a.export_done(&ui, res, path, cancelled));
+                });
             });
         });
     }
@@ -4561,4 +4569,19 @@ fn view_box(r: &imprimo_core::geom::Rect, m: &Matrix, dpr: f64) -> crate::Box4 {
 fn fmt_mm(v: f64) -> String {
     let r = (v * 10.0).round() / 10.0;
     if r.fract() == 0.0 { format!("{r:.0}") } else { format!("{r:.1}") }
+}
+
+/// Lets the side panel's sections measure their wrapped texts again a moment after the panel
+/// changed (see `Relayout` in widgets.slint): on Windows a section sometimes kept a height that
+/// was a line or two short, and the next section overlapped it.
+pub fn relayout_soon(ui: &AppWindow) {
+    for ms in [40, 400] {
+        let w = ui.as_weak();
+        slint::Timer::single_shot(std::time::Duration::from_millis(ms), move || {
+            if let Some(ui) = w.upgrade() {
+                let g = ui.global::<crate::Relayout>();
+                g.set_n(g.get_n().wrapping_add(1) % 1000);
+            }
+        });
+    }
 }

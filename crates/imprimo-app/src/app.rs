@@ -153,6 +153,8 @@ pub struct App {
     batch_cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
     /// set while the imposed PDF is being saved (worker thread)
     export_cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
+    /// The saved PDF and its folder, for the buttons of the "Saved" card.
+    export_paths: Option<(String, String)>,
     sides: Vec<Thumb>, // left panel, Sheets tab
     sides_model: Rc<VecModel<Thumb>>,
     /// the plan the sheet thumbnails show (held, like pages_for)
@@ -243,6 +245,7 @@ impl App {
             batch: vec![],
             batch_cancel: None,
             export_cancel: None,
+            export_paths: None,
             sides: vec![],
             sides_model: Rc::new(VecModel::default()),
             sides_for: None,
@@ -4203,6 +4206,7 @@ impl App {
         let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
         self.export_cancel = Some(cancel.clone());
         let g = ui.global::<crate::ExportDlg>();
+        g.set_done(false);
         g.set_running(true);
         g.set_fraction(0.0);
         g.set_file(ss(""));
@@ -4258,16 +4262,8 @@ impl App {
             let _ = slint::invoke_from_event_loop(move || {
                 let Some(ui) = w.upgrade() else { return };
                 let g = ui.global::<crate::ExportDlg>();
-                g.set_open(false);
                 g.set_running(false);
-                // the result (a message box) opens from a timer, after the card is gone, like
-                // every other dialog (opened right in this callback it could land behind the
-                // window on Windows)
-                let w = ui.as_weak();
-                slint::Timer::single_shot(std::time::Duration::from_millis(30), move || {
-                    let Some(ui) = w.upgrade() else { return };
-                    with_app(|a| a.export_done(&ui, res, path, cancelled));
-                });
+                with_app(|a| a.export_done(&ui, res, path, cancelled));
             });
         });
     }
@@ -4286,30 +4282,56 @@ impl App {
     /// Saving finished (on the worker thread): the result, or the error.
     fn export_done(&mut self, ui: &AppWindow, res: Result<imprimo_core::export::Exported, imprimo_core::ImposeError>, path: String, cancelled: bool) {
         self.export_cancel = None;
+        // the result shows on the saving card in Imprimo's window (a system message box
+        // opened after the work on another thread landed behind the window on Windows)
+        let g = ui.global::<crate::ExportDlg>();
         match res {
-            Err(_) if cancelled => self.status(ui, &t("export_cancelled"), 6),
-            Err(e) => crate::dialogs::error(&tf("save_fail", &[("err", &e)])),
+            Err(_) if cancelled => {
+                g.set_open(false);
+                self.status(ui, &t("export_cancelled"), 6);
+                return;
+            }
+            Err(e) => {
+                g.set_failed(true);
+                g.set_files(ss(tf("save_fail", &[("err", &e)])));
+                g.set_note(ss(""));
+            }
             Ok(ex) => {
                 let written = ex.written;
                 // the export is not a saved job: closing still asks to save the project
                 let first = written.first().cloned().unwrap_or(path.clone());
                 let mut status = tf("saved_status", &[("path", &first)]);
                 let files = written.iter().map(|p| basename(p)).collect::<Vec<_>>().join("\n");
-                let mut msg = tf("saved_files", &[("n", &written.len()), ("files", &files)]);
+                let mut note = String::new();
                 if let Some(c) = &ex.curves {
                     status += &format!(" · {}", tf("curves_done", &[("glyphs", &c.glyphs)]));
                     if !c.kept.is_empty() {
                         let fonts = c.kept.iter().cloned().collect::<Vec<_>>().join(", ");
                         status += &format!(" · {}", tf("curves_kept_short", &[("fonts", &fonts)]));
-                        msg += &format!("\n\n{}", tf("curves_kept", &[("fonts", &fonts)]));
+                        note = tf("curves_kept", &[("fonts", &fonts)]);
                     }
                 }
                 self.status(ui, &status, 10);
-                match crate::dialogs::three(&msg, &t("open_saved"), &t("open_folder"), &t("close")) {
-                    1 => crate::open_path(&first),
-                    2 => crate::open_path(&Path::new(&path).parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default()),
-                    _ => {}
-                }
+                g.set_failed(false);
+                g.set_files(ss(tf("saved_files", &[("n", &written.len()), ("files", &files)])));
+                g.set_note(ss(note));
+                self.export_paths = Some((first, Path::new(&path).parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default()));
+            }
+        }
+        g.set_done(true);
+        g.set_open(true);
+    }
+
+    /// A button on the "Saved" card: 1 opens the PDF, 2 the folder, 0 only closes the card.
+    pub fn export_finish(&mut self, ui: &AppWindow, what: i32) {
+        let g = ui.global::<crate::ExportDlg>();
+        g.set_open(false);
+        g.set_done(false);
+        if let Some((file, dir)) = self.export_paths.take() {
+            match what {
+                1 => crate::open_path(&file),
+                2 => crate::open_path(&dir),
+                _ => {}
             }
         }
     }

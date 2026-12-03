@@ -2293,7 +2293,13 @@ export global ExportDlg {
     in-out property <string> file;
     in-out property <string> step;
     in-out property <float> fraction;
+    // saving finished: the same card shows the saved files and what to open
+    in-out property <bool> done;
+    in-out property <string> files;
+    in-out property <string> note;
+    in-out property <bool> failed;     // done with an error: files holds the message
     callback cancel();
+    callback finish(int);   // 1 open the PDF, 2 open the folder, 0 close
 }
 
 export component ExportPanel inherits Rectangle {
@@ -2303,14 +2309,20 @@ export component ExportPanel inherits Rectangle {
     }
     fs := FocusScope {
         key-pressed(e) => {
-            if e.text == Key.Escape {
+            if ExportDlg.done {
+                if e.text == Key.Escape {
+                    ExportDlg.finish(0);
+                } else if e.text == Key.Return {
+                    ExportDlg.finish(ExportDlg.failed ? 0 : 1);
+                }
+            } else if e.text == Key.Escape {
                 ExportDlg.cancel();
             }
             accept
         }
         card := Rectangle {
-            width: min(340px, root.width - 40px);
-            height: col.preferred-height;
+            width: min(ExportDlg.done ? 420px : 340px, root.width - 40px);
+            height: ExportDlg.done ? dcol.preferred-height : col.preferred-height;
             x: (root.width - self.width) / 2;
             y: (root.height - self.height) / 2;
             background: Theme.panel;
@@ -2322,6 +2334,7 @@ export component ExportPanel inherits Rectangle {
             drop-shadow-color: Theme.shadow;
             TouchArea {}
             col := VerticalLayout {
+                visible: !ExportDlg.done;
                 padding: 16px;
                 spacing: 4px;
                 Text {
@@ -2370,6 +2383,71 @@ export component ExportPanel inherits Rectangle {
                     Button {
                         text: T.t("cancel");
                         clicked => { ExportDlg.cancel(); }
+                    }
+                }
+            }
+            dcol := VerticalLayout {
+                visible: ExportDlg.done;
+                padding: 16px;
+                spacing: 8px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    VerticalLayout {
+                        alignment: center;
+                        Icon {
+                            source: ExportDlg.failed ? @image-url("icons/circle-x.svg") : @image-url("icons/circle-check.svg");
+                            tint: ExportDlg.failed ? Theme.error : Theme.ok;
+                            width: 18px;
+                            height: 18px;
+                        }
+                    }
+                    Text {
+                        text: ExportDlg.failed ? T.t("save_failed_title") : T.t("saved_title");
+                        color: Theme.text;
+                        font-size: 14px;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                }
+                Rectangle {
+                    background: Theme.control;
+                    border-radius: 6px;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    height: ftext.preferred-height + 14px;
+                    ftext := Text {
+                        x: 10px;
+                        y: 7px;
+                        width: parent.width - 20px;
+                        text: ExportDlg.files;
+                        color: Theme.text;
+                        font-size: Theme.font-small;
+                        wrap: word-wrap;
+                    }
+                }
+                if ExportDlg.note != "": Text {
+                    text: ExportDlg.note;
+                    color: Theme.warn;
+                    font-size: Theme.font-small;
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    padding-top: 6px;
+                    spacing: 8px;
+                    alignment: end;
+                    Button {
+                        text: T.t("close");
+                        clicked => { ExportDlg.finish(0); }
+                    }
+                    if !ExportDlg.failed: Button {
+                        text: T.t("open_folder");
+                        clicked => { ExportDlg.finish(2); }
+                    }
+                    if !ExportDlg.failed: Button {
+                        text: T.t("open_saved");
+                        primary: true;
+                        clicked => { ExportDlg.finish(1); }
                     }
                 }
             }

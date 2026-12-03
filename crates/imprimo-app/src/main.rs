@@ -663,6 +663,12 @@ fn main() -> Result<(), slint::PlatformError> {
             with_app(|a| a.export_stop());
         });
         let w = ui.as_weak();
+        ui.global::<ExportDlg>().on_finish(move |what| {
+            if let Some(ui) = w.upgrade() {
+                with_app(|a| a.export_finish(&ui, what));
+            }
+        });
+        let w = ui.as_weak();
         g.on_open_out(move || {
             let Some(ui) = w.upgrade() else { return };
             let out = ui.global::<BatchDlg>().get_out_dir().to_string();
@@ -1145,6 +1151,14 @@ fn main() -> Result<(), slint::PlatformError> {
                     g.set_file(imprimo_core::i18n::tf("export_busy_file", &[("name", &"brozura_A5_imposed.pdf"), ("i", &1), ("n", &2)]).into());
                     g.set_step(imprimo_core::i18n::tf("export_busy_sheet", &[("i", &7), ("n", &12)]).into());
                     g.set_fraction(0.58);
+                    g.set_open(true);
+                }
+                // the "Saved" card with sample values
+                "export-done" => {
+                    let g = ui.global::<ExportDlg>();
+                    g.set_files(imprimo_core::i18n::tf("saved_files", &[("n", &2), ("files", &"06_vstupenky_cut_and_stack_imposed.pdf\n06_vstupenky_cut_and_stack_imposed_varnish.pdf")]).into());
+                    g.set_note(imprimo_core::i18n::tf("curves_kept", &[("fonts", &"Helvetica")]).into());
+                    g.set_done(true);
                     g.set_open(true);
                 }
                 // the Output step; "output-curves" with text to outlines switched on

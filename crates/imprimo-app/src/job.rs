@@ -174,7 +174,11 @@ impl App {
             return;
         }
         let Some(st) = self.stash(ui) else { return };
-        if !self.restore(ui, i) {
+        // its PDF is gone: once found on the card, the tab is selected again
+        self.src_retry = Some(Box::new(move |a, ui| a.tab_select(ui, i)));
+        let ok = self.restore(ui, i);
+        self.src_retry = None;
+        if !ok {
             return;
         }
         let prev = self.active_tab;
@@ -204,7 +208,12 @@ impl App {
                 return;
             }
         }
-        if !self.may_close_job(ui, "tab_close_unsaved") {
+        self.may_close_job(ui, "tab_close_unsaved", move |a, ui| a.tab_close_now(ui, i));
+    }
+
+    /// Closes the active tab `i` (the question was answered).
+    fn tab_close_now(&mut self, ui: &AppWindow, i: usize) {
+        if i != self.active_tab || i >= self.tabs.len().max(1) {
             return;
         }
         self.cleanup();
@@ -255,12 +264,22 @@ impl App {
         }
     }
 
-    /// Before Imprimo closes: one question for all unsaved jobs.
-    pub fn may_quit(&mut self, ui: &AppWindow) -> bool {
+    /// Whether closing Imprimo has to ask first (unsaved jobs, a PDF being saved).
+    pub fn quit_asks(&self) -> bool {
+        let ask_new = self.store.bool("ask_close", true);
+        let needs = |dirty: bool, project: bool| dirty && (project || ask_new);
+        self.exporting()
+            || needs(self.dirty, self.project.is_some())
+            || self.tabs.iter().enumerate().any(|(i, t)| i != self.active_tab && needs(t.dirty, t.project.is_some()))
+    }
+
+    /// Before Imprimo closes: one question for all unsaved jobs; `then` runs when Imprimo
+    /// may close (at once when nothing has to be asked).
+    pub fn may_quit(&mut self, ui: &AppWindow, then: impl FnOnce(&mut App, &AppWindow) + 'static) {
         if self.exporting() {
             // the file being written would stay half done
             crate::dialogs::warn(&t("export_wait"));
-            return false;
+            return;
         }
         let ask_new = self.store.bool("ask_close", true);
         let needs = |dirty: bool, project: bool| dirty && (project || ask_new);
@@ -275,22 +294,27 @@ impl App {
             if let Some(&i) = list.first() {
                 self.tab_select(ui, i);
             }
-            return self.may_close(ui, true);
+            self.may_close_job(ui, "close_unsaved", then);
+            return;
         }
         let names: Vec<String> = list.iter().map(|&i| format!("• {}", self.tabs[i].name)).collect();
-        match crate::dialogs::three(&tf("quit_unsaved_many", &[("names", &names.join("\n"))]), &t("close_save_all"), &t("close_discard"), &t("cancel")) {
-            1 => {
-                for i in list {
-                    self.tab_select(ui, i);
-                    if self.active_tab != i || !self.save_project(ui, self.project.is_none()) {
-                        return false;
+        let uw = ui.as_weak();
+        crate::dialogs::three(&tf("quit_unsaved_many", &[("names", &names.join("\n"))]), &t("close_save_all"), &t("close_discard"), &t("cancel"), move |c| {
+            let Some(ui) = uw.upgrade() else { return };
+            with_app(|a| match c {
+                1 => {
+                    for i in list {
+                        a.tab_select(&ui, i);
+                        if a.active_tab != i || !a.save_project(&ui, a.project.is_none()) {
+                            return;
+                        }
                     }
+                    then(a, &ui);
                 }
-                true
-            }
-            2 => true,
-            _ => false,
-        }
+                2 => then(a, &ui),
+                _ => {}
+            });
+        });
     }
 
     /// No job open (the last tab was closed).

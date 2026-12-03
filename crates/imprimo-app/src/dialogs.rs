@@ -97,8 +97,26 @@ pub fn native_error(text: &str) {
     dlg(MessageLevel::Error, text).set_buttons(MessageButtons::Ok).show();
 }
 
+/// Kinds of buttons on the card: on the right (the primary one is blue, Enter), and on the
+/// left – Cancel, away from the others, or a quiet link.
+pub const RIGHT: i32 = 0;
+pub const PRIMARY: i32 = 1;
+pub const LEFT: i32 = 2;
+pub const LINK: i32 = 3;
+
+type Done = Box<dyn FnOnce(i32)>;
+
+struct Note {
+    level: i32,
+    text: String,
+    buttons: Vec<(String, i32)>,
+    esc: i32,
+    done: Option<Done>,
+}
+
 thread_local! {
-    static NOTES: std::cell::RefCell<std::collections::VecDeque<(i32, String)>> = const { std::cell::RefCell::new(std::collections::VecDeque::new()) };
+    static NOTES: std::cell::RefCell<std::collections::VecDeque<Note>> = const { std::cell::RefCell::new(std::collections::VecDeque::new()) };
+    static DONE: std::cell::RefCell<Option<Done>> = const { std::cell::RefCell::new(None) };
 }
 
 /// Level: 0 information, 1 done, 2 warning, 3 error. Shown after the current callback ends
@@ -106,7 +124,7 @@ thread_local! {
 fn note(level: i32, text: &str) {
     let text = text.to_string();
     let shown = slint::invoke_from_event_loop(move || {
-        NOTES.with(|q| q.borrow_mut().push_back((level, text)));
+        NOTES.with(|q| q.borrow_mut().push_back(Note { level, text, buttons: vec![(t("ok"), PRIMARY)], esc: 0, done: None }));
         show_next();
     });
     if shown.is_err() {
@@ -114,17 +132,38 @@ fn note(level: i32, text: &str) {
     }
 }
 
-/// Shows the first waiting notice unless a card is open already.
+/// A question on the card: `done` gets the index of the button (Escape = `esc`). It runs
+/// when the button is clicked, after the current callback – never while the app is borrowed.
+pub fn choose(level: i32, text: &str, buttons: &[(String, i32)], esc: i32, done: impl FnOnce(i32) + 'static) {
+    NOTES.with(|q| q.borrow_mut().push_back(Note { level, text: text.to_string(), buttons: buttons.to_vec(), esc, done: Some(Box::new(done)) }));
+    // shown from the event loop: the caller may still hold the app
+    slint::Timer::single_shot(std::time::Duration::ZERO, show_next);
+}
+
+/// Yes / No.
+pub fn ask(text: &str, done: impl FnOnce(bool) + 'static) {
+    choose(0, text, &[(t("no"), RIGHT), (t("yes"), PRIMARY)], 0, move |i| done(i == 1));
+}
+
+/// A warning with two named buttons; true = `yes`.
+pub fn confirm(text: &str, yes: &str, no: &str, done: impl FnOnce(bool) + 'static) {
+    choose(2, text, &[(no.to_string(), RIGHT), (yes.to_string(), PRIMARY)], 0, move |i| done(i == 1));
+}
+
+/// `a` (primary), `b` and `cancel` (on the left): 1, 2 or 0.
+pub fn three(text: &str, a: &str, b: &str, cancel: &str, done: impl FnOnce(i32) + 'static) {
+    choose(0, text, &[(cancel.to_string(), LEFT), (b.to_string(), RIGHT), (a.to_string(), PRIMARY)], 0, move |i| done([0, 2, 1][i.clamp(0, 2) as usize]));
+}
+
+/// Shows the first waiting card unless one is open already.
 fn show_next() {
     let Some(ui) = crate::main_ui() else {
         // no window (yet / any more): the system message box
-        while let Some((level, text)) = NOTES.with(|q| q.borrow_mut().pop_front()) {
-            let l = match level {
-                3 => MessageLevel::Error,
-                2 => MessageLevel::Warning,
-                _ => MessageLevel::Info,
-            };
-            dlg(l, &text).set_buttons(MessageButtons::Ok).show();
+        while let Some(n) = NOTES.with(|q| q.borrow_mut().pop_front()) {
+            let i = native(&n);
+            if let Some(f) = n.done {
+                f(i);
+            }
         }
         return;
     };
@@ -132,38 +171,93 @@ fn show_next() {
     if g.get_open() {
         return;
     }
-    let Some((level, text)) = NOTES.with(|q| q.borrow_mut().pop_front()) else { return };
-    let (title, detail, rest) = split_note(&text);
-    g.set_level(level);
+    let Some(n) = NOTES.with(|q| q.borrow_mut().pop_front()) else { return };
+    let (title, detail, rest) = split_note(&n.text, n.done.is_some());
+    g.set_level(n.level);
     g.set_title(title.into());
     g.set_detail(detail.into());
     g.set_text(rest.into());
-    g.set_full(text.into());
+    g.set_full(n.text.as_str().into());
     g.set_copied(false);
+    let rows = |left: bool| -> slint::ModelRc<crate::NoteButton> {
+        let v: Vec<crate::NoteButton> = n.buttons.iter().enumerate()
+            .filter(|(_, b)| (b.1 >= LEFT) == left)
+            .map(|(i, (text, kind))| crate::NoteButton { text: text.as_str().into(), kind: *kind, index: i as i32 })
+            .collect();
+        slint::ModelRc::new(slint::VecModel::from(v))
+    };
+    g.set_enter(n.buttons.iter().position(|b| b.1 == PRIMARY).map(|i| i as i32).unwrap_or(n.esc));
+    g.set_esc(n.esc);
+    g.set_left(rows(true));
+    g.set_right(rows(false));
+    #[cfg(target_os = "macos")]
+    crate::macos_open::attention(&ui, n.done.is_some());
+    DONE.with(|d| *d.borrow_mut() = n.done);
     g.set_open(true);
 }
 
-/// The card was closed: the next notice, if any.
-pub fn note_closed() {
+/// A button of the card (or Enter / Escape): close it, answer the question, the next card.
+pub fn note_chosen(i: i32) {
     if let Some(ui) = crate::main_ui() {
         slint::ComponentHandle::global::<crate::NoteDlg>(&ui).set_open(false);
+    }
+    if let Some(f) = DONE.with(|d| d.borrow_mut().take()) {
+        f(i);
     }
     show_next();
 }
 
+/// The system's message box for a card (before the window exists): the button's index.
+fn native(n: &Note) -> i32 {
+    let l = match n.level {
+        3 => MessageLevel::Error,
+        2 => MessageLevel::Warning,
+        _ => MessageLevel::Info,
+    };
+    let d = dlg(l, &n.text);
+    let name = |i: usize| n.buttons[i].0.clone();
+    let pick = |r: MessageDialogResult, order: &[usize]| -> i32 {
+        match r {
+            MessageDialogResult::Custom(s) => order.iter().find(|&&i| name(i) == s).map(|&i| i as i32).unwrap_or(n.esc),
+            MessageDialogResult::Ok | MessageDialogResult::Yes => order[0] as i32,
+            MessageDialogResult::No => order.get(1).map(|&i| i as i32).unwrap_or(n.esc),
+            _ => n.esc,
+        }
+    };
+    // primary first, the rest as given
+    let mut order: Vec<usize> = (0..n.buttons.len()).filter(|&i| n.buttons[i].1 == PRIMARY).collect();
+    order.extend((0..n.buttons.len()).filter(|&i| n.buttons[i].1 != PRIMARY));
+    match order.len() {
+        0 | 1 => {
+            d.set_buttons(MessageButtons::Ok).show();
+            0
+        }
+        2 => {
+            let r = d.set_buttons(MessageButtons::OkCancelCustom(name(order[0]), name(order[1]))).show();
+            pick(r, &order)
+        }
+        _ => {
+            let r = d.set_buttons(MessageButtons::YesNoCancelCustom(name(order[0]), name(order[1]), name(order[2]))).show();
+            pick(r, &order)
+        }
+    }
+}
+
 /// Title, detail (file names, the error) and the remaining text of a message. A first line
 /// ending with ":" or "?" is the title; after a ":" title the next paragraph is the detail.
-fn split_note(text: &str) -> (String, String, String) {
+/// In a question a first line followed by an empty line is the title too.
+fn split_note(text: &str, question: bool) -> (String, String, String) {
     let text = text.trim();
     let Some((first, rest)) = text.split_once('\n') else {
         return (String::new(), String::new(), text.to_string());
     };
     let first = first.trim();
+    let paragraph = rest.starts_with('\n');
     let rest = rest.trim_start_matches('\n');
     if first.ends_with(':') {
         let (detail, after) = rest.split_once("\n\n").unwrap_or((rest, ""));
         (first.to_string(), detail.trim().to_string(), after.trim().to_string())
-    } else if first.ends_with('?') {
+    } else if first.ends_with('?') || (question && paragraph) {
         (first.to_string(), String::new(), rest.trim().to_string())
     } else {
         (String::new(), String::new(), text.to_string())
@@ -177,37 +271,12 @@ mod tests {
     #[test]
     fn notes_split_into_title_detail_and_text() {
         let s = |a: &str, b: &str, c: &str| (a.to_string(), b.to_string(), c.to_string());
-        assert_eq!(split_note("Najprv vyber priečinok."), s("", "", "Najprv vyber priečinok."));
-        assert_eq!(split_note("Uloženie zlyhalo:\nPermission denied"), s("Uloženie zlyhalo:", "Permission denied", ""));
-        assert_eq!(split_note("Súbory už existujú:\n\na.pdf\nb.pdf\n\nPrepísať?"), s("Súbory už existujú:", "a.pdf\nb.pdf", "Prepísať?"));
-        assert_eq!(split_note("Zavrieť x.pdf?\n\nNastavenia sa stratia."), s("Zavrieť x.pdf?", "", "Nastavenia sa stratia."));
-        assert_eq!(split_note("Jedna veta.\n\nDruhá veta."), s("", "", "Jedna veta.\n\nDruhá veta."));
-    }
-}
-
-/// Yes / No question.
-pub fn ask(text: &str) -> bool {
-    let yes = t("yes");
-    let no = t("no");
-    let r = dlg(MessageLevel::Info, text).set_buttons(MessageButtons::OkCancelCustom(yes.clone(), no)).show();
-    matches!(r, MessageDialogResult::Ok | MessageDialogResult::Yes) || r == MessageDialogResult::Custom(yes)
-}
-
-/// A warning with two named buttons; true = the first one.
-pub fn confirm(text: &str, yes: &str, no: &str) -> bool {
-    let r = dlg(MessageLevel::Warning, text).set_buttons(MessageButtons::OkCancelCustom(yes.into(), no.into())).show();
-    r == MessageDialogResult::Custom(yes.into()) || r == MessageDialogResult::Ok
-}
-
-/// Three buttons; returns 1, 2 or 0 (the third / closed).
-pub fn three(text: &str, a: &str, b: &str, c: &str) -> i32 {
-    let r = dlg(MessageLevel::Info, text).set_buttons(MessageButtons::YesNoCancelCustom(a.into(), b.into(), c.into())).show();
-    match r {
-        MessageDialogResult::Custom(s) if s == a => 1,
-        MessageDialogResult::Custom(s) if s == b => 2,
-        MessageDialogResult::Yes => 1,
-        MessageDialogResult::No => 2,
-        _ => 0,
+        assert_eq!(split_note("Najprv vyber priečinok.", false), s("", "", "Najprv vyber priečinok."));
+        assert_eq!(split_note("Uloženie zlyhalo:\nPermission denied", false), s("Uloženie zlyhalo:", "Permission denied", ""));
+        assert_eq!(split_note("Súbory už existujú:\n\na.pdf\nb.pdf\n\nPrepísať?", true), s("Súbory už existujú:", "a.pdf\nb.pdf", "Prepísať?"));
+        assert_eq!(split_note("Zavrieť x.pdf?\n\nNastavenia sa stratia.", true), s("Zavrieť x.pdf?", "", "Nastavenia sa stratia."));
+        assert_eq!(split_note("Jedna veta.\n\nDruhá veta.", false), s("", "", "Jedna veta.\n\nDruhá veta."));
+        assert_eq!(split_note("Nová verzia 1.0 (máš 0.9).\n\n• novinka", true), s("Nová verzia 1.0 (máš 0.9).", "", "• novinka"));
     }
 }
 

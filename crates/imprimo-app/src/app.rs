@@ -115,6 +115,9 @@ struct NumDrag {
 }
 
 pub struct App {
+    /// how to open the job again once its missing PDF was found (see `load_project`)
+    pub src_retry: Option<Box<dyn FnOnce(&mut App, &AppWindow)>>,
+    pub found_src: Option<String>,
     pub ui: slint::Weak<AppWindow>,
     pub store: Store,
     pub path: Option<String>,
@@ -213,6 +216,8 @@ impl App {
         let job_presets = presets::loads(&store.str("job_presets", "[]")).unwrap_or_default();
         let last_dir = store.str("last_dir", &dirs_home());
         let app = Rc::new(RefCell::new(App {
+            src_retry: None,
+            found_src: None,
             ui: ui.as_weak(),
             store,
             path: None,
@@ -1000,13 +1005,24 @@ impl App {
             return;
         }
         let new = presets::from_settings(name, &self.read_settings(ui), &self.sheet_key(ui));
-        if let Some(i) = self.job_presets.iter().position(|p| p.name == name) {
-            if !crate::dialogs::ask(&tf("job_overwrite", &[("name", &name)])) {
-                return;
-            }
-            self.job_presets[i] = new;
-        } else {
-            self.job_presets.push(new);
+        if self.job_presets.iter().any(|p| p.name == name) {
+            let uw = ui.as_weak();
+            let name = name.to_string();
+            crate::dialogs::ask(&tf("job_overwrite", &[("name", &name)]), move |yes| {
+                if let (true, Some(ui)) = (yes, uw.upgrade()) {
+                    with_app(|a| a.put_job_preset(&ui, &name, new));
+                }
+            });
+            return;
+        }
+        self.put_job_preset(ui, name, new);
+    }
+
+    /// A new job preset, or the one with the same name replaced.
+    fn put_job_preset(&mut self, ui: &AppWindow, name: &str, new: Preset) {
+        match self.job_presets.iter().position(|p| p.name == name) {
+            Some(i) => self.job_presets[i] = new,
+            None => self.job_presets.push(new),
         }
         self.store_jobs(ui);
         self.status(ui, &tf("job_saved", &[("name", &name)]), 6);
@@ -2835,11 +2851,16 @@ impl App {
             }
         };
         let dir = Path::new(path).parent().map(|d| d.to_path_buf()).unwrap_or_default();
+        let again = path.to_string();
+        self.src_retry = Some(Box::new(move |a, ui| {
+            a.open_in_tab(ui, |a| a.open_project(ui, &again));
+        }));
         self.load_project(ui, &v, &dir, Some(PathBuf::from(path)));
     }
 
     /// A project's job (from a file, or a tab's snapshot) replaces the open one.
     fn load_project(&mut self, ui: &AppWindow, v: &serde_json::Value, dir: &Path, project: Option<PathBuf>) {
+        let retry = self.src_retry.take();
         let dir = dir.to_path_buf();
         let cached: std::collections::HashSet<String> = self.doc_cache.keys().cloned().collect();
         let mut search: Vec<PathBuf> = vec![dir.clone()];
@@ -2859,13 +2880,28 @@ impl App {
         let srcref = v.get("source").cloned().unwrap_or_default();
         let src = match resolve(&srcref, &search) {
             Some(p) => p,
-            None => {
-                if !crate::dialogs::confirm(&tf("proj_missing", &[("name", &name_of(&srcref))]), &t("proj_find"), &t("proj_skip")) {
+            None => match self.found_src.take() {
+                Some(p) => p,
+                None => {
+                    // asked on the card; with the PDF found the caller tries again
+                    if let Some(retry) = retry {
+                        let uw = ui.as_weak();
+                        let dir = dir.to_string_lossy().into_owned();
+                        crate::dialogs::confirm(&tf("proj_missing", &[("name", &name_of(&srcref))]), &t("proj_find"), &t("proj_skip"), move |yes| {
+                            if !yes {
+                                return;
+                            }
+                            let (Some(p), Some(ui)) = (crate::dialogs::open_pdf(&t("proj_find"), &dir), uw.upgrade()) else { return };
+                            with_app(|a| {
+                                a.found_src = Some(p);
+                                retry(a, &ui);
+                                a.found_src = None;
+                            });
+                        });
+                    }
                     return;
                 }
-                let Some(p) = crate::dialogs::open_pdf(&t("proj_find"), &dir.to_string_lossy()) else { return };
-                p
-            }
+            },
         };
         if let Some(d) = Path::new(&src).parent() {
             search.push(d.to_path_buf());
@@ -4426,7 +4462,7 @@ impl App {
         if self.exporting() {
             return;
         }
-        let (Some(plan), Some(src_path)) = (self.plan.clone(), self.path.clone()) else { return };
+        let (Some(_), Some(src_path)) = (self.plan.clone(), self.path.clone()) else { return };
         let s = self.read_settings(ui);
         let printed: Vec<&LayerEntry> = self.layers.iter().filter(|e| e.layer.kind != "crease").collect();
         let has_layers = !printed.is_empty() && !self.gang_active;
@@ -4455,6 +4491,25 @@ impl App {
         if !path.to_lowercase().ends_with(".pdf") {
             path += ".pdf";
         }
+        self.save_to(ui, path, summary_seen, false);
+    }
+
+    /// Writes the outputs to `path` (chosen already). The questions on the card – files that
+    /// exist, a source that does not meet the standard – come back here with the answer.
+    fn save_to(&mut self, ui: &AppWindow, path: String, summary_seen: bool, overwrite_ok: bool) {
+        if self.exporting() {
+            return;
+        }
+        let (Some(plan), Some(src_path)) = (self.plan.clone(), self.path.clone()) else { return };
+        let s = self.read_settings(ui);
+        let printed: Vec<&LayerEntry> = self.layers.iter().filter(|e| e.layer.kind != "crease").collect();
+        let has_layers = !printed.is_empty() && !self.gang_active;
+        let want = ExportWants {
+            print: s.export_print || !has_layers,
+            layers: has_layers && s.export_layers,
+            combined: has_layers && s.export_combined,
+            dummy: s.export_dummy && (s.mode == "booklet" || s.mode == "signatures"),
+        };
         let lys: Vec<&Layer> = printed.iter().map(|e| &e.layer).collect();
         let paths = output_paths(&path, &lys);
         let mut targets = vec![];
@@ -4479,16 +4534,26 @@ impl App {
         }
         // the dialog already asked about the main file
         let exists: Vec<String> = targets.iter().filter(|p| Path::new(p).exists() && canon(p) != canon(&path)).map(|p| basename(p)).collect();
-        if !exists.is_empty() && !crate::dialogs::ask(&tf("overwrite", &[("files", &exists.join("\n"))])) {
+        if !exists.is_empty() && !overwrite_ok {
+            let uw = ui.as_weak();
+            crate::dialogs::ask(&tf("overwrite", &[("files", &exists.join("\n"))]), move |yes| {
+                if let (true, Some(ui)) = (yes, uw.upgrade()) {
+                    with_app(|a| a.save_to(&ui, path, summary_seen, true));
+                }
+            });
             return;
         }
         if let (false, Some((ex, items))) = (summary_seen, self.check(ui, &s)) {
             let errors: Vec<String> = items.iter().filter(|(l, ..)| *l == Level::Error).map(|(_, t, _)| format!("• {}", strip_tags(t))).collect();
             if let (Some(label), false) = (&ex.label, errors.is_empty()) {
                 let q = tf("save_confirm", &[("std", label), ("errors", &errors.join("\n"))]);
-                if !crate::dialogs::confirm(&q, &t("save_anyway"), &t("cancel")) {
-                    return;
-                }
+                let uw = ui.as_weak();
+                crate::dialogs::confirm(&q, &t("save_anyway"), &t("cancel"), move |yes| {
+                    if let (true, Some(ui)) = (yes, uw.upgrade()) {
+                        with_app(|a| a.save_to(&ui, path, true, true));
+                    }
+                });
+                return;
             }
         }
         let (src, infos) = if self.gang_active {
@@ -4641,31 +4706,33 @@ impl App {
         }
     }
 
-    /// Before the open job goes away (Imprimo closes when `quitting`, else another file or
-    /// project opens): unsaved project changes, or a job that is not a project yet (a PDF with
-    /// its imposition set up) – save, discard or stay (false).
-    pub fn may_close(&mut self, ui: &AppWindow, quitting: bool) -> bool {
-        self.may_close_job(ui, if quitting { "close_unsaved" } else { "open_unsaved" })
-    }
-
-    /// The open job goes away: `key` is the question for a job that is not a project yet.
-    pub fn may_close_job(&mut self, ui: &AppWindow, key: &str) -> bool {
-        if self.dirty && self.project.is_none() && self.store.bool("ask_close", true) {
+    /// The open job goes away: `key` is the question for a job that is not a project yet
+    /// (a PDF with its imposition set up), else unsaved project changes – save, discard or
+    /// stay. `then` runs when the job may go (at once when nothing has to be asked).
+    pub fn may_close_job(&mut self, ui: &AppWindow, key: &str, then: impl FnOnce(&mut App, &AppWindow) + 'static) {
+        // (question, its buttons, whether saving asks for the file name)
+        let q = if self.dirty && self.project.is_none() && self.store.bool("ask_close", true) {
             let name = self.path.as_deref().map(|p| Path::new(p).file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()).unwrap_or_default();
-            return match crate::dialogs::three(&tf(key, &[("name", &name)]), &t("close_save"), &t("close_discard"), &t("cancel")) {
-                1 => self.save_project(ui, true),
-                2 => true,
-                _ => false,
-            };
-        }
-        if !self.dirty || self.project.is_none() {
-            return true;
-        }
-        match crate::dialogs::three(&t("proj_unsaved"), &t("proj_unsaved_save"), &t("proj_unsaved_discard"), &t("cancel")) {
-            1 => self.save_project(ui, false),
-            2 => true,
-            _ => false,
-        }
+            (tf(key, &[("name", &name)]), t("close_save"), t("close_discard"), true)
+        } else if !self.dirty || self.project.is_none() {
+            then(self, ui);
+            return;
+        } else {
+            (t("proj_unsaved"), t("proj_unsaved_save"), t("proj_unsaved_discard"), false)
+        };
+        let uw = ui.as_weak();
+        crate::dialogs::three(&q.0, &q.1, &q.2, &t("cancel"), move |c| {
+            let Some(ui) = uw.upgrade() else { return };
+            with_app(|a| match c {
+                1 => {
+                    if a.save_project(&ui, q.3) {
+                        then(a, &ui);
+                    }
+                }
+                2 => then(a, &ui),
+                _ => {}
+            });
+        });
     }
 
     /// A PDF or an Imprimo project.

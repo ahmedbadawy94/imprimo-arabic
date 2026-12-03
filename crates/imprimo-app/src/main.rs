@@ -429,14 +429,7 @@ fn main() -> Result<(), slint::PlatformError> {
         a.fill_recent(&ui);
     });
     on!(on_save, |ui, a| a.save(&ui));
-    on!(on_quit_app, |ui, a| {
-        if !a.may_quit(&ui) {
-            return;
-        }
-        a.store_settings(&ui);
-        a.cleanup();
-        let _ = slint::quit_event_loop();
-    });
+    on!(on_quit_app, |ui, a| a.may_quit(&ui, quit));
     on!(on_open_project, |ui, a| {
         let Some(p) = crate::dialogs::file(|d| d
             .set_title(t("proj_open").trim_end_matches('…'))
@@ -659,7 +652,7 @@ fn main() -> Result<(), slint::PlatformError> {
         g.on_cancel(|| {
             with_app(|a| a.batch_stop());
         });
-        ui.global::<NoteDlg>().on_close(dialogs::note_closed);
+        ui.global::<NoteDlg>().on_choose(dialogs::note_chosen);
         let w = ui.as_weak();
         ui.global::<NoteDlg>().on_copy(move || {
             let Some(ui) = w.upgrade() else { return };
@@ -1167,6 +1160,16 @@ fn main() -> Result<(), slint::PlatformError> {
                 "note-error" => {
                     dialogs::error(&i18n::tf("save_fail", &[("err", &"Permission denied (os error 13): /Volumes/USB/tlac/06_vstupenky_cut_and_stack_imposed.pdf")]));
                 }
+                "q-close" => {
+                    dialogs::three(&i18n::tf("tab_close_unsaved", &[("name", &"06_vstupenky_cut_and_stack.pdf")]), &t("close_save"), &t("close_discard"), &t("cancel"), |_| {});
+                }
+                "q-overwrite" => {
+                    dialogs::ask(&i18n::tf("overwrite", &[("files", &"06_vstupenky_cut_and_stack_imposed_varnish.pdf\n06_vstupenky_cut_and_stack_imposed_white.pdf")]), |_| {});
+                }
+                "q-update" => {
+                    let msg = format!("{}\n\n• {}\n\n{}", app::strip_tags(&i18n::tf("upd_new", &[("v", &"0.9.0"), ("cur", &imprimo_core::VERSION)])), "Rámček okolo čísla", t("upd_how"));
+                    dialogs::choose(1, &msg, &[(t("upd_skip"), dialogs::LINK), (t("upd_later"), dialogs::RIGHT), (t("upd_download"), dialogs::PRIMARY)], 1, |_| {});
+                }
                 "note-info" => {
                     dialogs::info(&t("hot_no_dir"));
                 }
@@ -1335,19 +1338,11 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.window().on_close_requested({
         let w = ui.as_weak();
         move || {
+            // the questions are on a card in the window: Imprimo quits once they are answered
             if let Some(ui) = w.upgrade() {
-                if with_app(|a| a.may_quit(&ui)) == Some(false) {
-                    return slint::CloseRequestResponse::KeepWindowShown;
-                }
-                with_app(|a| {
-                    let sz = ui.window().size().to_logical(ui.window().scale_factor());
-                    a.store.set("window_w", sz.width as f64);
-                    a.store.set("window_h", sz.height as f64);
-                    a.store_settings(&ui);
-                    a.cleanup();
-                });
+                with_app(|a| a.may_quit(&ui, quit));
             }
-            slint::CloseRequestResponse::HideWindow
+            slint::CloseRequestResponse::KeepWindowShown
         }
     });
 
@@ -1355,6 +1350,20 @@ fn main() -> Result<(), slint::PlatformError> {
     slint::Timer::single_shot(std::time::Duration::from_millis(300), dialogs::remember_owner);
 
     ui.run()
+}
+
+/// Set once Imprimo is closing (macOS: the Dock's Quit no longer asks).
+static QUITTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Imprimo closes (the unsaved jobs were saved or discarded).
+fn quit(a: &mut App, ui: &AppWindow) {
+    QUITTING.store(true, std::sync::atomic::Ordering::Relaxed);
+    let sz = ui.window().size().to_logical(ui.window().scale_factor());
+    a.store.set("window_w", sz.width as f64);
+    a.store.set("window_h", sz.height as f64);
+    a.store_settings(ui);
+    a.cleanup();
+    let _ = slint::quit_event_loop();
 }
 
 /// A panel asking for one line of text.
@@ -1414,11 +1423,17 @@ fn manage_presets(ui: &AppWindow, a: &mut app::App) {
         let Some(ui) = uw.upgrade() else { return };
         with_app(|a| {
             let Some(name) = a.job_presets.get(r as usize).map(|p| p.name.clone()) else { return };
-            if dialogs::ask(&i18n::tf("job_delete_q", &[("name", &name)])) {
-                a.job_presets.remove(r as usize);
-                a.store_jobs(&ui);
-                refill(&ui.global::<PresetsDlg>(), a, r);
-            }
+            let uw = ui.as_weak();
+            dialogs::ask(&i18n::tf("job_delete_q", &[("name", &name)]), move |yes| {
+                let (true, Some(ui)) = (yes, uw.upgrade()) else { return };
+                with_app(|a| {
+                    if let Some(i) = a.job_presets.iter().position(|p| p.name == name) {
+                        a.job_presets.remove(i);
+                        a.store_jobs(&ui);
+                        refill(&ui.global::<PresetsDlg>(), a, i as i32);
+                    }
+                });
+            });
         });
     });
     let uw = ui.as_weak();

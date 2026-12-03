@@ -2459,15 +2459,46 @@ export component ExportPanel inherits Rectangle {
 // A notice on a card in the window instead of the system's message box (that one could open
 // behind Imprimo on Windows). The text is split in Rust: a bold title, a detail in a box
 // (file names, the error – it can be selected and copied) and the remaining text.
+export struct NoteButton {
+    text: string,
+    kind: int,   // 0 on the right, 1 primary (right, blue), 2 on the left, 3 a link on the left
+    index: int,  // its number for NoteDlg.choose
+}
+
+// A button of the card, or a quiet link
+component NoteAction inherits HorizontalLayout {
+    in property <NoteButton> b;
+    if root.b.kind == 3: VerticalLayout {
+        alignment: center;
+        Text {
+            text: root.b.text;
+            color: lta.has-hover ? Theme.accent-hover : Theme.accent;
+            lta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { NoteDlg.choose(root.b.index); }
+            }
+        }
+    }
+    if root.b.kind != 3: Button {
+        text: root.b.text;
+        primary: root.b.kind == 1;
+        clicked => { NoteDlg.choose(root.b.index); }
+    }
+}
+
 export global NoteDlg {
     in-out property <bool> open;
+    in-out property <[NoteButton]> left;
+    in-out property <[NoteButton]> right;
+    in-out property <int> enter;    // the button of Enter / Escape
+    in-out property <int> esc;
     in-out property <int> level;    // 0 information, 1 done, 2 warning, 3 error
     in-out property <string> title;
     in-out property <string> detail;
     in-out property <string> text;
     in-out property <string> full;  // the whole message, for Copy
     in-out property <bool> copied;
-    callback close();
+    callback choose(int);
     callback copy();
 }
 
@@ -2478,8 +2509,10 @@ export component NotePanel inherits Rectangle {
     }
     fs := FocusScope {
         key-pressed(e) => {
-            if e.text == Key.Escape || e.text == Key.Return {
-                NoteDlg.close();
+            if e.text == Key.Escape {
+                NoteDlg.choose(NoteDlg.esc);
+            } else if e.text == Key.Return {
+                NoteDlg.choose(NoteDlg.enter);
             }
             accept
         }
@@ -2569,12 +2602,9 @@ export component NotePanel inherits Rectangle {
                         text: NoteDlg.copied ? T.t("copied") : T.t("copy");
                         clicked => { NoteDlg.copy(); }
                     }
+                    for b in NoteDlg.left: NoteAction { b: b; }
                     Rectangle { horizontal-stretch: 1; }
-                    Button {
-                        text: T.t("ok");
-                        primary: true;
-                        clicked => { NoteDlg.close(); }
-                    }
+                    for b in NoteDlg.right: NoteAction { b: b; }
                 }
             }
         }

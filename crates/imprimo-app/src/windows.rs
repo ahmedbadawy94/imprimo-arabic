@@ -480,8 +480,12 @@ fn update_result(res: Result<serde_json::Value, String>, auto: bool) {
     let info = match res {
         Ok(v) if v.get("version").is_some() => v,
         Ok(_) | Err(_) => {
-            if !auto && dialogs::confirm(&t("upd_failed"), &t("upd_open_web"), &t("close")) {
-                open_path(WEBSITE);
+            if !auto {
+                dialogs::confirm(&t("upd_failed"), &t("upd_open_web"), &t("close"), |yes| {
+                    if yes {
+                        open_path(WEBSITE);
+                    }
+                });
             }
             return;
         }
@@ -516,11 +520,18 @@ fn update_result(res: Result<serde_json::Value, String>, auto: bool) {
         notes.join("\n"),
         strip_tags(&t("upd_how"))
     );
-    match dialogs::three(&msg, &t("upd_download"), &t("upd_later"), &if auto { t("upd_skip") } else { t("close") }) {
-        1 => open_path(&url),
-        0 if auto => {
+    // automatic check: Download / Later, "skip this version" as a quiet link (Escape = Later)
+    let (buttons, esc) = if auto {
+        (vec![(t("upd_skip"), dialogs::LINK), (t("upd_later"), dialogs::RIGHT), (t("upd_download"), dialogs::PRIMARY)], 1)
+    } else {
+        (vec![(t("close"), dialogs::RIGHT), (t("upd_download"), dialogs::PRIMARY)], 0)
+    };
+    let download = buttons.len() as i32 - 1;
+    dialogs::choose(1, &msg, &buttons, esc, move |i| {
+        if i == download {
+            open_path(&url);
+        } else if auto && i == 0 {
             with_app(|a| a.store.set("updates/skipped", latest.clone()));
         }
-        _ => {}
-    }
+    });
 }

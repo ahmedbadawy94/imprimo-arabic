@@ -55,6 +55,65 @@ fn deliver() {
     });
 }
 
+/// Quit from the Dock menu (or logging out): with unsaved work the window comes back and
+/// the question shows on its card – Imprimo stays until it is answered. Without anything to
+/// ask it closes at once, as before.
+extern "C-unwind" fn should_terminate(_this: *mut AnyObject, _cmd: Sel, _app: *mut AnyObject) -> usize {
+    const CANCEL: usize = 0;
+    const NOW: usize = 1;
+    let Some(ui) = crate::main_ui() else { return NOW };
+    if crate::QUITTING.load(std::sync::atomic::Ordering::Relaxed) {
+        return NOW;
+    }
+    match crate::app::with_app(|a| a.quit_asks()) {
+        Some(false) => {
+            crate::app::with_app(|a| crate::quit(a, &ui));
+            NOW
+        }
+        Some(true) => {
+            let w = slint::ComponentHandle::as_weak(&ui);
+            slint::Timer::single_shot(std::time::Duration::ZERO, move || {
+                if let Some(ui) = w.upgrade() {
+                    crate::app::with_app(|a| a.may_quit(&ui, crate::quit));
+                }
+            });
+            CANCEL
+        }
+        // busy (a system dialog is open): stay
+        None => CANCEL,
+    }
+}
+
+/// A question on the card: the window comes out of the Dock and Imprimo to the front (the
+/// Dock icon bounces if macOS does not let it come forward). A notice only bounces the icon
+/// once while Imprimo is in the background.
+pub fn attention(ui: &crate::AppWindow, question: bool) {
+    // SAFETY: main thread; NSApplication / NSWindow messages
+    unsafe {
+        let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+        if app.is_null() {
+            return;
+        }
+        let active: objc2::runtime::Bool = msg_send![&*app, isActive];
+        if question {
+            if let Some(win) = ns_window(ui) {
+                let mini: objc2::runtime::Bool = msg_send![&*win, isMiniaturized];
+                if mini.as_bool() {
+                    let _: () = msg_send![&*win, deminiaturize: std::ptr::null::<AnyObject>()];
+                }
+            }
+            if !active.as_bool() {
+                // NSCriticalRequest: bounces until Imprimo is in front
+                let _: isize = msg_send![&*app, requestUserAttention: 0usize];
+                let _: () = msg_send![&*app, activateIgnoringOtherApps: objc2::runtime::Bool::YES];
+            }
+        } else if !active.as_bool() {
+            // NSInformationalRequest: one bounce
+            let _: isize = msg_send![&*app, requestUserAttention: 10usize];
+        }
+    }
+}
+
 /// Call after the main window exists (winit's application delegate is set then).
 pub fn install() {
     // SAFETY: main thread, before the event loop runs; adds one method to the delegate class
@@ -74,6 +133,8 @@ pub fn install() {
         if !ok.as_bool() && std::env::var_os("IMPRIMO_TIMING").is_some() {
             eprintln!("open files: method already there");
         }
+        let imp: objc2::runtime::Imp = std::mem::transmute(should_terminate as extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject) -> usize);
+        objc2::ffi::class_replaceMethod(cls, sel!(applicationShouldTerminate:), imp, c"Q@:@".as_ptr());
     }
 }
 

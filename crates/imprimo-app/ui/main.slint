@@ -290,6 +290,18 @@ export struct Box4 {
     h: length,
 }
 
+// a number being dragged, drawn over the preview until the sheet is rendered again
+export struct NumGhost {
+    x: length,
+    y: length,
+    w: length,
+    h: length,
+    text: string,
+    size: length,       // font size
+    angle: angle,       // the text turned around the box's center
+    color: color,
+}
+
 export struct Tick {
     pos: length,
     major: bool,
@@ -748,7 +760,11 @@ export component AppWindow inherits Window {
     callback zoom-fit();
     callback zoom-actual();
     callback view-resized();
-    callback view-pointer(int, length, length);   // 0 down, 1 move, 2 up
+    callback view-pointer(int, length, length, bool);   // 0 down, 1 move, 2 up; Shift
+    in property <[NumGhost]> num-ghosts;
+    in property <string> num-ghost-label;
+    in property <length> num-ghost-lx;
+    in property <length> num-ghost-ly;
     callback view-scroll(length, length, bool, bool, length, length);   // dx, dy, zoom, shift, x, y
     callback view-double(length, length);
     callback thumb-clicked(int);
@@ -1817,6 +1833,37 @@ export component AppWindow inherits Window {
                                 font-size: 11px;
                             }
                         }
+                        // numbers being dragged: they follow the mouse at once, the sheet renders on release
+                        for g in root.overview-mode ? [] : root.num-ghosts: Rectangle {
+                            x: g.x;
+                            y: g.y;
+                            width: g.w;
+                            height: g.h;
+                            background: Theme.accent.with-alpha(0.1);
+                            border-width: 1px;
+                            border-color: Theme.accent;
+                            transform-rotation: g.angle;
+                            Text {
+                                text: g.text;
+                                color: g.color;
+                                font-size: g.size;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+                        if !root.overview-mode && root.num-ghost-label != "": Rectangle {
+                            x: min(root.num-ghost-lx + 14px, parent.width - self.width - 8px);
+                            y: min(root.num-ghost-ly + 18px, parent.height - self.height - 8px);
+                            width: ngt.preferred-width + 14px;
+                            height: ngt.preferred-height + 8px;
+                            border-radius: 5px;
+                            background: #1e1e1ee0;
+                            ngt := Text {
+                                text: root.num-ghost-label;
+                                color: white;
+                                font-size: 11px;
+                            }
+                        }
                         // Zoom tool: the area being dragged
                         if !root.overview-mode && root.zoom-rect-on: Rectangle {
                             x: root.zoom-rect.x;
@@ -1874,6 +1921,7 @@ export component AppWindow inherits Window {
                             // the Measure tool measures (Shift locks the angle); the Zoom tool zooms (Alt = out,
                             // drag = to the area); a plain press elsewhere clears the measurement
                             property <int> mode;   // 0 normal, 1 measuring, 2 zooming
+                            property <bool> shift-held;   // Shift at the last pointer event (moving a number on one axis)
                             pointer-event(e) => {
                                 if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
                                     fs.focus();
@@ -1886,7 +1934,7 @@ export component AppWindow inherits Window {
                                     } else {
                                         self.mode = 0;
                                         if root.measure-on { root.view-measure(3, 0, 0, false); }
-                                        root.view-pointer(0, self.mouse-x, self.mouse-y);
+                                        root.view-pointer(0, self.mouse-x, self.mouse-y, e.modifiers.shift);
                                     }
                                 } else if e.kind == PointerEventKind.up {
                                     if self.mode == 1 {
@@ -1894,18 +1942,19 @@ export component AppWindow inherits Window {
                                     } else if self.mode == 2 {
                                         root.view-zoom-tool(2, self.mouse-x, self.mouse-y, e.modifiers.alt);
                                     } else {
-                                        root.view-pointer(2, self.mouse-x, self.mouse-y);
+                                        root.view-pointer(2, self.mouse-x, self.mouse-y, e.modifiers.shift);
                                     }
                                     self.mode = 0;
                                 } else if e.kind == PointerEventKind.move && self.mode == 1 {
                                     root.view-measure(1, self.mouse-x, self.mouse-y, e.modifiers.shift);
                                 }
+                                self.shift-held = e.modifiers.shift;
                             }
                             moved => {
                                 if self.pressed {
                                     if self.mode == 1 { }
                                     else if self.mode == 2 { root.view-zoom-tool(1, self.mouse-x, self.mouse-y, false); }
-                                    else { root.view-pointer(1, self.mouse-x, self.mouse-y); }
+                                    else { root.view-pointer(1, self.mouse-x, self.mouse-y, self.shift-held); }
                                 }
                             }
                             changed mouse-x => { if !self.pressed { root.view-hover(self.mouse-x, self.mouse-y); } }

@@ -549,7 +549,7 @@ fn main() -> Result<(), slint::PlatformError> {
     on!(on_zoom_fit, |ui, a| a.zoom_fit(&ui));
     on!(on_zoom_actual, |ui, a| a.zoom_actual(&ui));
     on!(on_view_resized, |ui, a| a.render_current(&ui));
-    on!(on_view_pointer, |ui, a, k: i32, x: f32, y: f32| a.pointer(&ui, k, x as f64, y as f64));
+    on!(on_view_pointer, |ui, a, k: i32, x: f32, y: f32, sh: bool| a.pointer(&ui, k, x as f64, y as f64, sh));
     on!(on_view_scroll, |ui, a, dx: f32, dy: f32, z: bool, sh: bool, x: f32, y: f32| {
         // Shift + wheel scrolls sideways (macOS does that by itself)
         let (dx, dy) = if sh && dx == 0.0 { (dy, 0.0) } else { (dx, dy) };
@@ -1153,6 +1153,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     g.set_fraction(0.58);
                     g.set_open(true);
                 }
+                "num-drag" => { with_app(|a| a.debug_num_drag(&ui)); }
                 // the "Saved" card with sample values
                 "export-done" => {
                     let g = ui.global::<ExportDlg>();

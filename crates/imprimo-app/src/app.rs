@@ -96,9 +96,19 @@ pub struct View {
     pub cy: f64,
     pub fit: bool,
     drag: Option<(f64, f64, f64, f64)>, // start x, y, cx, cy
-    num_drag: Option<(usize, usize, f64, f64)>, // item, number field, pointer − anchor (card pt)
+    num_drag: Option<NumDrag>,
     measure: Option<([f64; 2], [f64; 2])>,      // Shift + drag: from, to (sheet pt)
     zoom_from: Option<(f64, f64)>,               // Zoom tool: press point (view px)
+}
+
+/// A number being moved with the pointer tool.
+#[derive(Clone, Copy)]
+struct NumDrag {
+    item: usize,
+    field: usize,
+    off: (f64, f64),   // pointer − anchor (card pt)
+    start: (f64, f64), // the field's x, y (mm) at the press, for Shift = one axis
+    moved: bool,
 }
 
 pub struct App {
@@ -2240,6 +2250,9 @@ impl App {
                     ui.set_busy(false);
                 }
                 ui.set_preview(to_image(img));
+                if token == self.token && self.view.num_drag.is_none() {
+                    ui.set_num_ghosts(model(vec![]));
+                }
                 self.shown = self.sent.iter().find(|s| s.0 == token).map(|s| (s.1, s.2));
                 let dpr = ui.window().scale_factor() as f64;
                 if !self.overview && self.plan.is_some() {
@@ -3763,7 +3776,13 @@ impl App {
                 let pad = 3.0;
                 if u >= -pad && u <= w + pad && v >= -pad && v <= size * 0.72 + pad {
                     let (ax, ay) = (mm(f.x), it.h - mm(f.y));
-                    self.view.num_drag = Some((i, fi, cx - ax, cy - ay));
+                    self.view.num_drag = Some(NumDrag {
+                        item: i,
+                        field: fi,
+                        off: (cx - ax, cy - ay),
+                        start: (f.x, f.y),
+                        moved: false,
+                    });
                     return true;
                 }
             }
@@ -3771,7 +3790,72 @@ impl App {
         false
     }
 
-    pub fn pointer(&mut self, ui: &AppWindow, kind: i32, x: f64, y: f64) {
+    /// Dev (IMPRIMO_DEBUG_WINDOW=num-drag): the first number as if dragged 12 mm right and
+    /// 6 mm down, the pointer still pressed.
+    pub fn debug_num_drag(&mut self, ui: &AppWindow) {
+        let Some(f) = self.num_fields.first().cloned() else { return };
+        let i = self.plan.as_ref().and_then(|p| p.sides.get(self.side_idx)?.items.iter().position(|it| it.no.is_some())).unwrap_or(0);
+        self.view.num_drag = Some(NumDrag { item: i, field: 0, off: (0.0, 0.0), start: (f.x, f.y), moved: true });
+        if let Some(f) = self.num_fields.first_mut() {
+            f.x += 12.0;
+            f.y += 6.0;
+        }
+        self.show_num_fields(ui);
+        self.show_num_ghosts(ui, 300.0, 200.0);
+    }
+
+    /// The number being dragged, on every numbered piece of the side (view px), and its
+    /// position next to the pointer. They stay until the sheet is rendered again.
+    fn show_num_ghosts(&mut self, ui: &AppWindow, px: f64, py: f64) {
+        let Some(d) = self.view.num_drag.as_ref() else { return };
+        let fi = d.field;
+        let st = self.read_settings(ui);
+        let (fmt, first) = (st.num_format, st.num_start);
+        let Some(f) = self.num_fields.get(fi).cloned() else { return };
+        let Some(p) = self.plan.clone() else { return };
+        let Some(sd) = p.sides.get(self.side_idx) else { return };
+        let s2w = self.s2w(ui, 1.0);
+        let size = f.size.max(4.0);
+        let color = match f.color.as_str() {
+            "white" => slint::Color::from_rgb_u8(255, 255, 255),
+            "cmyk" => {
+                let k = 1.0 - f.cmyk[3] / 100.0;
+                let ch = |c: f64| ((1.0 - c / 100.0) * k * 255.0).round() as u8;
+                slint::Color::from_rgb_u8(ch(f.cmyk[0]), ch(f.cmyk[1]), ch(f.cmyk[2]))
+            }
+            "spot" => slint::Color::from_rgb_u8(226, 0, 26),
+            _ => slint::Color::from_rgb_u8(0, 0, 0),
+        };
+        let mut ghosts = vec![];
+        for it in &sd.items {
+            let (Some(k), Some(_)) = (it.no, it.page) else { continue };
+            let text = imprimo_core::render::format_number(&fmt, first + k as i64);
+            let w = imprimo_core::fonts::text_width(&text, size);
+            let m = imprimo_core::geom::chain(&[f.text_matrix(w, it.h), it.matrix, s2w]);
+            // the text box's center, size and turn on screen (y down: the angle turns clockwise)
+            let cap = size * 0.72;
+            let (cx, cy) = (m[0] * w / 2.0 + m[2] * cap / 2.0 + m[4], m[1] * w / 2.0 + m[3] * cap / 2.0 + m[5]);
+            let scale = m[0].hypot(m[1]);
+            let pad = 2.0;
+            let (bw, bh) = (w * scale + 2.0 * pad, cap * scale + 2.0 * pad);
+            ghosts.push(crate::NumGhost {
+                x: (cx - bw / 2.0) as f32,
+                y: (cy - bh / 2.0) as f32,
+                w: bw as f32,
+                h: bh as f32,
+                text: ss(text),
+                size: (size * scale) as f32,
+                angle: m[1].atan2(m[0]).to_degrees() as f32,
+                color: color.into(),
+            });
+        }
+        ui.set_num_ghosts(model(ghosts));
+        ui.set_num_ghost_label(ss(format!("X {}   Y {} mm", num(f.x), num(f.y))));
+        ui.set_num_ghost_lx(px as f32);
+        ui.set_num_ghost_ly(py as f32);
+    }
+
+    pub fn pointer(&mut self, ui: &AppWindow, kind: i32, x: f64, y: f64, shift: bool) {
         if kind == 0 {
             ui.set_piece_label(ss(""));
         }
@@ -3779,21 +3863,37 @@ impl App {
         if kind == 0 && place >= 0 && self.num_place(ui, place as usize, x, y) {
             return;
         }
-        if let Some((i, fi, ox, oy)) = self.view.num_drag {
+        if let Some(d) = self.view.num_drag.as_ref() {
+            let (i, fi, (ox, oy), (x0, y0)) = (d.item, d.field, d.off, d.start);
             match kind {
                 1 => {
                     if let (Some((cx, cy)), Some(h)) = (self.view_to_card(ui, i, x, y), self.plan.as_ref().and_then(|p| p.sides.get(self.side_idx)?.items.get(i).map(|it| it.h))) {
                         let r = |v: f64| (v * 2.0).round() / 2.0; // 0.5 mm steps
-                        if let Some(f) = self.num_fields.get_mut(fi) {
-                            f.x = r(to_mm(cx - ox).max(0.0));
-                            f.y = r(to_mm(h - (cy - oy)).max(0.0));
+                        let (mut nx, mut ny) = (r(to_mm(cx - ox).max(0.0)), r(to_mm(h - (cy - oy)).max(0.0)));
+                        if shift {
+                            // one axis: the one moved further
+                            if (nx - x0).abs() >= (ny - y0).abs() { ny = y0 } else { nx = x0 }
                         }
+                        if let Some(f) = self.num_fields.get_mut(fi) {
+                            f.x = nx;
+                            f.y = ny;
+                        }
+                        if let Some(d) = self.view.num_drag.as_mut() {
+                            d.moved = true;
+                        }
+                        // the panel and the overlay follow at once; the sheet renders on release
                         self.show_num_fields(ui);
-                        self.changed(ui);
+                        self.show_num_ghosts(ui, x, y);
                     }
                 }
                 0 => {}
-                _ => self.view.num_drag = None,
+                _ => {
+                    let moved = self.view.num_drag.take().is_some_and(|d| d.moved);
+                    ui.set_num_ghost_label(ss(""));
+                    if moved {
+                        self.changed(ui);
+                    }
+                }
             }
             return;
         }

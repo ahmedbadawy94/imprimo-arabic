@@ -192,8 +192,30 @@ fn show_next() {
     g.set_right(rows(false));
     #[cfg(target_os = "macos")]
     crate::macos_open::attention(&ui, n.done.is_some());
+    #[cfg(not(target_os = "macos"))]
+    if n.done.is_some() {
+        attention(&ui);
+    }
     DONE.with(|d| *d.borrow_mut() = n.done);
     g.set_open(true);
+}
+
+/// Windows, Linux: a question while Imprimo is minimized or in the background – the window
+/// comes back and asks for focus (Windows flashes the taskbar button if it may not come to
+/// the front, Linux marks the window as urgent).
+#[cfg(not(target_os = "macos"))]
+fn attention(ui: &crate::AppWindow) {
+    use slint::winit_030::winit::window::UserAttentionType;
+    use slint::winit_030::WinitWindowAccessor;
+    slint::ComponentHandle::window(ui).with_winit_window(|w| {
+        if w.is_minimized() == Some(true) {
+            w.set_minimized(false);
+        }
+        if !w.has_focus() {
+            w.request_user_attention(Some(UserAttentionType::Critical));
+            w.focus_window();
+        }
+    });
 }
 
 /// A button of the card (or Enter / Escape): close it, answer the question, the next card.

@@ -659,6 +659,17 @@ fn main() -> Result<(), slint::PlatformError> {
         g.on_cancel(|| {
             with_app(|a| a.batch_stop());
         });
+        ui.global::<NoteDlg>().on_close(dialogs::note_closed);
+        let w = ui.as_weak();
+        ui.global::<NoteDlg>().on_copy(move || {
+            let Some(ui) = w.upgrade() else { return };
+            let g = ui.global::<NoteDlg>();
+            if let Ok(mut cb) = arboard::Clipboard::new() {
+                if cb.set_text(g.get_full().to_string()).is_ok() {
+                    g.set_copied(true);
+                }
+            }
+        });
         ui.global::<ExportDlg>().on_cancel(|| {
             with_app(|a| a.export_stop());
         });
@@ -1152,6 +1163,15 @@ fn main() -> Result<(), slint::PlatformError> {
                     g.set_step(imprimo_core::i18n::tf("export_busy_sheet", &[("i", &7), ("n", &12)]).into());
                     g.set_fraction(0.58);
                     g.set_open(true);
+                }
+                "note-error" => {
+                    dialogs::error(&i18n::tf("save_fail", &[("err", &"Permission denied (os error 13): /Volumes/USB/tlac/06_vstupenky_cut_and_stack_imposed.pdf")]));
+                }
+                "note-info" => {
+                    dialogs::info(&t("hot_no_dir"));
+                }
+                "note-list" => {
+                    dialogs::warn(&i18n::tf("proj_skipped", &[("names", &"06_vstupenky_cut_and_stack.pdf\nlak.pdf")]));
                 }
                 "num-drag" => {
                     ui.set_tab(1);

@@ -99,7 +99,7 @@ pub fn guard<R>(f: impl FnOnce() -> R) -> Option<R> {
             let text = last().unwrap_or_default();
             // after the app borrow is released (the dialog runs its own event loop)
             let _ = slint::invoke_from_event_loop(move || {
-                crate::dialogs::error(&format!(
+                crate::dialogs::native_error(&format!(
                     "{}\n\n{text}\n\n{}",
                     imprimo_core::i18n::t("unexpected_error"),
                     imprimo_core::i18n::t("report_after_crash")

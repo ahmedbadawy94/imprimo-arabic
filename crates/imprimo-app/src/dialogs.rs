@@ -78,16 +78,111 @@ impl slint::winit_030::winit::raw_window_handle::HasDisplayHandle for Owner {
     }
 }
 
+/// A notice on a card in Imprimo's window (it cannot open behind the window, and it looks
+/// the same on every system). One card at a time: the others wait in a queue.
 pub fn info(text: &str) {
-    dlg(MessageLevel::Info, text).set_buttons(MessageButtons::Ok).show();
+    note(0, text);
 }
 
 pub fn warn(text: &str) {
-    dlg(MessageLevel::Warning, text).set_buttons(MessageButtons::Ok).show();
+    note(2, text);
 }
 
 pub fn error(text: &str) {
+    note(3, text);
+}
+
+/// The system's own message box: for a crash, when Imprimo's window may no longer work.
+pub fn native_error(text: &str) {
     dlg(MessageLevel::Error, text).set_buttons(MessageButtons::Ok).show();
+}
+
+thread_local! {
+    static NOTES: std::cell::RefCell<std::collections::VecDeque<(i32, String)>> = const { std::cell::RefCell::new(std::collections::VecDeque::new()) };
+}
+
+/// Level: 0 information, 1 done, 2 warning, 3 error. Shown after the current callback ends
+/// (the app is not borrowed then), also when it comes from another thread.
+fn note(level: i32, text: &str) {
+    let text = text.to_string();
+    let shown = slint::invoke_from_event_loop(move || {
+        NOTES.with(|q| q.borrow_mut().push_back((level, text)));
+        show_next();
+    });
+    if shown.is_err() {
+        crate::crash::diag("notice without an event loop");
+    }
+}
+
+/// Shows the first waiting notice unless a card is open already.
+fn show_next() {
+    let Some(ui) = crate::main_ui() else {
+        // no window (yet / any more): the system message box
+        while let Some((level, text)) = NOTES.with(|q| q.borrow_mut().pop_front()) {
+            let l = match level {
+                3 => MessageLevel::Error,
+                2 => MessageLevel::Warning,
+                _ => MessageLevel::Info,
+            };
+            dlg(l, &text).set_buttons(MessageButtons::Ok).show();
+        }
+        return;
+    };
+    let g = slint::ComponentHandle::global::<crate::NoteDlg>(&ui);
+    if g.get_open() {
+        return;
+    }
+    let Some((level, text)) = NOTES.with(|q| q.borrow_mut().pop_front()) else { return };
+    let (title, detail, rest) = split_note(&text);
+    g.set_level(level);
+    g.set_title(title.into());
+    g.set_detail(detail.into());
+    g.set_text(rest.into());
+    g.set_full(text.into());
+    g.set_copied(false);
+    g.set_open(true);
+}
+
+/// The card was closed: the next notice, if any.
+pub fn note_closed() {
+    if let Some(ui) = crate::main_ui() {
+        slint::ComponentHandle::global::<crate::NoteDlg>(&ui).set_open(false);
+    }
+    show_next();
+}
+
+/// Title, detail (file names, the error) and the remaining text of a message. A first line
+/// ending with ":" or "?" is the title; after a ":" title the next paragraph is the detail.
+fn split_note(text: &str) -> (String, String, String) {
+    let text = text.trim();
+    let Some((first, rest)) = text.split_once('\n') else {
+        return (String::new(), String::new(), text.to_string());
+    };
+    let first = first.trim();
+    let rest = rest.trim_start_matches('\n');
+    if first.ends_with(':') {
+        let (detail, after) = rest.split_once("\n\n").unwrap_or((rest, ""));
+        (first.to_string(), detail.trim().to_string(), after.trim().to_string())
+    } else if first.ends_with('?') {
+        (first.to_string(), String::new(), rest.trim().to_string())
+    } else {
+        (String::new(), String::new(), text.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::split_note;
+
+    #[test]
+    fn notes_split_into_title_detail_and_text() {
+        let s = |a: &str, b: &str, c: &str| (a.to_string(), b.to_string(), c.to_string());
+        assert_eq!(split_note("Najprv vyber priečinok."), s("", "", "Najprv vyber priečinok."));
+        assert_eq!(split_note("Uloženie zlyhalo:\nPermission denied"), s("Uloženie zlyhalo:", "Permission denied", ""));
+        assert_eq!(split_note("Súbory už existujú:\n\na.pdf\nb.pdf\n\nPrepísať?"), s("Súbory už existujú:", "a.pdf\nb.pdf", "Prepísať?"));
+        assert_eq!(split_note("Zavrieť x.pdf?\n\nNastavenia sa stratia."), s("Zavrieť x.pdf?", "", "Nastavenia sa stratia."));
+        assert_eq!(split_note("Jedna veta.\n\nDruhá veta."), s("", "", "Jedna veta.\n\nDruhá veta."));
+    }
 }
 
 /// Yes / No question.

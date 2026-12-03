@@ -3,9 +3,9 @@
 import { Palette } from "std-widgets.slint";
 import { T, Tip, Theme, Relayout, Icon, Hint, Label, StepHeader, Section, Row, Button, IconButton, ToolItem, ToolGroup, ToolBoxButton, CheckBox, Switch, ComboBox, LineEdit, NumField, IntField, ToolBtn, Segmented, SegItem, Tabs, ScrollView, CheckItem, CheckList, IssueItem } from "widgets.slint";
 
-import { InputDlg, InputPanel, PresetsDlg, PresetsPanel, CoverDlg, CoverPanel, SpotsDlg, SpotsPanel, SpotRow, ExamplesDlg, ExamplesPanel, Lesson, AboutDlg, AboutPanel, TextDlg, TextPanel, SettingsDlg, SettingsPanel, WelcomeDlg, WelcomePanel, WizardDlg, WizardPanel, FoldDlg, FoldPanel, SigFoldDlg, SigFoldPanel, SigInfo, HotDlg, HotPanel, BatchDlg, BatchPanel, BatchRow, SheetDlg, SheetPanel, SheetRow, SaveDlg, SavePanel, ShortcutsDlg, ShortcutsPanel, ExportDlg, ExportPanel } from "dialogs.slint";
+import { InputDlg, InputPanel, PresetsDlg, PresetsPanel, CoverDlg, CoverPanel, SpotsDlg, SpotsPanel, SpotRow, ExamplesDlg, ExamplesPanel, Lesson, AboutDlg, AboutPanel, TextDlg, TextPanel, SettingsDlg, SettingsPanel, WelcomeDlg, WelcomePanel, WizardDlg, WizardPanel, FoldDlg, FoldPanel, SigFoldDlg, SigFoldPanel, SigInfo, HotDlg, HotPanel, BatchDlg, BatchPanel, BatchRow, SheetDlg, SheetPanel, SheetRow, SaveDlg, SavePanel, ShortcutsDlg, ShortcutsPanel, ExportDlg, ExportPanel, NoteDlg, NotePanel } from "dialogs.slint";
 
-export { SaveDlg, ExportDlg, Relayout, ShortcutsDlg, T, Theme, CheckItem, IssueItem, SegItem, InputDlg, PresetsDlg, CoverDlg, SpotsDlg, SpotRow, ExamplesDlg, Lesson, AboutDlg, TextDlg, SettingsDlg, WelcomeDlg, WizardDlg, FoldDlg, SigFoldDlg, SigInfo, HotDlg, BatchDlg, BatchRow, SheetDlg, SheetRow, Palette }
+export { SaveDlg, ExportDlg, NoteDlg, Relayout, ShortcutsDlg, T, Theme, CheckItem, IssueItem, SegItem, InputDlg, PresetsDlg, CoverDlg, SpotsDlg, SpotRow, ExamplesDlg, Lesson, AboutDlg, TextDlg, SettingsDlg, WelcomeDlg, WizardDlg, FoldDlg, SigFoldDlg, SigInfo, HotDlg, BatchDlg, BatchRow, SheetDlg, SheetRow, Palette }
 
 // Every value of the panel; Rust turns it into imprimo_core::Settings.
 export struct Form {
@@ -4127,6 +4127,8 @@ export component AppWindow inherits Window {
     if FoldDlg.open: FoldPanel { x: 0; y: 0; width: root.width; height: root.height; }
     if SigFoldDlg.open: SigFoldPanel { x: 0; y: 0; width: root.width; height: root.height; }
     if InputDlg.open: InputPanel { x: 0; y: 0; width: root.width; height: root.height; }
+    // notices on top of every panel
+    if NoteDlg.open: NotePanel { x: 0; y: 0; width: root.width; height: root.height; }
 
     // tooltip (see Tip in widgets.slint)
     Timer {

@@ -1088,12 +1088,21 @@ impl App {
         self.view.zoom = 1.0;
         let mut form = ui.get_form();
         form.range = ss("");
+        // numbers belong to one job: a new PDF starts without them (a project and a restored
+        // tab bring their own settings; the fields' place and look are kept for next time)
+        let numbering_off = form.numbering && !self.quiet_open && !self.loading;
+        if numbering_off {
+            form.numbering = false;
+        }
         ui.set_form(form);
         ui.set_run_qty(0.0);
         self.describe_source(ui);
         self.rebuild_layer_rows(ui);
         self.refresh(ui);
         self.sync_tabs(ui);
+        if numbering_off {
+            self.status(ui, &t("num_off_new"), 8);
+        }
         // three short tips the first time a PDF is open (Help → Tips shows them again)
         if !self.quiet_open && !self.store.bool("tips_done", false) && ui.get_level_known() {
             ui.set_tip_step(1);

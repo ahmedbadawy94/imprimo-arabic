@@ -216,6 +216,16 @@ pub fn format_number(fmt: &str, value: i64) -> String {
 /// (mm from the top-left corner of the piece), turned with the piece, in its own color.
 fn number_ops(side: &Side, s: &Settings, spot: bool) -> Vec<String> {
     let fields = s.number_fields();
+    // a color of a number or its frame: fill (k, scn) or outline (K, SCN)
+    let paint = |c: &str, cmyk: &[f64; 4], stroke: bool| -> String {
+        let (k, cs, scn) = if stroke { ("K", "CS", "SCN") } else { ("k", "cs", "scn") };
+        match c {
+            "white" => format!("0 0 0 0 {k}"),
+            "cmyk" => format!("{} {} {} {} {k}", n(cmyk[0] / 100.0), n(cmyk[1] / 100.0), n(cmyk[2] / 100.0), n(cmyk[3] / 100.0)),
+            "spot" if spot => format!("/CSNum {cs} 1 {scn}"),
+            _ => format!("0 0 0 1 {k}"),
+        }
+    };
     let mut out = vec![];
     for it in &side.items {
         let (Some(k), Some(_)) = (it.no, it.page) else { continue };
@@ -223,18 +233,55 @@ fn number_ops(side: &Side, s: &Settings, spot: bool) -> Vec<String> {
         let txt = encode_str(&plain);
         for f in &fields {
             let size = f.size.max(4.0);
-            let local: Matrix = f.text_matrix(crate::fonts::text_width(&plain, size), it.h);
-            let fill = match f.color.as_str() {
-                "white" => "0 0 0 0 k".to_string(),
-                "cmyk" => format!("{} {} {} {} k", n(f.cmyk[0] / 100.0), n(f.cmyk[1] / 100.0), n(f.cmyk[2] / 100.0), n(f.cmyk[3] / 100.0)),
-                "spot" if spot => "/CSNum cs 1 scn".to_string(),
-                _ => "0 0 0 1 k".to_string(),
-            };
+            let width = crate::fonts::text_width(&plain, size);
+            let local: Matrix = f.text_matrix(width, it.h);
             let m = compose(&local, &it.matrix);
+            if f.has_frame() {
+                let mut ops = vec![];
+                let filled = f.fill != "none";
+                let stroked = f.stroke != "none" && f.stroke_w > 0.0;
+                if filled {
+                    ops.push(paint(&f.fill, &f.fill_cmyk, false));
+                }
+                if stroked {
+                    ops.push(format!("{} {} w", paint(&f.stroke, &f.stroke_cmyk, true), n(f.stroke_w)));
+                }
+                if filled || stroked {
+                    let op = match (filled, stroked) {
+                        (true, true) => "B",
+                        (true, false) => "f",
+                        _ => "S",
+                    };
+                    out.push(format!("q {} cm {} {} {op} Q", mat(&m), ops.join(" "), frame_path(f.frame_rect(width), mm(f.radius))));
+                }
+            }
+            let fill = paint(&f.color, &f.cmyk, false);
             out.push(format!("q {fill} {} cm BT /F1 {} Tf 0 0 Td ({txt}) Tj ET Q", mat(&m), n(size)));
         }
     }
     out
+}
+
+/// A rectangle (x0, y0, x1, y1) with rounded corners of radius `r` as a path.
+fn frame_path(b: [f64; 4], r: f64) -> String {
+    let [x0, y0, x1, y1] = b;
+    let r = r.max(0.0).min((x1 - x0) / 2.0).min((y1 - y0) / 2.0);
+    if r < 0.01 {
+        return format!("{} {} {} {} re", n(x0), n(y0), n(x1 - x0), n(y1 - y0));
+    }
+    let c = r * 0.5523; // the Bézier handle of a quarter circle
+    [
+        format!("{} {} m", n(x0 + r), n(y0)),
+        format!("{} {} l", n(x1 - r), n(y0)),
+        format!("{} {} {} {} {} {} c", n(x1 - r + c), n(y0), n(x1), n(y0 + r - c), n(x1), n(y0 + r)),
+        format!("{} {} l", n(x1), n(y1 - r)),
+        format!("{} {} {} {} {} {} c", n(x1), n(y1 - r + c), n(x1 - r + c), n(y1), n(x1 - r), n(y1)),
+        format!("{} {} l", n(x0 + r), n(y1)),
+        format!("{} {} {} {} {} {} c", n(x0 + r - c), n(y1), n(x0), n(y1 - r + c), n(x0), n(y1 - r)),
+        format!("{} {} l", n(x0), n(y0 + r)),
+        format!("{} {} {} {} {} {} c h", n(x0), n(y0 + r - c), n(x0 + r - c), n(y0), n(x0 + r), n(y0)),
+    ]
+    .join(" ")
 }
 
 /// The patches of the CMYK control strip (C, M, Y, K): solids, 50 %, 25 %, the
@@ -506,7 +553,7 @@ pub fn render_sources(sources: &[Source], plan: &Plan, s: &Settings, o: &RenderO
     let numbers = numbered(s) && o.label.is_none() && !o.dummy;
     let font = if s.slug || has_creases || has_folds || o.dummy || numbers { Some(make_font(&mut out)) } else { None };
     // numbers in their own separation for a numbering unit, or plain black
-    let cs_num = if numbers && s.number_fields().iter().any(|f| f.color == "spot") {
+    let cs_num = if numbers && s.number_fields().iter().any(|f| f.uses_spot()) {
         Some(out.add_object(Object::Array(vec![name("Separation"), name("Numbering"), name("DeviceCMYK"), Object::Reference(fnid)])))
     } else {
         None
@@ -816,4 +863,54 @@ pub fn calibration_doc(s: &Settings, sw: f64, sh: f64) -> Document {
     let cat_id = out.add_object(cat);
     out.trailer.set("Root", Object::Reference(cat_id));
     out
+}
+
+#[cfg(test)]
+mod number_tests {
+    use super::*;
+    use crate::plan::{Item, Side};
+    use crate::settings::NumberField;
+
+    fn side() -> Side {
+        let it = Item { page: Some(0), matrix: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], clip: [0.0, 0.0, 200.0, 100.0], trim: [0.0, 0.0, 200.0, 100.0], w: 200.0, h: 100.0, no: Some(0) };
+        Side {
+            sheet_no: 0,
+            is_back: false,
+            items: vec![it],
+            block: [0.0, 0.0, 200.0, 100.0],
+            cuts_x: vec![],
+            cuts_y: vec![],
+            folds_x: vec![],
+            folds_y: vec![],
+            crease_segs: vec![],
+            tile: None,
+            spine_x: vec![],
+            fold_nums: vec![],
+            collation: None,
+            note: String::new(),
+        }
+    }
+
+    #[test]
+    fn frame_is_drawn_under_the_number() {
+        let mut s = Settings { numbering: true, ..Default::default() };
+        // no frame: only the text, as before
+        s.num_fields = vec![NumberField::default()];
+        let ops = number_ops(&side(), &s, false);
+        assert_eq!(ops.len(), 1);
+        assert!(ops[0].contains(" Tj "));
+        // black fill, spot outline with round corners: the path first, then the text
+        s.num_fields[0].fill = "black".into();
+        s.num_fields[0].stroke = "spot".into();
+        s.num_fields[0].radius = 1.0;
+        let ops = number_ops(&side(), &s, true);
+        assert_eq!(ops.len(), 2);
+        assert!(ops[0].contains("0 0 0 1 k") && ops[0].contains("/CSNum CS 1 SCN") && ops[0].ends_with(" c h B Q"), "{}", ops[0]);
+        assert!(ops[1].contains(" Tj "));
+        // a square frame is a plain rectangle
+        s.num_fields[0].radius = 0.0;
+        s.num_fields[0].stroke = "none".into();
+        let ops = number_ops(&side(), &s, true);
+        assert!(ops[0].ends_with(" re f Q"), "{}", ops[0]);
+    }
 }

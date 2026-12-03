@@ -109,6 +109,9 @@ struct NumDrag {
     off: (f64, f64),   // pointer − anchor (card pt)
     start: (f64, f64), // the field's x, y (mm) at the press, for Shift = one axis
     moved: bool,
+    /// Resizing the frame: the handle (0, ½, 1 along the text and across it) and the
+    /// pointer − handle in the number's text space at the press (pt)
+    handle: Option<((f64, f64), (f64, f64))>,
 }
 
 pub struct App {
@@ -158,6 +161,8 @@ pub struct App {
     sep_hidden: Vec<String>,
     sep_single: Option<String>,
     num_fields: Vec<imprimo_core::settings::NumberField>,
+    num_sel: Option<(usize, usize)>,                 // the selected number: piece, field
+    num_f0: imprimo_core::settings::NumberField,     // the number at the press (moving, resizing)
     pub dirty: bool,
     pub batch: Vec<PathBuf>,
     batch_cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
@@ -251,6 +256,8 @@ impl App {
             sep_hidden: vec![],
             sep_single: None,
             num_fields: vec![Default::default()],
+            num_sel: None,
+            num_f0: Default::default(),
             dirty: false,
             batch: vec![],
             batch_cancel: None,
@@ -2168,6 +2175,8 @@ impl App {
         if self.preview.is_none() {
             return;
         }
+        // the selected number's frame follows zooming and moving the sheet
+        self.show_num_sel(ui);
         self.token += 1;
         if self.overview {
             let n = frame.plan.sides.len();
@@ -3596,38 +3605,94 @@ impl App {
     }
 
     fn show_num_fields(&self, ui: &AppWindow) {
+        const COLORS: [&str; 5] = ["none", "white", "black", "cmyk", "spot"];
         let rows: Vec<crate::NumFieldUi> = self
             .num_fields
             .iter()
-            .map(|f| crate::NumFieldUi {
-                x: f.x as f32,
-                y: f.y as f32,
-                size: f.size as f32,
-                rot: if f.rot == 90 { 1 } else { 0 },
-                color: ["black", "white", "cmyk", "spot"].iter().position(|c| *c == f.color).unwrap_or(0) as i32,
-                c: f.cmyk[0] as f32,
-                m: f.cmyk[1] as f32,
-                yy: f.cmyk[2] as f32,
-                k: f.cmyk[3] as f32,
-                halign: f.halign as i32,
-                valign: f.valign as i32,
+            .map(|f| {
+                let r = f.frame_rect(self.num_sample_w(ui, f));
+                crate::NumFieldUi {
+                    x: f.x as f32,
+                    y: f.y as f32,
+                    size: f.size as f32,
+                    rot: if f.rot == 90 { 1 } else { 0 },
+                    color: ["black", "white", "cmyk", "spot"].iter().position(|c| *c == f.color).unwrap_or(0) as i32,
+                    c: f.cmyk[0] as f32,
+                    m: f.cmyk[1] as f32,
+                    yy: f.cmyk[2] as f32,
+                    k: f.cmyk[3] as f32,
+                    halign: f.halign as i32,
+                    valign: f.valign as i32,
+                    bw: ((to_mm(r[2] - r[0]) * 10.0).round() / 10.0) as f32,
+                    bh: ((to_mm(r[3] - r[1]) * 10.0).round() / 10.0) as f32,
+                    fixed: f.box_w > 0.0 || f.box_h > 0.0,
+                    fill: COLORS.iter().position(|c| *c == f.fill).unwrap_or(0) as i32,
+                    fc: f.fill_cmyk[0] as f32,
+                    fm: f.fill_cmyk[1] as f32,
+                    fy: f.fill_cmyk[2] as f32,
+                    fk: f.fill_cmyk[3] as f32,
+                    stroke: COLORS.iter().position(|c| *c == f.stroke).unwrap_or(0) as i32,
+                    sc: f.stroke_cmyk[0] as f32,
+                    sm: f.stroke_cmyk[1] as f32,
+                    sy: f.stroke_cmyk[2] as f32,
+                    sk: f.stroke_cmyk[3] as f32,
+                    sw: f.stroke_w as f32,
+                    pad: f.pad as f32,
+                    radius: f.radius as f32,
+                }
             })
             .collect();
         ui.set_num_fields(model(rows));
     }
 
     pub fn num_field_edit(&mut self, ui: &AppWindow, i: usize, key: &str, v: f64) {
+        const COLORS: [&str; 5] = ["none", "white", "black", "cmyk", "spot"];
+        let Some(f0) = self.num_fields.get(i).cloned() else { return };
+        let w = self.num_sample_w(ui, &f0);
         let Some(f) = self.num_fields.get_mut(i) else { return };
+        let pct = v.clamp(0.0, 100.0);
         match key {
             "x" => f.x = v.max(0.0),
             "y" => f.y = v.max(0.0),
             "size" => f.size = v.clamp(4.0, 72.0),
             "rot" => f.rot = if v >= 0.5 { 90 } else { 0 },
             "color" => f.color = ["black", "white", "cmyk", "spot"][(v as usize).min(3)].into(),
-            "c" => f.cmyk[0] = v.clamp(0.0, 100.0),
-            "m" => f.cmyk[1] = v.clamp(0.0, 100.0),
-            "yy" => f.cmyk[2] = v.clamp(0.0, 100.0),
-            "k" => f.cmyk[3] = v.clamp(0.0, 100.0),
+            "c" => f.cmyk[0] = pct,
+            "m" => f.cmyk[1] = pct,
+            "yy" => f.cmyk[2] = pct,
+            "k" => f.cmyk[3] = pct,
+            "bw" => f.box_w = v.max(2.0),
+            "bh" => f.box_h = v.max(2.0),
+            "fit" => (f.box_w, f.box_h) = (0.0, 0.0),
+            "pad" => f.pad = v.clamp(0.0, 50.0),
+            "radius" => f.radius = v.clamp(0.0, 50.0),
+            "sw" => f.stroke_w = v.clamp(0.1, 20.0),
+            "fill" => f.fill = COLORS[(v as usize).min(4)].into(),
+            "stroke" => f.stroke = COLORS[(v as usize).min(4)].into(),
+            "fc" => f.fill_cmyk[0] = pct,
+            "fm" => f.fill_cmyk[1] = pct,
+            "fy" => f.fill_cmyk[2] = pct,
+            "fk" => f.fill_cmyk[3] = pct,
+            "sc" => f.stroke_cmyk[0] = pct,
+            "sm" => f.stroke_cmyk[1] = pct,
+            "sy" => f.stroke_cmyk[2] = pct,
+            "sk" => f.stroke_cmyk[3] = pct,
+            // the text moves inside the frame; the frame stays where it is
+            "ha" | "va" => {
+                if key == "ha" {
+                    f.halign = (v as i64).clamp(0, 2);
+                } else {
+                    f.valign = (v as i64).clamp(0, 2);
+                }
+                let corner = |g: &imprimo_core::settings::NumberField| {
+                    let (r, t) = (g.frame_rect(w), g.text_matrix(w, 0.0));
+                    (t[0] * r[0] + t[2] * r[1] + t[4], t[1] * r[0] + t[3] * r[1] + t[5])
+                };
+                let (a, b) = (corner(&f0), corner(f));
+                let r2 = |v: f64| (v * 100.0).round() / 100.0;
+                f.x = r2(f.x + to_mm(a.0 - b.0));
+                f.y = r2(f.y - to_mm(a.1 - b.1));
+            }
             _ => return,
         }
         self.show_num_fields(ui);
@@ -3748,7 +3813,21 @@ impl App {
         Some((m[0] * dx + m[2] * dy + m[4], m[1] * dx + m[3] * dy + m[5]))
     }
 
-    /// Numbered tickets: a press on a number starts moving it (true), else false.
+    /// The width of the first number at the field's size (pt) – the frame and the hit area.
+    fn num_sample_w(&self, ui: &AppWindow, f: &imprimo_core::settings::NumberField) -> f64 {
+        let s = self.read_settings(ui);
+        imprimo_core::fonts::text_width(&imprimo_core::render::format_number(&s.num_format, s.num_start), f.size.max(4.0))
+    }
+
+    /// The number's text space (pt, baseline y = 0) → the view (logical px), on piece `i`.
+    fn num_space(&mut self, ui: &AppWindow, i: usize, f: &imprimo_core::settings::NumberField, w: f64) -> Option<Matrix> {
+        let it = self.plan.as_ref()?.sides.get(self.side_idx)?.items.get(i)?.clone();
+        let s2w = self.s2w(ui, 1.0);
+        Some(imprimo_core::geom::chain(&[f.text_matrix(w, it.h), it.matrix, s2w]))
+    }
+
+    /// Numbered tickets: a press on a number (its frame) selects it and starts moving it, a
+    /// press on a handle of the selected number's frame starts resizing it (true); else false.
     fn num_grab(&mut self, ui: &AppWindow, x: f64, y: f64) -> bool {
         let s = self.read_settings(ui);
         let Some(p) = self.plan.clone() else { return false };
@@ -3759,30 +3838,49 @@ impl App {
         if sd.is_back {
             return false;
         }
-        let sample = imprimo_core::render::format_number(&s.num_format, s.num_start);
+        let to_text = |m: &Matrix, x: f64, y: f64| {
+            let det = m[0] * m[3] - m[1] * m[2];
+            let (dx, dy) = (x - m[4], y - m[5]);
+            ((m[3] * dx - m[2] * dy) / det, (-m[1] * dx + m[0] * dy) / det)
+        };
+        // a handle of the selected frame
+        if let Some((i, fi)) = self.num_sel {
+            if let Some(f) = self.num_fields.get(fi).cloned() {
+                let w = self.num_sample_w(ui, &f);
+                if let Some(m) = self.num_space(ui, i, &f, w) {
+                    let r = f.frame_rect(w);
+                    for h in NUM_HANDLES {
+                        let (hu, hv) = (r[0] + h.0 * (r[2] - r[0]), r[1] + h.1 * (r[3] - r[1]));
+                        let (vx, vy) = (m[0] * hu + m[2] * hv + m[4], m[1] * hu + m[3] * hv + m[5]);
+                        if (vx - x).hypot(vy - y) <= 7.0 {
+                            let (pu, pv) = to_text(&m, x, y);
+                            self.num_f0 = f.clone();
+                            self.view.num_drag = Some(NumDrag { item: i, field: fi, off: (0.0, 0.0), start: (f.x, f.y), moved: false, handle: Some((h, (pu - hu, pv - hv))) });
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
         for (i, it) in sd.items.iter().enumerate() {
             if it.no.is_none() {
                 continue;
             }
             let Some((cx, cy)) = self.view_to_card(ui, i, x, y) else { continue };
-            for (fi, f) in self.num_fields.iter().enumerate() {
-                let size = f.size.max(4.0);
-                let w = imprimo_core::fonts::text_width(&sample, size);
+            // the last number on top
+            for (fi, f) in self.num_fields.clone().iter().enumerate().rev() {
+                let w = self.num_sample_w(ui, f);
                 // the press in the number's text space
-                let m = f.text_matrix(w, it.h);
-                let det = m[0] * m[3] - m[1] * m[2];
-                let (dx, dy) = (cx - m[4], cy - m[5]);
-                let (u, v) = ((m[3] * dx - m[2] * dy) / det, (-m[1] * dx + m[0] * dy) / det);
-                let pad = 3.0;
-                if u >= -pad && u <= w + pad && v >= -pad && v <= size * 0.72 + pad {
+                let (u, v) = to_text(&f.text_matrix(w, it.h), cx, cy);
+                let r = f.frame_rect(w);
+                let pad = 2.0;
+                if u >= r[0] - pad && u <= r[2] + pad && v >= r[1] - pad && v <= r[3] + pad {
                     let (ax, ay) = (mm(f.x), it.h - mm(f.y));
-                    self.view.num_drag = Some(NumDrag {
-                        item: i,
-                        field: fi,
-                        off: (cx - ax, cy - ay),
-                        start: (f.x, f.y),
-                        moved: false,
-                    });
+                    self.num_f0 = f.clone();
+                    self.view.num_drag = Some(NumDrag { item: i, field: fi, off: (cx - ax, cy - ay), start: (f.x, f.y), moved: false, handle: None });
+                    self.num_sel = Some((i, fi));
+                    ui.set_num_sel_field(fi as i32);
+                    self.show_num_sel(ui);
                     return true;
                 }
             }
@@ -3790,69 +3888,161 @@ impl App {
         false
     }
 
-    /// Dev (IMPRIMO_DEBUG_WINDOW=num-drag): the first number as if dragged 12 mm right and
-    /// 6 mm down, the pointer still pressed.
+    /// Resizing the frame with a handle: the frame follows the pointer, the opposite side stays.
+    fn num_resize(&mut self, ui: &AppWindow, x: f64, y: f64) -> Option<String> {
+        let d = self.view.num_drag?;
+        let ((su, sv), (ou, ov)) = d.handle?;
+        let f0 = self.num_f0.clone();
+        let w = self.num_sample_w(ui, &f0);
+        let m = self.num_space(ui, d.item, &f0, w)?;
+        let det = m[0] * m[3] - m[1] * m[2];
+        let (dx, dy) = (x - m[4], y - m[5]);
+        let (pu, pv) = ((m[3] * dx - m[2] * dy) / det - ou, (-m[1] * dx + m[0] * dy) / det - ov);
+        let r0 = f0.frame_rect(w);
+        let mut r = r0;
+        let min = mm(2.0);
+        let step = |v: f64| mm((to_mm(v) * 2.0).round() / 2.0).max(min); // sizes in 0.5 mm steps
+        let mut f = f0.clone();
+        if su != 0.5 {
+            if su == 0.0 {
+                r[0] = r[2] - step(r[2] - pu);
+            } else {
+                r[2] = r[0] + step(pu - r[0]);
+            }
+            f.box_w = to_mm(r[2] - r[0]);
+        }
+        if sv != 0.5 {
+            if sv == 0.0 {
+                r[1] = r[3] - step(r[3] - pv);
+            } else {
+                r[3] = r[1] + step(pv - r[1]);
+            }
+            f.box_h = to_mm(r[3] - r[1]);
+        }
+        // the frame where it was dragged to: move the number's point by the difference
+        let r1 = f.frame_rect(w);
+        let (du, dv) = (r[0] - r1[0], r[1] - r1[1]);
+        let it = self.plan.as_ref()?.sides.get(self.side_idx)?.items.get(d.item)?.clone();
+        let t = f0.text_matrix(w, it.h);
+        let (cx, cy) = (t[0] * du + t[2] * dv, t[1] * du + t[3] * dv);
+        let r2 = |v: f64| (v * 100.0).round() / 100.0;
+        f.x = r2(f0.x + to_mm(cx));
+        f.y = r2(f0.y - to_mm(cy));
+        let label = format!("{} × {} mm", num(to_mm(r[2] - r[0])), num(to_mm(r[3] - r[1])));
+        *self.num_fields.get_mut(d.field)? = f;
+        Some(label)
+    }
+
+    /// Dev (IMPRIMO_DEBUG_WINDOW=num-drag): the first number with a frame selected and as if
+    /// dragged 12 mm right and 6 mm down, the pointer still pressed.
     pub fn debug_num_drag(&mut self, ui: &AppWindow) {
         let Some(f) = self.num_fields.first().cloned() else { return };
         let i = self.plan.as_ref().and_then(|p| p.sides.get(self.side_idx)?.items.iter().position(|it| it.no.is_some())).unwrap_or(0);
-        self.view.num_drag = Some(NumDrag { item: i, field: 0, off: (0.0, 0.0), start: (f.x, f.y), moved: true });
+        self.num_sel = Some((i, 0));
+        ui.set_num_sel_field(0);
+        ui.set_tool(1);
+        self.view.num_drag = Some(NumDrag { item: i, field: 0, off: (0.0, 0.0), start: (f.x, f.y), moved: true, handle: None });
         if let Some(f) = self.num_fields.first_mut() {
             f.x += 12.0;
             f.y += 6.0;
+            f.box_w = 40.0;
+            f.box_h = 10.0;
+            f.halign = 1;
+            f.valign = 1;
+            f.color = "white".into();
+            f.fill = "black".into();
+            f.stroke = "cmyk".into();
+            f.stroke_w = 1.0;
+            f.radius = 2.0;
         }
         self.show_num_fields(ui);
-        self.show_num_ghosts(ui, 300.0, 200.0);
+        self.show_num_ghosts(ui, 300.0, 200.0, None);
+        self.show_num_sel(ui);
+    }
+
+    /// A number and its frame drawn over the preview (view px): `w` is the text's width.
+    fn num_ghost(&mut self, ui: &AppWindow, i: usize, f: &imprimo_core::settings::NumberField, text: &str, w: f64) -> Option<crate::NumGhost> {
+        let m = self.num_space(ui, i, f, w)?;
+        let size = f.size.max(4.0);
+        let cap = size * 0.72;
+        let r = f.frame_rect(w);
+        let scale = m[0].hypot(m[1]);
+        // the frame's center on screen; the element is turned around it (y down: clockwise)
+        let (mu, mv) = ((r[0] + r[2]) / 2.0, (r[1] + r[3]) / 2.0);
+        let (cx, cy) = (m[0] * mu + m[2] * mv + m[4], m[1] * mu + m[3] * mv + m[5]);
+        let (fw, fh) = ((r[2] - r[0]) * scale, (r[3] - r[1]) * scale);
+        let none = slint::Color::from_argb_u8(0, 0, 0, 0);
+        Some(crate::NumGhost {
+            x: (cx - fw / 2.0) as f32,
+            y: (cy - fh / 2.0) as f32,
+            w: fw as f32,
+            h: fh as f32,
+            angle: m[1].atan2(m[0]).to_degrees() as f32,
+            tx: ((0.0 - r[0]) * scale) as f32,
+            ty: ((r[3] - cap) * scale) as f32,
+            tw: (w * scale) as f32,
+            th: (cap * scale) as f32,
+            text: ss(text),
+            size: (size * scale) as f32,
+            color: num_rgb(&f.color, &f.cmyk),
+            fill: if f.fill == "none" { none } else { num_rgb(&f.fill, &f.fill_cmyk) },
+            stroke: if f.stroke == "none" { none } else { num_rgb(&f.stroke, &f.stroke_cmyk) },
+            stroke_w: if f.stroke == "none" { 0.0 } else { (f.stroke_w * scale).max(1.0) as f32 },
+            radius: (mm(f.radius) * scale).min(fw.min(fh) / 2.0) as f32,
+        })
     }
 
     /// The number being dragged, on every numbered piece of the side (view px), and its
-    /// position next to the pointer. They stay until the sheet is rendered again.
-    fn show_num_ghosts(&mut self, ui: &AppWindow, px: f64, py: f64) {
+    /// position or size next to the pointer. They stay until the sheet is rendered again.
+    fn show_num_ghosts(&mut self, ui: &AppWindow, px: f64, py: f64, label: Option<String>) {
         let Some(d) = self.view.num_drag.as_ref() else { return };
         let fi = d.field;
         let st = self.read_settings(ui);
-        let (fmt, first) = (st.num_format, st.num_start);
         let Some(f) = self.num_fields.get(fi).cloned() else { return };
         let Some(p) = self.plan.clone() else { return };
         let Some(sd) = p.sides.get(self.side_idx) else { return };
-        let s2w = self.s2w(ui, 1.0);
-        let size = f.size.max(4.0);
-        let color = match f.color.as_str() {
-            "white" => slint::Color::from_rgb_u8(255, 255, 255),
-            "cmyk" => {
-                let k = 1.0 - f.cmyk[3] / 100.0;
-                let ch = |c: f64| ((1.0 - c / 100.0) * k * 255.0).round() as u8;
-                slint::Color::from_rgb_u8(ch(f.cmyk[0]), ch(f.cmyk[1]), ch(f.cmyk[2]))
-            }
-            "spot" => slint::Color::from_rgb_u8(226, 0, 26),
-            _ => slint::Color::from_rgb_u8(0, 0, 0),
-        };
         let mut ghosts = vec![];
-        for it in &sd.items {
+        for (i, it) in sd.items.iter().enumerate() {
             let (Some(k), Some(_)) = (it.no, it.page) else { continue };
-            let text = imprimo_core::render::format_number(&fmt, first + k as i64);
-            let w = imprimo_core::fonts::text_width(&text, size);
-            let m = imprimo_core::geom::chain(&[f.text_matrix(w, it.h), it.matrix, s2w]);
-            // the text box's center, size and turn on screen (y down: the angle turns clockwise)
-            let cap = size * 0.72;
-            let (cx, cy) = (m[0] * w / 2.0 + m[2] * cap / 2.0 + m[4], m[1] * w / 2.0 + m[3] * cap / 2.0 + m[5]);
-            let scale = m[0].hypot(m[1]);
-            let pad = 2.0;
-            let (bw, bh) = (w * scale + 2.0 * pad, cap * scale + 2.0 * pad);
-            ghosts.push(crate::NumGhost {
-                x: (cx - bw / 2.0) as f32,
-                y: (cy - bh / 2.0) as f32,
-                w: bw as f32,
-                h: bh as f32,
-                text: ss(text),
-                size: (size * scale) as f32,
-                angle: m[1].atan2(m[0]).to_degrees() as f32,
-                color: color.into(),
-            });
+            let text = imprimo_core::render::format_number(&st.num_format, st.num_start + k as i64);
+            let w = imprimo_core::fonts::text_width(&text, f.size.max(4.0));
+            if let Some(g) = self.num_ghost(ui, i, &f, &text, w) {
+                ghosts.push(g);
+            }
         }
         ui.set_num_ghosts(model(ghosts));
-        ui.set_num_ghost_label(ss(format!("X {}   Y {} mm", num(f.x), num(f.y))));
+        ui.set_num_ghost_label(ss(label.unwrap_or_else(|| format!("X {}   Y {} mm", num(f.x), num(f.y)))));
         ui.set_num_ghost_lx(px as f32);
         ui.set_num_ghost_ly(py as f32);
+    }
+
+    /// The selected number's frame with its handles (pointer tool).
+    pub fn show_num_sel(&mut self, ui: &AppWindow) {
+        let st = self.read_settings(ui);
+        let ok = self.num_sel.and_then(|(i, fi)| {
+            let p = self.plan.as_ref()?;
+            let sd = p.sides.get(self.side_idx)?;
+            let it = sd.items.get(i)?;
+            if sd.is_back || it.no.is_none() || !imprimo_core::plan::numbered(&st) {
+                return None;
+            }
+            let f = self.num_fields.get(fi)?.clone();
+            let w = self.num_sample_w(ui, &f);
+            self.num_ghost(ui, i, &f, "", w)
+        });
+        match ok {
+            Some(g) => {
+                ui.set_num_sel(g);
+                ui.set_num_sel_on(true);
+            }
+            None => {
+                if self.num_sel.is_some() && self.view.num_drag.is_none() {
+                    self.num_sel = None;
+                    ui.set_num_sel_field(-1);
+                }
+                ui.set_num_sel_on(false);
+            }
+        }
     }
 
     pub fn pointer(&mut self, ui: &AppWindow, kind: i32, x: f64, y: f64, shift: bool) {
@@ -3863,9 +4053,19 @@ impl App {
         if kind == 0 && place >= 0 && self.num_place(ui, place as usize, x, y) {
             return;
         }
-        if let Some(d) = self.view.num_drag.as_ref() {
+        if let Some(d) = self.view.num_drag {
             let (i, fi, (ox, oy), (x0, y0)) = (d.item, d.field, d.off, d.start);
             match kind {
+                1 if d.handle.is_some() => {
+                    if let Some(label) = self.num_resize(ui, x, y) {
+                        if let Some(d) = self.view.num_drag.as_mut() {
+                            d.moved = true;
+                        }
+                        self.show_num_fields(ui);
+                        self.show_num_ghosts(ui, x, y, Some(label));
+                        self.show_num_sel(ui);
+                    }
+                }
                 1 => {
                     if let (Some((cx, cy)), Some(h)) = (self.view_to_card(ui, i, x, y), self.plan.as_ref().and_then(|p| p.sides.get(self.side_idx)?.items.get(i).map(|it| it.h))) {
                         let r = |v: f64| (v * 2.0).round() / 2.0; // 0.5 mm steps
@@ -3883,7 +4083,8 @@ impl App {
                         }
                         // the panel and the overlay follow at once; the sheet renders on release
                         self.show_num_fields(ui);
-                        self.show_num_ghosts(ui, x, y);
+                        self.show_num_ghosts(ui, x, y, None);
+                        self.show_num_sel(ui);
                     }
                 }
                 0 => {}
@@ -3900,6 +4101,10 @@ impl App {
         // the pointer tool moves numbers and never the sheet; the hand only moves the sheet
         if ui.get_tool() == 1 && !ui.get_space_hand() {
             if kind == 0 && !self.num_grab(ui, x, y) {
+                if self.num_sel.take().is_some() {
+                    ui.set_num_sel_field(-1);
+                    self.show_num_sel(ui);
+                }
                 self.select_piece(ui, x, y);
             }
             return;
@@ -4705,5 +4910,22 @@ pub fn relayout_soon(ui: &AppWindow) {
                 g.set_n(g.get_n().wrapping_add(1) % 1000);
             }
         });
+    }
+}
+
+/// The handles of a number's frame: (along the text, across it), 0 = start / bottom.
+const NUM_HANDLES: [(f64, f64); 8] = [(0.0, 0.0), (0.5, 0.0), (1.0, 0.0), (1.0, 0.5), (1.0, 1.0), (0.5, 1.0), (0.0, 1.0), (0.0, 0.5)];
+
+/// A number's color on screen (preview overlay only; the PDF keeps CMYK / the spot color).
+fn num_rgb(c: &str, cmyk: &[f64; 4]) -> slint::Color {
+    match c {
+        "white" => slint::Color::from_rgb_u8(255, 255, 255),
+        "cmyk" => {
+            let k = 1.0 - cmyk[3] / 100.0;
+            let ch = |c: f64| ((1.0 - c / 100.0) * k * 255.0).round() as u8;
+            slint::Color::from_rgb_u8(ch(cmyk[0]), ch(cmyk[1]), ch(cmyk[2]))
+        }
+        "spot" => slint::Color::from_rgb_u8(226, 0, 26),
+        _ => slint::Color::from_rgb_u8(0, 0, 0),
     }
 }

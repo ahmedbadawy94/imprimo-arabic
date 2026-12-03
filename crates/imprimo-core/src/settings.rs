@@ -96,6 +96,19 @@ pub struct NumberField {
     pub cmyk: [f64; 4], // 0–100 for "cmyk"
     pub halign: i64,   // the point is the number's 0 start | 1 middle | 2 end
     pub valign: i64,   // … 0 top | 1 middle | 2 bottom
+    /// The frame around the number: its size (mm, 0 = around the text), the text's distance
+    /// from it (mm), fill and outline (none | white | black | cmyk | spot), outline width (pt)
+    /// and rounded corners (mm). Without fill and outline it is invisible and only places the
+    /// number, as before.
+    pub box_w: f64,
+    pub box_h: f64,
+    pub pad: f64,
+    pub fill: String,
+    pub fill_cmyk: [f64; 4],
+    pub stroke: String,
+    pub stroke_cmyk: [f64; 4],
+    pub stroke_w: f64,
+    pub radius: f64,
 }
 
 impl NumberField {
@@ -113,11 +126,66 @@ impl NumberField {
             [1.0, 0.0, 0.0, 1.0, ax - u, ay - v]
         }
     }
+
+    /// The frame in the number's text space (pt; baseline y = 0, text `width` long): around
+    /// the text with `pad`, or the fixed size placed so that the text keeps its point – a
+    /// number aligned to the start keeps `pad` from the frame's start, one in the middle stays
+    /// in the middle, and so on.
+    pub fn frame_rect(&self, width: f64) -> [f64; 4] {
+        let size = self.size.max(4.0);
+        let cap = size * 0.72;
+        let pad = self.pad.max(0.0) * 72.0 / 25.4;
+        let (mut u0, mut v0, mut u1, mut v1) = (-pad, -pad, width + pad, cap + pad);
+        if self.box_w > 0.0 {
+            let bw = self.box_w * 72.0 / 25.4;
+            match self.halign.clamp(0, 2) {
+                0 => u1 = u0 + bw,
+                2 => u0 = u1 - bw,
+                _ => (u0, u1) = (width / 2.0 - bw / 2.0, width / 2.0 + bw / 2.0),
+            }
+        }
+        if self.box_h > 0.0 {
+            let bh = self.box_h * 72.0 / 25.4;
+            match self.valign.clamp(0, 2) {
+                0 => v0 = v1 - bh,
+                2 => v1 = v0 + bh,
+                _ => (v0, v1) = (cap / 2.0 - bh / 2.0, cap / 2.0 + bh / 2.0),
+            }
+        }
+        [u0, v0, u1, v1]
+    }
+
+    /// A frame that prints (fill or outline).
+    pub fn has_frame(&self) -> bool {
+        self.fill != "none" || self.stroke != "none"
+    }
+
+    pub fn uses_spot(&self) -> bool {
+        self.color == "spot" || self.fill == "spot" || self.stroke == "spot"
+    }
 }
 
 impl Default for NumberField {
     fn default() -> Self {
-        NumberField { x: 5.0, y: 5.0, size: 10.0, rot: 0, color: "black".into(), cmyk: [0.0, 100.0, 100.0, 10.0], halign: 0, valign: 0 }
+        NumberField {
+            x: 5.0,
+            y: 5.0,
+            size: 10.0,
+            rot: 0,
+            color: "black".into(),
+            cmyk: [0.0, 100.0, 100.0, 10.0],
+            halign: 0,
+            valign: 0,
+            box_w: 0.0,
+            box_h: 0.0,
+            pad: 1.0,
+            fill: "none".into(),
+            fill_cmyk: [0.0, 0.0, 0.0, 10.0],
+            stroke: "none".into(),
+            stroke_cmyk: [0.0, 100.0, 100.0, 10.0],
+            stroke_w: 0.5,
+            radius: 0.0,
+        }
     }
 }
 
@@ -227,6 +295,8 @@ impl Settings {
                     .map_err(|_| format!("{field}: expected a number, got {value}"))?;
                 serde_json::Value::from(f)
             }
+            // lists (num_fields) as JSON
+            serde_json::Value::Array(_) => serde_json::from_str(value).map_err(|e| format!("{field}: expected a JSON list ({e})"))?,
             _ => serde_json::Value::String(value.to_string()),
         };
         obj.insert(field.to_string(), new);
@@ -239,5 +309,40 @@ impl Settings {
             Ok(serde_json::Value::Object(m)) => m.keys().cloned().collect(),
             _ => vec![],
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frame_around_text_and_fixed() {
+        let mut f = NumberField { size: 10.0, pad: 1.0, ..Default::default() };
+        let pad = 72.0 / 25.4;
+        let r = f.frame_rect(50.0);
+        assert!((r[0] + pad).abs() < 1e-9 && (r[2] - 50.0 - pad).abs() < 1e-9);
+        assert!((r[1] + pad).abs() < 1e-9 && (r[3] - 7.2 - pad).abs() < 1e-9);
+        // a fixed frame keeps the side the number is aligned to
+        f.box_w = 40.0;
+        f.box_h = 10.0;
+        let r = f.frame_rect(50.0);
+        assert!((r[0] + pad).abs() < 1e-9 && ((r[2] - r[0]) - 40.0 * 72.0 / 25.4).abs() < 1e-9);
+        assert!((r[3] - 7.2 - pad).abs() < 1e-9 && ((r[3] - r[1]) - 10.0 * 72.0 / 25.4).abs() < 1e-9);
+        // centered: the frame's middle is the text's middle
+        f.halign = 1;
+        f.valign = 1;
+        let r = f.frame_rect(50.0);
+        assert!(((r[0] + r[2]) / 2.0 - 25.0).abs() < 1e-9 && ((r[1] + r[3]) / 2.0 - 3.6).abs() < 1e-9);
+        assert!(!f.has_frame());
+        f.stroke = "spot".into();
+        assert!(f.has_frame() && f.uses_spot());
+    }
+
+    #[test]
+    fn old_number_fields_load_without_a_frame() {
+        let f: NumberField = serde_json::from_str(r#"{"x": 3, "y": 4, "size": 12, "color": "white"}"#).unwrap();
+        assert_eq!((f.fill.as_str(), f.stroke.as_str(), f.box_w, f.box_h), ("none", "none", 0.0, 0.0));
+        assert!(!f.has_frame());
     }
 }

@@ -1016,10 +1016,8 @@ fn draw_number_boxes(pix: &mut Pixmap, frame: &Frame, side: usize, s2w: &Matrix)
         for f in &fields {
             let size = f.size.max(4.0);
             let w = imprimo_core::fonts::text_width(&txt, size);
-            let pad = 1.5;
-            let cap = size * 0.72;
-            // the box in the number's text space (baseline y = 0), then to the device
-            let r = [-pad, -pad, w + pad, cap + pad];
+            // the frame in the number's text space (baseline y = 0), then to the device
+            let r = f.frame_rect(w);
             let m = compose(&compose(&f.text_matrix(w, it.h), &it.matrix), s2w);
             let p = |x: f64, y: f64| ((m[0] * x + m[2] * y + m[4]) as f32, (m[1] * x + m[3] * y + m[5]) as f32);
             let mut pb = PathBuilder::new();

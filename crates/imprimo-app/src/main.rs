@@ -1153,7 +1153,10 @@ fn main() -> Result<(), slint::PlatformError> {
                     g.set_fraction(0.58);
                     g.set_open(true);
                 }
-                "num-drag" => { with_app(|a| a.debug_num_drag(&ui)); }
+                "num-drag" => {
+                    ui.set_tab(1);
+                    with_app(|a| a.debug_num_drag(&ui));
+                }
                 // the "Saved" card with sample values
                 "export-done" => {
                     let g = ui.global::<ExportDlg>();

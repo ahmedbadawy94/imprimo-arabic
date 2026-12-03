@@ -1,0 +1,15 @@
+<!-- Imprimo (GPL-3.0-or-later), drawn like Lucide icons: text placed in a number's frame -->
+<svg
+  xmlns="http://www.w3.org/2000/svg"
+  width="24"
+  height="24"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="currentColor"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <rect width="20" height="18" x="2" y="3" rx="2" stroke-width="1.5" />
+  <path d="M7 13h10M9 16.5h6" />
+</svg>

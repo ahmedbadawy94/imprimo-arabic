@@ -734,6 +734,7 @@ export component AppWindow inherits Window {
     in property <[NumFieldUi]> num-fields;
     in-out property <int> num-place-index: -1;
     in-out property <int> tool: 0;          // 0 hand, 1 pointer
+    callback numbering-on();                // the user switched numbering on
     in-out property <bool> sep-mode;        // separations preview (MuPDF)
     in property <[SepRow]> sep-rows;
     in property <bool> sep-any-single;
@@ -3034,7 +3035,16 @@ export component AppWindow inherits Window {
                         CheckBox {
                             text: T.t("num_on");
                             checked <=> root.form.numbering;
-                            toggled => { root.changed(); }
+                            toggled => {
+                                // numbers on: the pointer tool, to move the number at once
+                                if root.form.numbering && root.tool == 0 {
+                                    root.tool = 1;
+                                }
+                                root.changed();
+                                if root.form.numbering {
+                                    root.numbering-on();
+                                }
+                            }
                         }
                         if root.form.numbering: VerticalLayout {
                             spacing: 6px;

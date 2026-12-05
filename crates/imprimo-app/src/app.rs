@@ -118,6 +118,8 @@ pub struct App {
     /// how to open the job again once its missing PDF was found (see `load_project`)
     pub src_retry: Option<Box<dyn FnOnce(&mut App, &AppWindow)>>,
     pub found_src: Option<String>,
+    /// numbering was just switched on: select the first number when the sheet renders
+    num_sel_first: bool,
     pub ui: slint::Weak<AppWindow>,
     pub store: Store,
     pub path: Option<String>,
@@ -218,6 +220,7 @@ impl App {
         let app = Rc::new(RefCell::new(App {
             src_retry: None,
             found_src: None,
+            num_sel_first: false,
             ui: ui.as_weak(),
             store,
             path: None,
@@ -2200,6 +2203,12 @@ impl App {
         if self.preview.is_none() {
             return;
         }
+        if std::mem::take(&mut self.num_sel_first) {
+            if let Some(i) = self.plan.as_ref().and_then(|p| p.sides.get(self.side_idx)?.items.iter().position(|it| it.no.is_some())) {
+                self.num_sel = Some((i, 0));
+                ui.set_num_sel_field(0);
+            }
+        }
         // the selected number's frame follows zooming and moving the sheet
         self.show_num_sel(ui);
         self.token += 1;
@@ -3976,6 +3985,13 @@ impl App {
         let label = format!("{} × {} mm", num(to_mm(r[2] - r[0])), num(to_mm(r[3] - r[1])));
         *self.num_fields.get_mut(d.field)? = f;
         Some(label)
+    }
+
+    /// Numbering switched on: the first number on the sheet is selected (its frame with
+    /// handles shows when the pointer tool is on).
+    /// (The sheet is planned again a moment later: the selection is made when it renders.)
+    pub fn numbering_on(&mut self, _ui: &AppWindow) {
+        self.num_sel_first = true;
     }
 
     /// Dev (IMPRIMO_DEBUG_WINDOW=num-drag): the first number with a frame selected and as if

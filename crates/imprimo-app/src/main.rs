@@ -413,6 +413,7 @@ fn main() -> Result<(), slint::PlatformError> {
     }
 
     on!(on_changed, |ui, a| a.changed(&ui));
+    on!(on_numbering_on, |ui, a| a.numbering_on(&ui));
     on!(on_sheet_changed, |ui, a| a.sheet_changed(&ui));
     on!(on_open_file, |ui, a| {
         if let Some(p) = dialogs::open_pdf(&t("open_title"), &a.last_dir.clone()) {
@@ -1175,6 +1176,17 @@ fn main() -> Result<(), slint::PlatformError> {
                 }
                 "note-list" => {
                     dialogs::warn(&i18n::tf("proj_skipped", &[("names", &"06_vstupenky_cut_and_stack.pdf\nlak.pdf")]));
+                }
+                "num-on" => {
+                    ui.set_tab(1);
+                    let mut f = ui.get_form();
+                    f.numbering = true;
+                    ui.set_form(f);
+                    ui.set_tool(1);
+                    with_app(|a| {
+                        a.changed(&ui);
+                        a.numbering_on(&ui);
+                    });
                 }
                 "num-drag" => {
                     ui.set_tab(1);

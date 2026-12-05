@@ -386,7 +386,10 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     }
     #[cfg(target_os = "macos")]
-    macos_open::install();
+    {
+        macos_open::install();
+        ui.set_native_turn_cursor(true);
+    }
 
     install_tr!(ui);
 
@@ -1186,6 +1189,27 @@ fn main() -> Result<(), slint::PlatformError> {
                     with_app(|a| {
                         a.changed(&ui);
                         a.numbering_on(&ui);
+                    });
+                }
+                // the first number turned by 30° with a frame, selected (pointer tool)
+                "num-turn" => {
+                    ui.set_tab(1);
+                    let mut f = ui.get_form();
+                    f.numbering = true;
+                    ui.set_form(f);
+                    ui.set_tool(1);
+                    with_app(|a| a.debug_num_turn(&ui));
+                }
+                "num-save" => {
+                    let mut f = ui.get_form();
+                    f.numbering = true;
+                    ui.set_form(f);
+                    with_app(|a| a.changed(&ui));
+                    let w = ui.as_weak();
+                    slint::Timer::single_shot(std::time::Duration::from_millis(600), move || {
+                        if let Some(ui) = w.upgrade() {
+                            with_app(|a| a.save(&ui));
+                        }
                     });
                 }
                 "num-drag" => {

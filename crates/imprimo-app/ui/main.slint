@@ -166,7 +166,7 @@ export struct NumFieldUi {
     x: float,
     y: float,
     size: float,
-    rot: int,
+    rot: float, // degrees counter-clockwise
     color: int, // black, white, cmyk, spot
     c: float,
     m: float,
@@ -788,6 +788,8 @@ export component AppWindow inherits Window {
     callback zoom-fit();
     callback zoom-actual();
     callback view-resized();
+    in-out property <int> num-cursor;     // over a number: 1 ↔, 2 ↕, 3 ⤡, 4 ⤢ (a handle), 5 move, 6–13 turn (corner 0°, 45° … clockwise from east)
+    in property <bool> native-turn-cursor;   // macOS: the app sets the turn pointer itself (sharp on Retina)
     callback view-pointer(int, length, length, bool);   // 0 down, 1 move, 2 up; Shift
     in property <[NumGhost]> num-ghosts;
     in property <NumGhost> num-sel;
@@ -1901,7 +1903,9 @@ export component AppWindow inherits Window {
                             transform-rotation: root.num-sel.angle;
                             border-width: 1.5px;
                             border-color: Theme.accent;
+                            // a small frame (under 30 px, see SMALL_FRAME) has no middle handles
                             for hp in [{ x: 0, y: 0 }, { x: 0.5, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 0.5 }, { x: 1, y: 1 }, { x: 0.5, y: 1 }, { x: 0, y: 1 }, { x: 0, y: 0.5 }]: Rectangle {
+                                visible: (hp.x != 0.5 || parent.width >= 30px) && (hp.y != 0.5 || parent.height >= 30px);
                                 x: parent.width * hp.x - 4px;
                                 y: parent.height * hp.y - 4px;
                                 width: 8px;
@@ -1974,7 +1978,11 @@ export component AppWindow inherits Window {
                         if !root.overview-mode: TouchArea {
                             mouse-cursor: root.num-place-index >= 0 ? crosshair
                                 : root.space-hand ? (self.pressed ? grabbing : grab)
-                                : root.tool == 1 ? (self.pressed ? move : default)
+                                : root.tool == 1 ? (root.num-cursor == 1 ? ew-resize : root.num-cursor == 2 ? ns-resize
+                                    : root.num-cursor == 3 ? nwse-resize : root.num-cursor == 4 ? nesw-resize
+                                    : root.num-cursor >= 6 ? (root.native-turn-cursor ? default
+                                        : MouseCursor.custom([@image-url("icons/cursor-rotate-0.svg"), @image-url("icons/cursor-rotate-1.svg"), @image-url("icons/cursor-rotate-2.svg"), @image-url("icons/cursor-rotate-3.svg"), @image-url("icons/cursor-rotate-4.svg"), @image-url("icons/cursor-rotate-5.svg"), @image-url("icons/cursor-rotate-6.svg"), @image-url("icons/cursor-rotate-7.svg")][root.num-cursor - 6], 12, 12))
+                                    : root.num-cursor == 5 || self.pressed ? move : default)
                                 : root.tool == 2 ? crosshair
                                 : root.tool == 3 ? default
                                 : self.pressed ? grabbing : grab;
@@ -3128,10 +3136,25 @@ export component AppWindow inherits Window {
                                             suffix: " pt";
                                             edited(v) => { root.num-field-edit(i, "size", v); }
                                         }
-                                        ComboBox {
-                                            model: ["0°", "90°"];
-                                            current-index: f.rot;
-                                            selected => { root.num-field-edit(i, "rot", self.current-index); }
+                                        // any angle (counter-clockwise, like drawing programs); on the
+                                        // sheet: drag just past a corner of the frame, Shift = 15° steps
+                                        NumField {
+                                            value: f.rot;
+                                            minimum: -180;
+                                            maximum: 180;
+                                            step: 15;
+                                            suffix: "°";
+                                            edited(v) => { root.num-field-edit(i, "rot", v); }
+                                        }
+                                        IconButton {
+                                            icon: @image-url("icons/rotate-ccw.svg");
+                                            tip: T.t("num_rot_ccw");
+                                            clicked => { root.num-field-edit(i, "rot90", 90); }
+                                        }
+                                        IconButton {
+                                            icon: @image-url("icons/rotate-cw.svg");
+                                            tip: T.t("num_rot_cw");
+                                            clicked => { root.num-field-edit(i, "rot90", -90); }
                                         }
                                     }
                                     // align to the piece, like Align in a drawing program

@@ -2026,6 +2026,7 @@ export global SaveDlg {
     in-out property <string> sheets;
     in-out property <string> standard;
     in-out property <string> run;
+    in-out property <string> numbering;   // numbers on the pieces, "" when off
     in-out property <string> folder;
     in-out property <string> ink;
     in-out property <bool> ink-warn;
@@ -2072,6 +2073,19 @@ export component SavePanel inherits Modal {
             label: T.t("sum_run");
             label-width: 110px;
             Text { text: SaveDlg.run; color: Theme.text; wrap: word-wrap; vertical-alignment: center; }
+        }
+        if SaveDlg.numbering != "": Row {
+            label: T.t("num_group");
+            label-width: 110px;
+            HorizontalLayout {
+                spacing: 6px;
+                VerticalLayout {
+                    alignment: start;
+                    padding-top: 1px;
+                    Icon { source: @image-url("icons/hash.svg"); tint: Theme.accent; width: 14px; height: 14px; }
+                }
+                Text { text: SaveDlg.numbering; color: Theme.text; wrap: word-wrap; horizontal-stretch: 1; min-width: 0px; }
+            }
         }
         Row {
             label: T.t("sum_standard");

@@ -91,7 +91,7 @@ pub struct NumberField {
     pub x: f64,
     pub y: f64,
     pub size: f64,
-    pub rot: i64,      // 0 | 90
+    pub rot: f64,      // degrees counter-clockwise (−180 … 180; older files: 0 | 90)
     pub color: String, // black | white | cmyk | spot
     pub cmyk: [f64; 4], // 0–100 for "cmyk"
     pub halign: i64,   // the point is the number's 0 start | 1 middle | 2 end
@@ -119,11 +119,20 @@ impl NumberField {
         let cap = size * 0.72;
         let (ax, ay) = (self.x * 72.0 / 25.4, piece_h - self.y * 72.0 / 25.4);
         let (u, v) = (width * self.halign.clamp(0, 2) as f64 / 2.0, cap * (1.0 - self.valign.clamp(0, 2) as f64 / 2.0));
-        if self.rot == 90 {
-            // reads bottom to top: text u → card +y, text v → card −x
-            [0.0, 1.0, -1.0, 0.0, ax + v, ay - u]
-        } else {
-            [1.0, 0.0, 0.0, 1.0, ax - u, ay - v]
+        // turned counter-clockwise around the alignment point (90° reads bottom to top)
+        let (c, s) = self.cos_sin();
+        [c, s, -s, c, ax - (c * u - s * v), ay - (s * u + c * v)]
+    }
+
+    /// Cosine and sine of the turn, exact for multiples of 90°.
+    pub fn cos_sin(&self) -> (f64, f64) {
+        let r = self.rot.rem_euclid(360.0);
+        match r {
+            0.0 => (1.0, 0.0),
+            90.0 => (0.0, 1.0),
+            180.0 => (-1.0, 0.0),
+            270.0 => (0.0, -1.0),
+            _ => (r.to_radians().cos(), r.to_radians().sin()),
         }
     }
 
@@ -171,7 +180,7 @@ impl Default for NumberField {
             x: 5.0,
             y: 5.0,
             size: 10.0,
-            rot: 0,
+            rot: 0.0,
             color: "black".into(),
             cmyk: [0.0, 100.0, 100.0, 10.0],
             halign: 0,
@@ -195,7 +204,7 @@ impl Settings {
         if !self.num_fields.is_empty() {
             return self.num_fields.clone();
         }
-        let one = |x: f64, y: f64| NumberField { x, y, size: self.num_size, rot: self.num_rot, color: self.num_color.clone(), ..Default::default() };
+        let one = |x: f64, y: f64| NumberField { x, y, size: self.num_size, rot: self.num_rot as f64, color: self.num_color.clone(), ..Default::default() };
         let mut v = vec![one(self.num_x, self.num_y)];
         if self.num2 {
             v.push(one(self.num2_x, self.num2_y));
@@ -315,6 +324,27 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn text_matrix_any_angle() {
+        let mut f = NumberField { x: 10.0, y: 20.0, size: 10.0, halign: 1, valign: 1, ..Default::default() };
+        let (ax, ay) = (10.0 * 72.0 / 25.4, 200.0 - 20.0 * 72.0 / 25.4);
+        let (u, v) = (25.0, 10.0 * 0.72 / 2.0);
+        let near = |a: [f64; 6], b: [f64; 6]| a.iter().zip(b).all(|(p, q)| (p - q).abs() < 1e-9);
+        assert!(near(f.text_matrix(50.0, 200.0), [1.0, 0.0, 0.0, 1.0, ax - u, ay - v]));
+        f.rot = 90.0; // as before: reads bottom to top
+        assert!(near(f.text_matrix(50.0, 200.0), [0.0, 1.0, -1.0, 0.0, ax + v, ay - u]));
+        // any angle keeps the alignment point where it is
+        for r in [30.0, -45.0, 137.5, 180.0] {
+            f.rot = r;
+            let m = f.text_matrix(50.0, 200.0);
+            let (px, py) = (m[0] * u + m[2] * v + m[4], m[1] * u + m[3] * v + m[5]);
+            assert!((px - ax).abs() < 1e-9 && (py - ay).abs() < 1e-9);
+        }
+        // older files store the turn as a whole number
+        let g: NumberField = serde_json::from_str(r#"{"rot": 90}"#).unwrap();
+        assert_eq!(g.rot, 90.0);
+    }
 
     #[test]
     fn frame_around_text_and_fixed() {

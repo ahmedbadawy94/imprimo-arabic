@@ -112,6 +112,10 @@ struct NumDrag {
     /// Resizing the frame: the handle (0, ½, 1 along the text and across it) and the
     /// pointer − handle in the number's text space at the press (pt)
     handle: Option<((f64, f64), (f64, f64))>,
+    /// Turning it (dragged just past a frame corner): the frame's center (view px), the
+    /// pointer's angle around it at the press (degrees, counter-clockwise on screen) and
+    /// ±1 – how a turn on screen maps to the number's turn (mirrored views)
+    turn: Option<(f64, f64, f64, f64)>,
 }
 
 pub struct App {
@@ -1870,6 +1874,10 @@ impl App {
             prof.encrypted,
             s.text_to_curves,
         ));
+        // numbers are easy to overlook (they come over from the last job's settings)
+        if let Some(line) = self.numbering_line(s, "pf_numbering") {
+            items.push((Level::Info, line, BTreeSet::new()));
+        }
         if s.color_bar {
             if let Some(p) = &self.plan {
                 let bleed = mm(s.bleed.max(0.0));
@@ -1879,6 +1887,17 @@ impl App {
             }
         }
         Some((ex, items))
+    }
+
+    /// The numbers on the pieces in words (`key`: a summary or a check line), None when the
+    /// sheet is not numbered.
+    fn numbering_line(&self, s: &Settings, key: &str) -> Option<String> {
+        if !imprimo_core::plan::numbered(s) {
+            return None;
+        }
+        let a = imprimo_core::render::format_number(&s.num_format, s.num_start);
+        let b = imprimo_core::render::format_number(&s.num_format, s.num_start + s.num_count - 1);
+        Some(tf(key, &[("a", &a), ("b", &b), ("n", &s.num_count), ("f", &self.num_fields.len().max(1))]))
     }
 
     fn update_preflight(&self, ui: &AppWindow, s: &Settings) {
@@ -2085,6 +2104,12 @@ impl App {
     /// Mouse over the sheet: separations read the ink, otherwise the piece under the
     /// cursor is outlined with its page, size and position on the sheet.
     pub fn view_hover(&mut self, ui: &AppWindow, x: f64, y: f64) {
+        // the pointer tool: resize arrows over the selected number's handles, move over a number
+        if ui.get_tool() == 1 && !ui.get_space_hand() && x >= 0.0 {
+            self.hover(ui, x, y);
+        } else {
+            set_num_cursor(ui, 0);
+        }
         if self.sep_plates.is_none() || !ui.get_sep_mode() {
             let hit = if x < 0.0 { None } else { self.piece_at(ui, x, y) };
             let dpr = ui.window().scale_factor() as f64;
@@ -3650,7 +3675,7 @@ impl App {
         s.num_format = "Nº {00000}".into();
         s.num_fields = vec![
             NumberField { x: 60.0, y: 36.0, size: 11.0, ..Default::default() },
-            NumberField { x: 120.0, y: 25.0, size: 12.0, rot: 90, color: "white".into(), halign: 1, valign: 1, ..Default::default() },
+            NumberField { x: 120.0, y: 25.0, size: 12.0, rot: 90.0, color: "white".into(), halign: 1, valign: 1, ..Default::default() },
         ];
         let key = self.sheet_key(ui);
         self.apply_settings(ui, &s, Some(&key));
@@ -3669,7 +3694,7 @@ impl App {
                     x: f.x as f32,
                     y: f.y as f32,
                     size: f.size as f32,
-                    rot: if f.rot == 90 { 1 } else { 0 },
+                    rot: f.rot as f32,
                     color: ["black", "white", "cmyk", "spot"].iter().position(|c| *c == f.color).unwrap_or(0) as i32,
                     c: f.cmyk[0] as f32,
                     m: f.cmyk[1] as f32,
@@ -3709,7 +3734,8 @@ impl App {
             "x" => f.x = v.max(0.0),
             "y" => f.y = v.max(0.0),
             "size" => f.size = v.clamp(4.0, 72.0),
-            "rot" => f.rot = if v >= 0.5 { 90 } else { 0 },
+            "rot" => *f = turned(&f0, v, w),
+            "rot90" => *f = turned(&f0, f0.rot + v, w),
             "color" => f.color = ["black", "white", "cmyk", "spot"][(v as usize).min(3)].into(),
             "c" => f.cmyk[0] = pct,
             "m" => f.cmyk[1] = pct,
@@ -3883,14 +3909,67 @@ impl App {
     /// Numbered tickets: a press on a number (its frame) selects it and starts moving it, a
     /// press on a handle of the selected number's frame starts resizing it (true); else false.
     fn num_grab(&mut self, ui: &AppWindow, x: f64, y: f64) -> bool {
-        let s = self.read_settings(ui);
-        let Some(p) = self.plan.clone() else { return false };
-        if !imprimo_core::plan::numbered(&s) {
-            return false;
+        match self.num_hit(ui, x, y) {
+            Some(NumHit::Handle { item, field, h, off, .. }) => {
+                let f = self.num_fields[field].clone();
+                self.view.num_drag = Some(NumDrag { item, field, off: (0.0, 0.0), start: (f.x, f.y), moved: false, handle: Some((h, off)), turn: None });
+                self.num_f0 = f;
+                true
+            }
+            Some(NumHit::Turn { item, field, dir }) => {
+                let f = self.num_fields[field].clone();
+                let w = self.num_sample_w(ui, &f);
+                let Some(m) = self.num_space(ui, item, &f, w) else { return false };
+                let r = f.frame_rect(w);
+                let (mu, mv) = ((r[0] + r[2]) / 2.0, (r[1] + r[3]) / 2.0);
+                let (cx, cy) = (m[0] * mu + m[2] * mv + m[4], m[1] * mu + m[3] * mv + m[5]);
+                // the view's y points down: a plain (unmirrored) number has a negative determinant
+                let sign = if m[0] * m[3] - m[1] * m[2] < 0.0 { 1.0 } else { -1.0 };
+                let a0 = (cy - y).atan2(x - cx).to_degrees();
+                self.view.num_drag = Some(NumDrag { item, field, off: (0.0, 0.0), start: (f.x, f.y), moved: false, handle: None, turn: Some((cx, cy, a0, sign)) });
+                self.num_f0 = f;
+                set_num_cursor(ui, 6 + dir);
+                true
+            }
+            Some(NumHit::Frame { item, field, off }) => {
+                let f = self.num_fields[field].clone();
+                self.view.num_drag = Some(NumDrag { item, field, off, start: (f.x, f.y), moved: false, handle: None, turn: None });
+                self.num_f0 = f;
+                self.num_sel = Some((item, field));
+                ui.set_num_sel_field(field as i32);
+                self.show_num_sel(ui);
+                true
+            }
+            None => false,
         }
-        let Some(sd) = p.sides.get(self.side_idx) else { return false };
+    }
+
+    /// The pointer over the sheet (no button pressed, pointer tool): a resize arrow over a
+    /// handle of the selected frame, the move cursor over a number.
+    fn hover(&mut self, ui: &AppWindow, x: f64, y: f64) {
+        if self.view.num_drag.is_some() {
+            return; // the pointer keeps its shape while dragging
+        }
+        let c = match self.num_hit(ui, x, y) {
+            Some(NumHit::Handle { cursor, .. }) => cursor,
+            Some(NumHit::Turn { dir, .. }) => 6 + dir,
+            Some(NumHit::Frame { .. }) => 5,
+            None => 0,
+        };
+        set_num_cursor(ui, c);
+    }
+
+    /// What is under the pointer (view px): a handle of the selected number's frame, or a
+    /// number's frame (the last field on top).
+    fn num_hit(&mut self, ui: &AppWindow, x: f64, y: f64) -> Option<NumHit> {
+        let s = self.read_settings(ui);
+        let p = self.plan.clone()?;
+        if !imprimo_core::plan::numbered(&s) {
+            return None;
+        }
+        let sd = p.sides.get(self.side_idx)?;
         if sd.is_back {
-            return false;
+            return None;
         }
         let to_text = |m: &Matrix, x: f64, y: f64| {
             let det = m[0] * m[3] - m[1] * m[2];
@@ -3903,14 +3982,40 @@ impl App {
                 let w = self.num_sample_w(ui, &f);
                 if let Some(m) = self.num_space(ui, i, &f, w) {
                     let r = f.frame_rect(w);
+                    // the frame's sides on screen: a small frame shows only its corners, and a
+                    // click inside it moves the number (the handles would cover it all)
+                    let (wpx, hpx) = (m[0].hypot(m[1]) * (r[2] - r[0]), m[2].hypot(m[3]) * (r[3] - r[1]));
+                    let (pu, pv) = to_text(&m, x, y);
+                    let inside = pu >= r[0] && pu <= r[2] && pv >= r[1] && pv <= r[3];
+                    let small = wpx < SMALL_FRAME || hpx < SMALL_FRAME;
+                    let view = |u: f64, v: f64| (m[0] * u + m[2] * v + m[4], m[1] * u + m[3] * v + m[5]);
+                    let (cx, cy) = view((r[0] + r[2]) / 2.0, (r[1] + r[3]) / 2.0);
                     for h in NUM_HANDLES {
+                        if (small && inside) || (h.0 == 0.5 && wpx < SMALL_FRAME) || (h.1 == 0.5 && hpx < SMALL_FRAME) {
+                            continue;
+                        }
                         let (hu, hv) = (r[0] + h.0 * (r[2] - r[0]), r[1] + h.1 * (r[3] - r[1]));
-                        let (vx, vy) = (m[0] * hu + m[2] * hv + m[4], m[1] * hu + m[3] * hv + m[5]);
+                        let (vx, vy) = view(hu, hv);
                         if (vx - x).hypot(vy - y) <= 7.0 {
-                            let (pu, pv) = to_text(&m, x, y);
-                            self.num_f0 = f.clone();
-                            self.view.num_drag = Some(NumDrag { item: i, field: fi, off: (0.0, 0.0), start: (f.x, f.y), moved: false, handle: Some((h, (pu - hu, pv - hv))) });
-                            return true;
+                            // the arrow points from the frame's center to the handle (rotated
+                            // pieces and numbers too), in steps of 45°
+                            let a = (vy - cy).atan2(vx - cx).to_degrees().rem_euclid(180.0);
+                            let cursor = match a {
+                                a if !(22.5..157.5).contains(&a) => 1,
+                                a if a < 67.5 => 3,
+                                a if a < 112.5 => 2,
+                                _ => 4,
+                            };
+                            return Some(NumHit::Handle { item: i, field: fi, h, off: (pu - hu, pv - hv), cursor });
+                        }
+                    }
+                    // just past a corner, outside the frame: turning
+                    if !inside {
+                        for (hu, hv) in [(r[0], r[1]), (r[2], r[1]), (r[2], r[3]), (r[0], r[3])] {
+                            let (vx, vy) = view(hu, hv);
+                            if (vx - x).hypot(vy - y) <= TURN_ZONE {
+                                return Some(NumHit::Turn { item: i, field: fi, dir: turn_dir(vx - cx, vy - cy) });
+                            }
                         }
                     }
                 }
@@ -3924,22 +4029,17 @@ impl App {
             // the last number on top
             for (fi, f) in self.num_fields.clone().iter().enumerate().rev() {
                 let w = self.num_sample_w(ui, f);
-                // the press in the number's text space
+                // the pointer in the number's text space
                 let (u, v) = to_text(&f.text_matrix(w, it.h), cx, cy);
                 let r = f.frame_rect(w);
                 let pad = 2.0;
                 if u >= r[0] - pad && u <= r[2] + pad && v >= r[1] - pad && v <= r[3] + pad {
                     let (ax, ay) = (mm(f.x), it.h - mm(f.y));
-                    self.num_f0 = f.clone();
-                    self.view.num_drag = Some(NumDrag { item: i, field: fi, off: (cx - ax, cy - ay), start: (f.x, f.y), moved: false, handle: None });
-                    self.num_sel = Some((i, fi));
-                    ui.set_num_sel_field(fi as i32);
-                    self.show_num_sel(ui);
-                    return true;
+                    return Some(NumHit::Frame { item: i, field: fi, off: (cx - ax, cy - ay) });
                 }
             }
         }
-        false
+        None
     }
 
     /// Resizing the frame with a handle: the frame follows the pointer, the opposite side stays.
@@ -3994,6 +4094,21 @@ impl App {
         self.num_sel_first = true;
     }
 
+    /// Dev (IMPRIMO_DEBUG_WINDOW=num-turn): the first number in a frame, turned by 30°.
+    pub fn debug_num_turn(&mut self, ui: &AppWindow) {
+        if let Some(mut f) = self.num_fields.first().cloned() {
+            f.fill = "white".into();
+            f.stroke = "black".into();
+            f.stroke_w = 0.5;
+            f.pad = 1.5;
+            let w = self.num_sample_w(ui, &f);
+            self.num_fields[0] = turned(&f, 30.0, w);
+        }
+        self.show_num_fields(ui);
+        self.changed(ui);
+        self.numbering_on(ui);
+    }
+
     /// Dev (IMPRIMO_DEBUG_WINDOW=num-drag): the first number with a frame selected and as if
     /// dragged 12 mm right and 6 mm down, the pointer still pressed.
     pub fn debug_num_drag(&mut self, ui: &AppWindow) {
@@ -4002,7 +4117,7 @@ impl App {
         self.num_sel = Some((i, 0));
         ui.set_num_sel_field(0);
         ui.set_tool(1);
-        self.view.num_drag = Some(NumDrag { item: i, field: 0, off: (0.0, 0.0), start: (f.x, f.y), moved: true, handle: None });
+        self.view.num_drag = Some(NumDrag { item: i, field: 0, off: (0.0, 0.0), start: (f.x, f.y), moved: true, handle: None, turn: None });
         if let Some(f) = self.num_fields.first_mut() {
             f.x += 12.0;
             f.y += 6.0;
@@ -4117,6 +4232,26 @@ impl App {
         if let Some(d) = self.view.num_drag {
             let (i, fi, (ox, oy), (x0, y0)) = (d.item, d.field, d.off, d.start);
             match kind {
+                1 if d.turn.is_some() => {
+                    let (cx, cy, a0, sign) = d.turn.unwrap_or_default();
+                    set_num_cursor(ui, 6 + turn_dir(x - cx, y - cy)); // the pointer turns with it
+                    let f0 = self.num_f0.clone();
+                    let a = f0.rot + sign * ((cy - y).atan2(x - cx).to_degrees() - a0);
+                    // Shift: 15° steps (0, 15, 30, 45 …), otherwise half a degree
+                    let a = if shift { (a / 15.0).round() * 15.0 } else { (a * 2.0).round() / 2.0 };
+                    let w = self.num_sample_w(ui, &f0);
+                    let f = turned(&f0, a, w);
+                    let label = format!("{}°", num(f.rot));
+                    if let Some(g) = self.num_fields.get_mut(fi) {
+                        *g = f;
+                    }
+                    if let Some(d) = self.view.num_drag.as_mut() {
+                        d.moved = true;
+                    }
+                    self.show_num_fields(ui);
+                    self.show_num_ghosts(ui, x, y, Some(label));
+                    self.show_num_sel(ui);
+                }
                 1 if d.handle.is_some() => {
                     if let Some(label) = self.num_resize(ui, x, y) {
                         if let Some(d) = self.view.num_drag.as_mut() {
@@ -4151,6 +4286,7 @@ impl App {
                 0 => {}
                 _ => {
                     let moved = self.view.num_drag.take().is_some_and(|d| d.moved);
+                    set_num_cursor(ui, 0); // the next move over the sheet sets it again
                     ui.set_num_ghost_label(ss(""));
                     if moved {
                         self.changed(ui);
@@ -4475,6 +4611,7 @@ impl App {
             tf("sum_run_v", &[("total", &ui.get_run_total().to_string()), ("qty", &(ui.get_run_qty().round() as i64)), ("waste", &waste)])
         };
         g.set_run(ss(&run));
+        g.set_numbering(ss(&self.numbering_line(&s, "sum_num_v").unwrap_or_default()));
         g.set_ink(ss(&ink));
         g.set_ink_warn(ink_warn);
         g.set_errors(errors);
@@ -5006,6 +5143,64 @@ pub fn relayout_soon(ui: &AppWindow) {
 }
 
 /// The handles of a number's frame: (along the text, across it), 0 = start / bottom.
+/// Under the pointer: a handle of the selected number's frame (`cursor` 1 ↔, 2 ↕, 3 ⤡, 4 ⤢)
+/// or a number's frame.
+enum NumHit {
+    Handle { item: usize, field: usize, h: (f64, f64), off: (f64, f64), cursor: i32 },
+    /// just past a corner of the selected frame: turning
+    Turn { item: usize, field: usize, dir: i32 },
+    Frame { item: usize, field: usize, off: (f64, f64) },
+}
+
+/// A number's frame narrower or lower than this on screen (px) has no middle handles.
+const SMALL_FRAME: f64 = 30.0;
+
+/// Past a corner of the selected frame up to this distance (px), the pointer turns the number.
+const TURN_ZONE: f64 = 22.0;
+
+/// The turn pointer's direction for a corner at (dx, dy) from the frame's center (view px,
+/// y down): 0 = east, 1 = south-east … in 45° steps clockwise.
+fn turn_dir(dx: f64, dy: f64) -> i32 {
+    ((dy.atan2(dx).to_degrees() / 45.0).round() as i32).rem_euclid(8)
+}
+
+/// The pointer over the sheet (`num-cursor`). macOS: the turn pointer is set natively (see
+/// `macos_open::rotate_cursor`) – again on every move, as AppKit may put its own back.
+fn set_num_cursor(ui: &AppWindow, c: i32) {
+    let old = ui.get_num_cursor();
+    if old != c {
+        ui.set_num_cursor(c);
+    }
+    #[cfg(target_os = "macos")]
+    if c >= 6 {
+        crate::macos_open::rotate_cursor(Some((c - 6) as usize));
+    } else if old >= 6 {
+        crate::macos_open::rotate_cursor(None);
+    }
+}
+
+/// The number turned to `rot` degrees (counter-clockwise, kept in −180 … 180) around the middle
+/// of its frame: the frame's center stays where it was.
+fn turned(f0: &imprimo_core::settings::NumberField, rot: f64, w: f64) -> imprimo_core::settings::NumberField {
+    let mut a = (rot + 180.0).rem_euclid(360.0) - 180.0;
+    if a <= -180.0 {
+        a = 180.0;
+    }
+    let mut f = f0.clone();
+    f.rot = (a * 100.0).round() / 100.0;
+    let r = f0.frame_rect(w);
+    let (mu, mv) = ((r[0] + r[2]) / 2.0, (r[1] + r[3]) / 2.0);
+    let center = |g: &imprimo_core::settings::NumberField| {
+        let t = g.text_matrix(w, 0.0);
+        (t[0] * mu + t[2] * mv + t[4], t[1] * mu + t[3] * mv + t[5])
+    };
+    let (a, b) = (center(f0), center(&f));
+    let r2 = |v: f64| (v * 100.0).round() / 100.0;
+    f.x = r2(f0.x + to_mm(a.0 - b.0));
+    f.y = r2(f0.y - to_mm(a.1 - b.1));
+    f
+}
+
 const NUM_HANDLES: [(f64, f64); 8] = [(0.0, 0.0), (0.5, 0.0), (1.0, 0.0), (1.0, 0.5), (1.0, 1.0), (0.5, 1.0), (0.0, 1.0), (0.0, 0.5)];
 
 /// A number's color on screen (preview overlay only; the PDF keeps CMYK / the spot color).

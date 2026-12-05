@@ -438,3 +438,101 @@ pub fn hook_resize(ui: &crate::AppWindow) {
     }
 }
 
+
+/// The pointer for turning a number, pointing `dir` × 45° clockwise from east (None: back to
+/// the arrow). winit would show a custom pointer's pixels as points – twice as large and blurred
+/// on Retina – so on macOS Imprimo draws it at 2× itself and hands AppKit a 24 × 24 pt picture,
+/// sharp and as large as the system's own pointers (it follows the pointer size setting too).
+/// The same drawing as `ui/icons/cursor-rotate-*.svg` (Windows, Linux).
+pub fn rotate_cursor(dir: Option<usize>) {
+    thread_local! {
+        static CURSORS: std::cell::RefCell<[usize; 8]> = const { std::cell::RefCell::new([0; 8]) };
+    }
+    // SAFETY: main thread (pointer events); the cursors are kept for the app's life
+    unsafe {
+        let Some(k) = dir else {
+            let c: *mut AnyObject = msg_send![class!(NSCursor), arrowCursor];
+            let _: () = msg_send![c, set];
+            return;
+        };
+        let k = k % 8;
+        let mut cur = CURSORS.with(|c| c.borrow()[k]) as *mut AnyObject;
+        if cur.is_null() {
+            cur = make_rotate_cursor(k);
+            CURSORS.with(|c| c.borrow_mut()[k] = cur as usize);
+        }
+        if !cur.is_null() {
+            let _: () = msg_send![cur, set];
+        }
+    }
+}
+
+unsafe fn make_rotate_cursor(k: usize) -> *mut AnyObject {
+    let Some(png) = draw_rotate_cursor(k, 2.0) else { return std::ptr::null_mut() };
+    // SAFETY: (caller) main thread; NSData copies the bytes
+    unsafe {
+        let data: *mut AnyObject = msg_send![class!(NSData), dataWithBytes: png.as_ptr() as *const std::ffi::c_void, length: png.len()];
+        if data.is_null() {
+            return std::ptr::null_mut();
+        }
+        let img: *mut AnyObject = msg_send![class!(NSImage), alloc];
+        let img: *mut AnyObject = msg_send![img, initWithData: data];
+        if img.is_null() {
+            return std::ptr::null_mut();
+        }
+        let _: () = msg_send![img, setSize: Sz { w: 24.0, h: 24.0 }];
+        let cur: *mut AnyObject = msg_send![class!(NSCursor), alloc];
+        let cur: *mut AnyObject = msg_send![cur, initWithImage: img, hotSpot: Pt { x: 12.0, y: 12.0 }];
+        let _: () = msg_send![img, release];
+        cur
+    }
+}
+
+/// The curved double arrow in a 24 × 24 box (PNG at `scale`): a thin black line and filled
+/// heads with a white outline.
+fn draw_rotate_cursor(k: usize, scale: f32) -> Option<Vec<u8>> {
+    use tiny_skia::{Color, FillRule, LineCap, LineJoin, Paint, PathBuilder, Pixmap, Stroke, Transform};
+    let n = (24.0 * scale) as u32;
+    let mut pm = Pixmap::new(n, n)?;
+    let arc = {
+        let mut pb = PathBuilder::new();
+        pb.move_to(10.0, 5.0);
+        pb.quad_to(17.5, 12.0, 10.0, 19.0);
+        pb.finish()?
+    };
+    let heads = {
+        let mut pb = PathBuilder::new();
+        for h in [[(8.25, 3.36), (12.65, 3.92), (9.10, 7.72)], [(8.25, 20.64), (9.10, 16.28), (12.65, 20.08)]] {
+            pb.move_to(h[0].0, h[0].1);
+            pb.line_to(h[1].0, h[1].1);
+            pb.line_to(h[2].0, h[2].1);
+            pb.close();
+        }
+        pb.finish()?
+    };
+    let t = Transform::from_scale(scale, scale).pre_rotate_at(k as f32 * 45.0, 12.0, 12.0);
+    for (rgb, line, head) in [(255u8, 3.5f32, 2.25f32), (0, 1.25, 0.5)] {
+        let mut paint = Paint::default();
+        paint.set_color(Color::from_rgba8(rgb, rgb, rgb, 255));
+        paint.anti_alias = true;
+        let stroke = |w: f32| Stroke { width: w, line_cap: LineCap::Round, line_join: LineJoin::Round, ..Default::default() };
+        pm.stroke_path(&arc, &paint, &stroke(line), t, None);
+        pm.fill_path(&heads, &paint, FillRule::Winding, t, None);
+        pm.stroke_path(&heads, &paint, &stroke(head), t, None);
+    }
+    pm.encode_png().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn rotate_cursor_draws() {
+        let png = super::draw_rotate_cursor(1, 2.0).expect("png");
+        assert!(png.len() > 100);
+        if let Ok(dir) = std::env::var("IMPRIMO_CURSOR_PNG") {
+            for k in 0..8 {
+                std::fs::write(format!("{dir}/rot-{k}.png"), super::draw_rotate_cursor(k, 4.0).unwrap()).unwrap();
+            }
+        }
+    }
+}

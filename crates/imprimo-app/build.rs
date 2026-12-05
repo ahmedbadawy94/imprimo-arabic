@@ -12,6 +12,10 @@ fn main() {
         std::fs::write("ui/app.gen.slint", &src).expect("ui/app.gen.slint");
     }
     println!("cargo:rerun-if-changed=ui");
+    // MouseCursor.custom (the rotate pointer over a number's frame corner) is still experimental
+    // in Slint 1.19
+    // SAFETY: the build script is single-threaded at this point
+    unsafe { std::env::set_var("SLINT_ENABLE_EXPERIMENTAL_FEATURES", "custom-mouse-cursor") };
     slint_build::compile_with_config("ui/app.gen.slint", slint_build::CompilerConfiguration::new().with_style("fluent".into()))
         .expect("Slint build failed");
     // Windows: the icon of Imprimo.exe (Explorer, taskbar)

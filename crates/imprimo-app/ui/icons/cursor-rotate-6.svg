@@ -1,0 +1,10 @@
+<!-- The pointer for turning a number, pointing 270° clockwise from east (Imprimo's own drawing;
+     macOS draws the same shape natively, see macos_open::rotate_cursor). Hotspot 12, 12. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round">
+  <g transform="rotate(270 12 12)">
+    <path d="M10.00 5.00 Q17.50 12.00 10.00 19.00" fill="none" stroke="#FFFFFF" stroke-width="3.5" />
+    <path d="M8.25 3.36 L12.65 3.92 L9.10 7.72 Z M8.25 20.64 L9.10 16.28 L12.65 20.08 Z" fill="#FFFFFF" stroke="#FFFFFF" stroke-width="2.25" />
+    <path d="M10.00 5.00 Q17.50 12.00 10.00 19.00" fill="none" stroke="#000000" stroke-width="1.25" />
+    <path d="M8.25 3.36 L12.65 3.92 L9.10 7.72 Z M8.25 20.64 L9.10 16.28 L12.65 20.08 Z" fill="#000000" stroke="#000000" stroke-width="0.5" />
+  </g>
+</svg>

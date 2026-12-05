@@ -100,12 +100,13 @@ aby po orezaní ostal pruh všade rovnako ďaleko od okraja.
 
 ## 06 – Vstupenky, cut & stack
 
-**Súbor:** `06_vstupenky_cut_and_stack.pdf` – 28 lístkov č. 001 až 028.
+**Súbor:** `06_vstupenky_cut_and_stack.pdf` – 28 lístkov, poradie ukazuje malý popis vľavo dole („ticket 1 of 28“ … „ticket 28 of 28“).
 **Predvoľba:** ★ *Vstupenky – cut & stack, SRA3*
 
 1. Na hárok sa zmestí **14 lístkov**, 28 lístkov = **2 hárky**.
-2. Pozri čísla na prvom hárku: 1, 3, 5… nie sú za sebou – sú rozložené do **kôpok**.
-3. Po vytlačení sa hárky položia na seba, rozrežú a kôpky sa položia na seba – čísla idú **001 → 028 po poradí**.
+2. Pozri popisy na prvom hárku: lístky 1, 3, 5… nie sú za sebou – sú rozložené do **kôpok**.
+3. Po vytlačení sa hárky položia na seba, rozrežú a kôpky sa položia na seba – lístky idú **1 → 28 po poradí**.
+4. Zapni *Spracovanie → Číslovanie*: Imprimo vytlačí čísla samo a v rovnakom poradí (viac v lekcii 12).
 
 **Pozri sa:** cut & stack sa používa pri všetkom číslovanom – vstupenky, tombola, poukážky, bloky.
 

@@ -20,7 +20,10 @@ from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import canvas
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-DEJAVU = os.path.join(HERE, "..", "imprimo", "assets", "DejaVuSansCondensed.ttf")
+# fallback for characters Space Grotesk lacks; in the Rust repo it lives on the python branch:
+#   git show python:imprimo/assets/DejaVuSansCondensed.ttf > /tmp/DejaVuSansCondensed.ttf
+#   IMPRIMO_DEJAVU=/tmp/DejaVuSansCondensed.ttf .venv/bin/python examples/make_examples.py
+DEJAVU = os.environ.get("IMPRIMO_DEJAVU") or os.path.join(HERE, "..", "imprimo", "assets", "DejaVuSansCondensed.ttf")
 pdfmetrics.registerFont(TTFont("DejaVu", DEJAVU))
 
 
@@ -298,7 +301,8 @@ def lesson_05():
     d.save()
 
 
-# 06 – tickets for cut & stack, numbered 001–028 (14 per SRA3 → 2 full sheets)
+# 06 – tickets for cut & stack, 28 pages in order (14 per SRA3 → 2 full sheets); the order
+# shows in the label "ticket N of 28", the numbers themselves are printed by Imprimo
 
 def lesson_06():
     w, h, n = 140, 50, 28
@@ -308,8 +312,7 @@ def lesson_06():
         d.fill(BLUE, 100, -3, 43, 56)                        # the stub
         d.rich(8, 30, [("Prom Night ", "light"), ("2027", "bold")], 14, K)
         d.text(8, 23, "ticket · Saturday, Feb 14 · 6:00 PM", 8, DARK)
-        d.text(120, 26, f"No. {p:03d}", 13, WHITE, "center", "bold")
-        d.text(120, 19, "tear off", 6, WHITE, "center")
+        d.text(120, 23, "tear off", 6, WHITE, "center")    # numbers: Imprimo (Finishing → Numbering)
         d.c.setDash(1.5, 1.5)                                # perforation
         d.line(100, 3, 100, 47, MID, 0.5)
         d.c.setDash()

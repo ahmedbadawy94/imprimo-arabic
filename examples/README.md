@@ -56,8 +56,9 @@ watch the dark blue bar 4 mm from the outer edge move on the inner sheets. *Exer
 and what happens with 18?
 
 ## 06 – Tickets, cut & stack
-28 tickets No. 001–028, 14 per SRA3 = 2 sheets. Sheet 1 carries 1, 3, 5… – after cutting and stacking the piles
-the numbers run 001 → 028. *Exercise:* type `1-24` into *Pages* – what does Imprimo warn about?
+28 tickets (the small label "ticket 1 of 28" … shows the order), 14 per SRA3 = 2 sheets. Sheet 1 carries 1, 3, 5… –
+after cutting and stacking the piles the tickets run 1 → 28. Switch on *Finishing → Numbering* and Imprimo prints
+the numbers in the same order (see 12). *Exercise:* type `1-24` into *Pages* – what does Imprimo warn about?
 
 ## 07 – Card with spot varnish
 Open the print PDF, *+ Add layer (PDF)…* → `07_vizitka_lak.pdf` (spot **Varnish** with overprint). Save with

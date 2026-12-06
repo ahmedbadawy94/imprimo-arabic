@@ -101,6 +101,13 @@ pub struct View {
     zoom_from: Option<(f64, f64)>,               // Zoom tool: press point (view px)
 }
 
+/// The PDF of folders joined from the pages of `src`, and its copy on disk for the preview.
+struct Joined {
+    key: String,
+    doc: Arc<Document>,
+    path: PathBuf,
+}
+
 /// A number being moved with the pointer tool.
 #[derive(Clone, Copy)]
 struct NumDrag {
@@ -144,6 +151,10 @@ pub struct App {
     jobs: Vec<Job>,
     gang: Option<Gang>,
     gang_active: bool,
+    /// Pages joined into folders (see `imprimo_core::join`): imposed instead of `src`
+    joined: Option<Joined>,
+    /// A panel picked on the sheet to swap with another one: (panel row, panel, item)
+    join_pick: Option<(usize, usize, usize)>,
     crease_detected: Option<Detected>,
     crease_from_print: bool,
     crease_key: Option<(Option<String>, Option<String>)>,
@@ -244,6 +255,8 @@ impl App {
             jobs: vec![],
             gang: None,
             gang_active: false,
+            joined: None,
+            join_pick: None,
             crease_detected: None,
             crease_from_print: false,
             crease_key: None,
@@ -523,6 +536,9 @@ impl App {
             blanks: pick(&["end", "before_back"], if mode == "signatures" { f.sig_blanks } else { f.blanks }),
             page_range: f.range.to_string(),
             split_spreads: f.split,
+            join: if f.join { f.join_n.clamp(0, 2) as i64 + 2 } else { 0 },
+            join_dir: (if f.join_dir == 1 { "v" } else { "h" }).into(),
+            join_order: f.join_order.trim().to_string(),
             export_print: f.out_print,
             export_layers: f.out_layers,
             export_combined: f.out_combined,
@@ -635,6 +651,10 @@ impl App {
         f.crease_marks = s.crease_marks;
         f.range = ss(s.page_range.as_str());
         f.split = s.split_spreads;
+        f.join = imprimo_core::join::active(s);
+        f.join_n = (s.join.clamp(2, 4) - 2) as i32;
+        f.join_dir = if s.join_dir == "v" { 1 } else { 0 };
+        f.join_order = ss(s.join_order.as_str());
         f.out_print = s.export_print;
         f.out_layers = s.export_layers;
         f.out_combined = s.export_combined;
@@ -1128,6 +1148,7 @@ impl App {
         let spreads = spread_pages(&raw);
         let mut st = ui.get_st();
         st.show_split = !spreads.is_empty();
+        st.show_join = raw.len() >= 2 && raw.iter().all(|p| (p.vis_w - raw[0].vis_w).abs() <= 1.0 && (p.vis_h - raw[0].vis_h).abs() <= 1.0);
         ui.set_st(st);
         let p = if spreads.is_empty() {
             raw[0].clone()
@@ -1428,6 +1449,141 @@ impl App {
         self.changed(ui);
     }
 
+    // ------------------------------------------------------------ joining pages into folders
+
+    /// Panel order presets for `n` panels: (name key, order).
+    fn join_presets(n: i64) -> Vec<(&'static str, &'static str)> {
+        match n {
+            2 => vec![("join_p_half", "4 1 / 2 3"), ("join_p_pdf", "")],
+            3 => vec![("join_p_c_left", "1 6 5 / 2 3 4"), ("join_p_c_right", "5 6 1 / 2 3 4"), ("join_p_pdf", "")],
+            _ => vec![("join_p_pdf", "")],
+        }
+    }
+
+    /// The order presets in the panel and which one the order is (else "Custom").
+    fn update_join_panel(&self, ui: &AppWindow, s: &Settings) {
+        use imprimo_core::join::parse_order;
+        let n = s.join.clamp(2, 4);
+        let presets = Self::join_presets(n);
+        let mut names: Vec<String> = presets.iter().map(|(k, _)| t(k)).collect();
+        names.push(t("join_custom"));
+        let cur = parse_order(&s.join_order, n as usize).ok();
+        let idx = presets.iter().position(|(_, o)| cur.is_some() && parse_order(o, n as usize).ok() == cur).unwrap_or(presets.len());
+        let mut st = ui.get_st();
+        st.join_presets = model(names.into_iter().map(ss).collect());
+        st.join_preset = idx as i32;
+        ui.set_st(st);
+    }
+
+    /// Joining switched on or off, or another panel count: the first order preset, and the
+    /// creases go to the joins (back to none when joining is off).
+    pub fn join_toggled(&mut self, ui: &AppWindow) {
+        let mut f = ui.get_form();
+        let joins = CREASE_PRESETS.iter().position(|p| *p == "joins").unwrap_or(0) as i32;
+        if f.join {
+            let n = f.join_n.clamp(0, 2) as i64 + 2;
+            f.join_order = ss(Self::join_presets(n)[0].1);
+            if f.crease == 0 {
+                f.crease = joins;
+                f.crease_marks = true;
+            }
+        } else if f.crease == joins {
+            f.crease = 0;
+        }
+        ui.set_form(f);
+        self.join_pick = None;
+        ui.set_join_pick_on(false);
+        self.changed(ui);
+    }
+
+    pub fn join_preset(&mut self, ui: &AppWindow, i: usize) {
+        let mut f = ui.get_form();
+        let presets = Self::join_presets(f.join_n.clamp(0, 2) as i64 + 2);
+        let Some((_, o)) = presets.get(i) else { return }; // "Custom": the field stays as it is
+        f.join_order = ss(*o);
+        ui.set_form(f);
+        self.changed(ui);
+    }
+
+    /// The pointer tool on joined folders: the first click picks a panel, the second swaps
+    /// the two pages in the order. A click beside the folders cancels. True when handled.
+    fn join_click(&mut self, ui: &AppWindow, x: f64, y: f64) -> bool {
+        use imprimo_core::join::parse_order;
+        if self.joined.is_none() {
+            return false;
+        }
+        let s = self.read_settings(ui);
+        let n = s.join.clamp(2, 4) as usize;
+        let vertical = s.join_dir == "v";
+        let mut order = parse_order(&s.join_order, n).unwrap_or_default();
+        if order.is_empty() {
+            order = vec![(1..=n).collect()];
+        }
+        let hit = self.piece_at(ui, x, y).and_then(|i| {
+            let it = self.plan.as_ref()?.sides.get(self.side_idx)?.items.get(i)?.clone();
+            let p = it.page?;
+            let (cx, cy) = self.view_to_card(ui, i, x, y)?;
+            let k = if vertical { ((it.h - cy) / (it.h / n as f64)).floor() } else { (cx / (it.w / n as f64)).floor() };
+            Some((p % order.len(), (k.max(0.0) as usize).min(n - 1), i))
+        });
+        let Some((r, k, item)) = hit else {
+            if self.join_pick.take().is_some() {
+                ui.set_join_pick_on(false);
+                ui.set_status(ss(""));
+            }
+            return false;
+        };
+        match self.join_pick.take() {
+            Some((r0, k0, _)) if (r0, k0) != (r, k) => {
+                let (a, b) = (order[r0][k0], order[r][k]);
+                order[r0][k0] = b;
+                order[r][k] = a;
+                let mut f = ui.get_form();
+                f.join_order = ss(order.iter().map(|side| side.iter().map(|p| p.to_string()).collect::<Vec<_>>().join(" ")).collect::<Vec<_>>().join(" / "));
+                ui.set_form(f);
+                ui.set_join_pick_on(false);
+                self.status(ui, &tf("join_swapped", &[("a", &a), ("b", &b)]), 4);
+                self.changed(ui);
+            }
+            Some(_) => {
+                // the same panel again: cancel
+                ui.set_join_pick_on(false);
+                ui.set_status(ss(""));
+            }
+            None => {
+                self.join_pick = Some((r, k, item));
+                self.show_join_pick(ui);
+                self.status(ui, &tf("join_pick", &[("p", &order[r][k])]), 30);
+            }
+        }
+        true
+    }
+
+    /// The picked panel's frame over the preview (view px).
+    fn show_join_pick(&mut self, ui: &AppWindow) {
+        let shown = (|| {
+            let (_, k, item) = self.join_pick?;
+            let s = self.read_settings(ui);
+            let n = s.join.clamp(2, 4) as f64;
+            let it = self.plan.as_ref()?.sides.get(self.side_idx)?.items.get(item)?.clone();
+            let r = if s.join_dir == "v" {
+                [0.0, it.h - (k as f64 + 1.0) * it.h / n, it.w, it.h - k as f64 * it.h / n]
+            } else {
+                [k as f64 * it.w / n, 0.0, (k as f64 + 1.0) * it.w / n, it.h]
+            };
+            let dpr = ui.window().scale_factor() as f64;
+            let s2w = self.s2w(ui, dpr);
+            Some(view_box(&imprimo_core::geom::map_rect(&it.matrix, &r), &s2w, dpr))
+        })();
+        match shown {
+            Some(b) => {
+                ui.set_join_pick(b);
+                ui.set_join_pick_on(true);
+            }
+            None => ui.set_join_pick_on(false),
+        }
+    }
+
     fn update_crease_panel(&mut self, ui: &AppWindow) {
         let f = ui.get_form();
         let preset = CREASE_PRESETS[f.crease as usize];
@@ -1442,7 +1598,7 @@ impl App {
         st.crease_enabled = !booklet;
         st.crease_from_pdf = from_pdf;
         st.crease_rows = !from_pdf || found;
-        st.crease_dir_enabled = on && preset != "pdf";
+        st.crease_dir_enabled = on && preset != "pdf" && preset != "joins"; // joins: across the joining
         st.crease_pos_enabled = on && preset == "custom";
         st.crease_marks_enabled = on && (!from_pdf || found);
         if from_pdf {
@@ -1485,7 +1641,7 @@ impl App {
                 }
             }
             form.crease_pos = ss(format_positions(&vals));
-            if preset == "pdf" {
+            if preset == "pdf" || preset == "joins" {
                 form.crease_dir = if vertical { 0 } else { 1 };
             }
         } else if !on && preset != "custom" {
@@ -1763,6 +1919,10 @@ impl App {
                 self.infos = None;
                 self.findings = self.main_findings.clone();
             }
+            if !self.gang_active {
+                self.update_joined(&src, &s)?;
+            }
+            let src = self.joined.as_ref().map(|j| j.doc.clone()).unwrap_or(src);
             let key = ((s.assume_bleed * 1000.0) as u64, s.split_spreads);
             if !self.gang_active && (self.infos.is_none() || self.infos_key != Some(key)) {
                 self.infos = Some(Arc::new(analyze(&src, s.assume_bleed, s.split_spreads)?));
@@ -1832,6 +1992,7 @@ impl App {
         self.remember(ui);
         self.request_pages(ui);
         self.update_crease_panel(ui);
+        self.update_join_panel(ui, &s);
         self.update_tile_info(ui, &s);
         self.update_gang_info(ui);
         self.update_nav(ui);
@@ -1877,6 +2038,9 @@ impl App {
         // numbers are easy to overlook (they come over from the last job's settings)
         if let Some(line) = self.numbering_line(s, "pf_numbering") {
             items.push((Level::Info, line, BTreeSet::new()));
+        }
+        if self.joined.is_some() && self.layers.iter().any(|e| e.layer.visible) {
+            items.push((Level::Warn, t("join_layers"), BTreeSet::new()));
         }
         if s.color_bar {
             if let Some(p) = &self.plan {
@@ -1965,12 +2129,12 @@ impl App {
         let plan = self.plan.clone()?;
         let s = self.read_settings(ui);
         let fill = (s.bleed_fill.clone(), mm(s.bleed.max(0.0)));
-        let main_path = if self.gang_active { self.gang.as_ref()?.path.clone() } else { self.view_path()? };
+        let main_path = if self.gang_active { self.gang.as_ref()?.path.clone() } else { self.imposed_path()? };
         let infos = self.infos.clone()?;
         let infos_len = infos.len();
         let mut sources = vec![];
         // the crease PDF is drawn as green guides, not as a layer
-        let visible: Vec<&LayerEntry> = if self.gang_active {
+        let visible: Vec<&LayerEntry> = if self.gang_active || self.joined.is_some() {
             vec![]
         } else {
             self.layers.iter().filter(|e| e.layer.visible && e.layer.kind != "crease").collect()
@@ -1986,7 +2150,7 @@ impl App {
         for e in visible.iter().filter(|e| e.layer.position == "below") {
             sources.push(lsrc(e));
         }
-        let main_doc = if self.gang_active { self.gang.as_ref().map(|g| g.doc.clone()) } else { self.src.clone() };
+        let main_doc = if self.gang_active { self.gang.as_ref().map(|g| g.doc.clone()) } else { self.imposed_doc() };
         sources.push(PreviewSource { path: main_path, doc: main_doc, infos, map: PageMap::Same, opacity: 1.0, fill: fill.clone() });
         for e in visible.iter().filter(|e| e.layer.position != "below") {
             sources.push(lsrc(e));
@@ -2168,7 +2332,7 @@ impl App {
         use imprimo_core::geom::compose;
         use imprimo_core::preflight::MarkKind;
         let mut out = vec![];
-        if self.gang_active {
+        if self.gang_active || self.joined.is_some() {
             return out;
         }
         let (Some(f), Some(infos), Some(prof)) = (&self.findings, &self.infos, &self.profile) else { return out };
@@ -2236,6 +2400,7 @@ impl App {
         }
         // the selected number's frame follows zooming and moving the sheet
         self.show_num_sel(ui);
+        self.show_join_pick(ui);
         self.token += 1;
         if self.overview {
             let n = frame.plan.sides.len();
@@ -2435,8 +2600,8 @@ impl App {
         self.pages = out;
         self.pages_model.set_vec(self.pages.clone());
         ui.set_pages(ModelRc::from(self.pages_model.clone()));
-        let main_path = if self.gang_active { self.gang.as_ref().map(|g| g.path.clone()) } else { self.view_path() };
-        let main_doc = if self.gang_active { self.gang.as_ref().map(|g| g.doc.clone()) } else { self.src.clone() };
+        let main_path = if self.gang_active { self.gang.as_ref().map(|g| g.path.clone()) } else { self.imposed_path() };
+        let main_doc = if self.gang_active { self.gang.as_ref().map(|g| g.doc.clone()) } else { self.imposed_doc() };
         let (Some(path), Some(p)) = (main_path, &self.preview) else { return };
         self.page_token += 1;
         let dpr = ui.window().scale_factor() as f64;
@@ -3054,6 +3219,68 @@ impl App {
         self.path.as_ref().map(PathBuf::from)
     }
 
+    /// The PDF that is imposed: the joined folders, or the (edited) PDF.
+    fn imposed_doc(&self) -> Option<Arc<Document>> {
+        match &self.joined {
+            Some(j) => Some(j.doc.clone()),
+            None => self.src.clone(),
+        }
+    }
+
+    fn imposed_path(&self) -> Option<PathBuf> {
+        match &self.joined {
+            Some(j) => Some(j.path.clone()),
+            None => self.view_path(),
+        }
+    }
+
+    /// Joins the pages into folders when the settings ask for it (again only when the PDF or
+    /// the joining changed); the pages' analysis and the preview follow.
+    fn update_joined(&mut self, src: &Arc<Document>, s: &Settings) -> Result<(), ImposeError> {
+        if !imprimo_core::join::active(s) {
+            if self.joined.take().is_some() {
+                self.join_changed();
+            }
+            return Ok(());
+        }
+        let key = format!("{:p}|{}|{}|{}|{}", Arc::as_ptr(src), s.join, s.join_dir, s.join_order.trim(), s.assume_bleed);
+        if self.joined.as_ref().is_some_and(|j| j.key == key) {
+            return Ok(());
+        }
+        let mut doc = match imprimo_core::join::join(src, s) {
+            Ok(d) => d,
+            Err(e) => {
+                if self.joined.take().is_some() {
+                    self.join_changed();
+                }
+                return Err(e);
+            }
+        };
+        // a new file every time: the preview keeps open documents by their path
+        thread_local! { static GEN: std::cell::Cell<u32> = const { std::cell::Cell::new(0) }; }
+        let generation = GEN.with(|g| {
+            g.set(g.get() + 1);
+            g.get()
+        });
+        let path = std::env::temp_dir().join(format!("imprimo-join-{}-{generation}.pdf", std::process::id()));
+        doc.save(&path).map_err(|e| ImposeError(e.to_string()))?;
+        if let Some(old) = self.joined.take() {
+            let _ = std::fs::remove_file(&old.path);
+        }
+        self.joined = Some(Joined { key, doc: Arc::new(doc), path });
+        self.join_changed();
+        Ok(())
+    }
+
+    fn join_changed(&mut self) {
+        self.infos = None;
+        self.infos_key = None;
+        self.join_pick = None;
+        if let Some(p) = &self.preview {
+            p.send(Request::Clear);
+        }
+    }
+
     fn mark_selected(&mut self) {
         let Some(infos) = &self.infos else { return };
         for (i, th) in self.pages.iter_mut().enumerate() {
@@ -3068,6 +3295,12 @@ impl App {
     /// Click on a page in the left panel: select it (Shift: a range, Cmd/Ctrl: add or
     /// remove) and show its sheet.
     pub fn page_select(&mut self, ui: &AppWindow, i: usize, range: bool, toggle: bool) {
+        if self.joined.is_some() {
+            // the joined pages are the sides of the product (front, back, …): a click only
+            // shows the side, nothing is selected (page edits are off while joined)
+            self.page_clicked(ui, i);
+            return;
+        }
         let Some(infos) = &self.infos else { return };
         let Some(pdf) = infos.get(i).map(|x| x.pdf_page) else { return };
         if range {
@@ -3250,6 +3483,10 @@ impl App {
 
     /// Insert blank, duplicate, turn, move, delete the selected pages.
     pub fn page_edit(&mut self, ui: &AppWindow, op: &str) {
+        if self.joined.is_some() {
+            self.status(ui, &t("join_pages_locked"), 6);
+            return;
+        }
         use imprimo_core::pages::{identity, PageSrc};
         let Some(base) = self.base.clone() else { return };
         let mut list = self.edits.clone().unwrap_or_else(|| identity(&base));
@@ -3349,6 +3586,10 @@ impl App {
     /// A drop at (x, y) in the left panel: the page (or the selection) goes to the slot shown
     /// by the line while dragging.
     pub fn page_drop(&mut self, ui: &AppWindow, from: usize, x: f64, y: f64) {
+        if self.joined.is_some() {
+            self.status(ui, &t("join_pages_locked"), 6);
+            return;
+        }
         let slot = self.page_slot(x as f32, y as f32);
         if slot >= 0 {
             self.page_move_to_slot(ui, from, slot as usize);
@@ -4297,7 +4538,7 @@ impl App {
         }
         // the pointer tool moves numbers and never the sheet; the hand only moves the sheet
         if ui.get_tool() == 1 && !ui.get_space_hand() {
-            if kind == 0 && !self.num_grab(ui, x, y) {
+            if kind == 0 && !self.num_grab(ui, x, y) && !self.join_click(ui, x, y) {
                 if self.num_sel.take().is_some() {
                     ui.set_num_sel_field(-1);
                     self.show_num_sel(ui);
@@ -4540,7 +4781,7 @@ impl App {
         let (Some(plan), Some(src_path)) = (self.plan.clone(), self.path.clone()) else { return };
         let s = self.read_settings(ui);
         let printed: Vec<&LayerEntry> = self.layers.iter().filter(|e| e.layer.kind != "crease").collect();
-        let has_layers = !printed.is_empty() && !self.gang_active;
+        let has_layers = !printed.is_empty() && !self.gang_active && self.joined.is_none();
         let want = ExportWants {
             print: s.export_print || !has_layers,
             layers: has_layers && s.export_layers,
@@ -4627,7 +4868,7 @@ impl App {
         let (Some(_), Some(src_path)) = (self.plan.clone(), self.path.clone()) else { return };
         let s = self.read_settings(ui);
         let printed: Vec<&LayerEntry> = self.layers.iter().filter(|e| e.layer.kind != "crease").collect();
-        let has_layers = !printed.is_empty() && !self.gang_active;
+        let has_layers = !printed.is_empty() && !self.gang_active && self.joined.is_none();
         let want = ExportWants {
             print: s.export_print || !has_layers,
             layers: has_layers && s.export_layers,
@@ -4665,7 +4906,7 @@ impl App {
         let (Some(plan), Some(src_path)) = (self.plan.clone(), self.path.clone()) else { return };
         let s = self.read_settings(ui);
         let printed: Vec<&LayerEntry> = self.layers.iter().filter(|e| e.layer.kind != "crease").collect();
-        let has_layers = !printed.is_empty() && !self.gang_active;
+        let has_layers = !printed.is_empty() && !self.gang_active && self.joined.is_none();
         let want = ExportWants {
             print: s.export_print || !has_layers,
             layers: has_layers && s.export_layers,
@@ -4722,9 +4963,9 @@ impl App {
             let g = self.gang.as_ref().unwrap();
             (g.doc.clone(), g.infos.clone())
         } else {
-            (self.src.clone().unwrap(), self.infos.clone().unwrap())
+            (self.imposed_doc().unwrap(), self.infos.clone().unwrap())
         };
-        let loaded: Vec<LoadedLayer> = if self.gang_active {
+        let loaded: Vec<LoadedLayer> = if self.gang_active || self.joined.is_some() {
             vec![]
         } else {
             printed

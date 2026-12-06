@@ -109,13 +109,13 @@ fn export_all(input: &str, output: &str, s: &Settings, layers: &[(String, String
     use imprimo_core::export::{export_outputs, open_pdf, ExportWants, LoadedLayer};
     use imprimo_core::render::Layer;
     let run = || -> Result<imprimo_core::export::Exported, imprimo_core::ImposeError> {
-        let src = open_pdf(input)?;
+        let src = imprimo_core::join::prepare(open_pdf(input)?, s)?;
         let infos = imprimo_core::analyze(&src, s.assume_bleed, s.split_spreads)?;
         let plan = imprimo_core::build_plan(&infos, s, None)?;
         let prof = imprimo_core::pdfinfo::detect_profile(&src);
         let mut loaded = vec![];
         for (p, k) in layers {
-            let doc = open_pdf(p)?;
+            let doc = imprimo_core::join::prepare(open_pdf(p)?, s)?;
             let li = imprimo_core::analyze(&doc, s.assume_bleed, s.split_spreads)?;
             loaded.push(LoadedLayer { layer: Layer::new(p, k), doc, infos: li });
         }

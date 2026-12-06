@@ -12,7 +12,7 @@ use crate::pdf::{as_array, as_dict, as_name, deref, dict_get, inherited, num, pa
 use crate::settings::Settings;
 use crate::spots::is_crease;
 
-pub const PRESETS: [&str; 6] = ["off", "half", "z3", "c3", "custom", "pdf"];
+pub const PRESETS: [&str; 7] = ["off", "half", "z3", "c3", "custom", "pdf", "joins"];
 pub const C_FOLD_INSET: f64 = 3.0;
 pub const EDGE_MIN: f64 = 1.0;
 
@@ -62,9 +62,17 @@ pub fn crease_spec(s: &Settings, w_pt: f64, h_pt: f64) -> Option<CreaseSpec> {
     if preset.is_empty() || preset == "off" {
         return None;
     }
-    let vertical = s.crease_dir != "h";
+    // at the joins of the panels (pages joined into one product): across the joining direction
+    let joins = preset == "joins";
+    if joins && !crate::join::active(s) {
+        return None;
+    }
+    let vertical = if joins { s.join_dir != "v" } else { s.crease_dir != "h" };
     let length = (if vertical { w_pt } else { h_pt }) / MM;
-    let vals = if preset == "custom" || preset == "pdf" {
+    let vals = if joins {
+        let n = s.join.clamp(2, 4);
+        (1..n).map(|k| length * k as f64 / n as f64).collect()
+    } else if preset == "custom" || preset == "pdf" {
         parse_positions(&s.crease_pos).unwrap_or_default()
     } else {
         preset_positions(preset, length)

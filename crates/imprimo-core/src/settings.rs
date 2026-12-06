@@ -65,12 +65,18 @@ pub struct Settings {
     pub blanks: String, // end | before_back
     pub page_range: String,
     pub split_spreads: bool,
+    /// Pages joined into one product before imposing (a folder made of panels): 0 = off,
+    /// 2 – 4 panels, side by side ("h") or under each other ("v"), in this order
+    /// ("1 6 5 / 2 3 4" = front, then back as one looks at it; empty = as they come)
+    pub join: i64,
+    pub join_dir: String,
+    pub join_order: String,
     pub export_print: bool,
     pub export_layers: bool,
     pub export_combined: bool,
     pub pdf_standard: String, // keep | none | x1a2001 | x1a2003 | x32002 | x32003 | x4
     pub icc_profile: String,  // keep | bundled | path to .icc
-    pub crease: String,       // off | half | z3 | c3 | custom | pdf
+    pub crease: String,       // off | half | z3 | c3 | custom | pdf | joins
     pub crease_dir: String,   // v | h
     pub crease_pos: String,
     pub crease_marks: bool,
@@ -260,6 +266,9 @@ impl Default for Settings {
             blanks: "end".into(),
             page_range: String::new(),
             split_spreads: true,
+            join: 0,
+            join_dir: "h".into(),
+            join_order: String::new(),
             export_print: true,
             export_layers: true,
             export_combined: false,

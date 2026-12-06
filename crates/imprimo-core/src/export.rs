@@ -525,7 +525,7 @@ pub fn open_pdf(path: &str) -> Result<Document, ImposeError> {
 
 /// Impose one file in one go (command line, tests).
 pub fn impose_file(in_path: &str, out_path: &str, s: &Settings) -> Result<Plan, ImposeError> {
-    let src = open_pdf(in_path)?;
+    let src = crate::join::prepare(open_pdf(in_path)?, s)?;
     let infos = analyze(&src, s.assume_bleed, s.split_spreads)?;
     let mut s = s.clone();
     if s.crease == "pdf" {

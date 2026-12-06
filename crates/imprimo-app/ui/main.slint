@@ -12,6 +12,10 @@ export struct Form {
     mode: int,
     range: string,
     split: bool,
+    join: bool,          // pages joined into one product (a folder of panels)
+    join-n: int,         // 0 = 2 panels, 1 = 3, 2 = 4
+    join-dir: int,       // 0 side by side, 1 under each other
+    join-order: string,  // "1 6 5 / 2 3 4", empty = as they come
     sheet: int,          // SHEET_PRESETS…, custom, fit
     sheet-w: float,
     sheet-h: float,
@@ -93,6 +97,9 @@ export struct Status {
     mode-hint: string,
     num-example: string,
     show-split: bool,
+    show-join: bool,         // the PDF has 2+ pages of one size
+    join-presets: [string],  // panel order presets for the panel count, then "Custom"
+    join-preset: int,
     sheet-editable: bool,
     orientation-enabled: bool,
     duplex-enabled: bool,
@@ -636,6 +643,10 @@ export component AppWindow inherits Window {
     // pieces of the selected pages, the piece under the cursor and its label
     in property <[Box4]> piece-marks;
     in property <Box4> piece-hover;
+    in property <Box4> join-pick;        // the panel picked for swapping (joined pages)
+    in property <bool> join-pick-on;
+    callback join-toggled();
+    callback join-preset(int);
     in property <string> piece-label;
     in property <length> piece-label-x;
     in property <length> piece-label-y;
@@ -1844,6 +1855,16 @@ export component AppWindow inherits Window {
                                 border-color: Theme.accent;
                             }
                         }
+                        // the panel picked for swapping with another one (joined pages)
+                        if !root.overview-mode && root.join-pick-on: Rectangle {
+                            x: root.join-pick.x;
+                            y: root.join-pick.y;
+                            width: root.join-pick.w;
+                            height: root.join-pick.h;
+                            background: Theme.accent.with-alpha(0.15);
+                            border-width: 3px;
+                            border-color: Theme.accent;
+                        }
                         // the piece under the cursor
                         if !root.overview-mode && root.piece-label != "": Rectangle {
                             x: root.piece-hover.x;
@@ -2407,6 +2428,49 @@ export component AppWindow inherits Window {
                             text: T.t("split_spreads");
                             checked <=> root.form.split;
                             toggled => { root.changed(); }
+                        }
+                        // pages joined into one product: a menu exported page by page becomes A3
+                        if root.form.mode <= 2 && (root.st.show-join || root.form.join): CheckBox {
+                            text: T.t("join");
+                            tip: T.t("join_tip");
+                            checked <=> root.form.join;
+                            toggled => { root.join-toggled(); }
+                        }
+                        if root.form.mode <= 2 && root.form.join: VerticalLayout {
+                            spacing: 6px;
+                            HorizontalLayout {
+                                spacing: 6px;
+                                ComboBox {
+                                    model: [T.t("join_n2"), T.t("join_n3"), T.t("join_n4")];
+                                    current-index: root.form.join-n;
+                                    selected => { root.form.join-n = self.current-index; root.join-toggled(); }
+                                }
+                                ComboBox {
+                                    model: [T.t("join_h"), T.t("join_v")];
+                                    current-index: root.form.join-dir;
+                                    selected => { root.form.join-dir = self.current-index; root.changed(); }
+                                }
+                            }
+                            Row {
+                                label: T.t("join_order");
+                                label-width: 60px;
+                                ComboBox {
+                                    model: root.st.join-presets;
+                                    current-index: root.st.join-preset;
+                                    selected => { root.join-preset(self.current-index); }
+                                }
+                            }
+                            Row {
+                                label: "";
+                                label-width: 60px;
+                                LineEdit {
+                                    text <=> root.form.join-order;
+                                    placeholder-text: T.t("join_ph");
+                                    accepted => { root.changed(); }
+                                    changed has-focus => { if !self.has-focus { root.changed(); } }
+                                }
+                            }
+                            Hint { text: T.t("join_hint"); }
                         }
                     }
                     if root.form.mode == 6: Section {
@@ -3353,7 +3417,7 @@ export component AppWindow inherits Window {
                         Row {
                             label: T.t("crease_preset");
                             ComboBox {
-                                model: [T.t("crease_off"), T.t("crease_half"), T.t("crease_z3"), T.t("crease_c3"), T.t("crease_custom"), T.t("crease_pdf")];
+                                model: [T.t("crease_off"), T.t("crease_half"), T.t("crease_z3"), T.t("crease_c3"), T.t("crease_custom"), T.t("crease_pdf"), T.t("crease_joins")];
                                 current-index <=> root.form.crease;
                                 enabled: root.st.crease-enabled;
                                 selected => { root.changed(); }

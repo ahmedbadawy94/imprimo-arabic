@@ -416,6 +416,8 @@ fn main() -> Result<(), slint::PlatformError> {
     }
 
     on!(on_changed, |ui, a| a.changed(&ui));
+    on!(on_join_toggled, |ui, a| a.join_toggled(&ui));
+    on!(on_join_preset, |ui, a, i: i32| a.join_preset(&ui, i.max(0) as usize));
     on!(on_numbering_on, |ui, a| a.numbering_on(&ui));
     on!(on_sheet_changed, |ui, a| a.sheet_changed(&ui));
     on!(on_open_file, |ui, a| {
@@ -1190,6 +1192,18 @@ fn main() -> Result<(), slint::PlatformError> {
                         a.changed(&ui);
                         a.numbering_on(&ui);
                     });
+                }
+                // pages joined into a 3-panel folder (roll fold, cover on the left), both sides
+                "join" | "join-crease" => {
+                    if which == "join-crease" {
+                        ui.set_tab(1);
+                    }
+                    let mut f = ui.get_form();
+                    f.join = true;
+                    f.join_n = 1;
+                    f.duplex = true;
+                    ui.set_form(f);
+                    with_app(|a| a.join_toggled(&ui));
                 }
                 // the first number turned by 30° with a frame, selected (pointer tool)
                 "num-turn" => {

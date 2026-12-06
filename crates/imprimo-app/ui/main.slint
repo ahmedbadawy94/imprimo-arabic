@@ -1,7 +1,7 @@
 // Imprimo main window: panel with the steps on the left, preview on the right.
 
 import { Palette } from "std-widgets.slint";
-import { T, Tip, Theme, Relayout, Icon, Hint, Label, StepHeader, Section, Row, Button, IconButton, ToolItem, ToolGroup, ToolBoxButton, CheckBox, Switch, ComboBox, LineEdit, NumField, IntField, ToolBtn, Segmented, SegItem, Tabs, ScrollView, CheckItem, CheckList, IssueItem } from "widgets.slint";
+import { T, Tip, Theme, Relayout, Icon, Hint, Label, StepHeader, Section, Row, Button, IconButton, ToolItem, ToolGroup, ToolBoxButton, CheckBox, Switch, ComboBox, LineEdit, NumField, IntField, ToolBtn, Segmented, SegItem, SegText, Tabs, ScrollView, CheckItem, CheckList, IssueItem } from "widgets.slint";
 
 import { InputDlg, InputPanel, PresetsDlg, PresetsPanel, CoverDlg, CoverPanel, SpotsDlg, SpotsPanel, SpotRow, ExamplesDlg, ExamplesPanel, Lesson, AboutDlg, AboutPanel, TextDlg, TextPanel, SettingsDlg, SettingsPanel, WelcomeDlg, WelcomePanel, WizardDlg, WizardPanel, FoldDlg, FoldPanel, SigFoldDlg, SigFoldPanel, SigInfo, HotDlg, HotPanel, BatchDlg, BatchPanel, BatchRow, SheetDlg, SheetPanel, SheetRow, SaveDlg, SavePanel, ShortcutsDlg, ShortcutsPanel, ExportDlg, ExportPanel, NoteDlg, NoteButton, NotePanel } from "dialogs.slint";
 
@@ -2438,18 +2438,25 @@ export component AppWindow inherits Window {
                         }
                         if root.form.mode <= 2 && root.form.join: VerticalLayout {
                             spacing: 6px;
-                            HorizontalLayout {
-                                spacing: 6px;
-                                ComboBox {
-                                    model: [T.t("join_n2"), T.t("join_n3"), T.t("join_n4")];
-                                    current-index: root.form.join-n;
-                                    selected => { root.form.join-n = self.current-index; root.join-toggled(); }
+                            Row {
+                                label: T.t("join_count");
+                                label-width: 60px;
+                                SegText {
+                                    items: ["2", "3", "4"];
+                                    current: root.form.join-n;
+                                    selected(i) => { root.form.join-n = i; root.join-toggled(); }
                                 }
-                                ComboBox {
-                                    model: [T.t("join_h"), T.t("join_v")];
-                                    current-index: root.form.join-dir;
-                                    selected => { root.form.join-dir = self.current-index; root.changed(); }
+                                Rectangle { }
+                            }
+                            Row {
+                                label: T.t("join_layout");
+                                label-width: 60px;
+                                SegText {
+                                    items: [T.t("join_h"), T.t("join_v")];
+                                    current: root.form.join-dir;
+                                    selected(i) => { root.form.join-dir = i; root.changed(); }
                                 }
+                                Rectangle { }
                             }
                             Row {
                                 label: T.t("join_order");

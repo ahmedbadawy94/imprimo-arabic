@@ -1,10 +1,23 @@
-# Temporary: renders the app under Xvfb and uploads a screenshot, so the Arabic
+# Temporary: renders the app under Xvfb and uploads screenshots, so the Arabic
 # UI can be checked without a GPU. Manual only. Mirrors the release build's
 # environment (pdfium fetch plus MuPDF's renamed libjpeg symbols).
 name: Screenshot
 
 on:
   workflow_dispatch:
+    inputs:
+      tag:
+        description: artifact name suffix
+        default: main
+      sheet_key:
+        description: sheet preset key
+        default: 32 × 48 cm (320 × 480)
+      cols:
+        description: manual columns (0 = automatic)
+        default: '0'
+      rows:
+        description: manual rows (0 = automatic)
+        default: '0'
 
 jobs:
   shot:
@@ -23,16 +36,16 @@ jobs:
           export CFLAGS="$(for s in $SYMS; do printf -- '-D%s=mupdf_%s ' "$s" "$s"; done)"
           sed -i 's/features = \["unstable-winit-030"\]/features = ["unstable-winit-030", "renderer-software"]/' crates/imprimo-app/Cargo.toml
           cargo build --release -p imprimo-app
-      - name: Seed settings for the 32 x 48 sheet
+      - name: Seed settings
         run: |
           for d in "$HOME/.config/imprimo" "$HOME/.config/Imprimo"; do
             mkdir -p "$d"
-            cat > "$d/settings.json" <<'JSON'
+            cat > "$d/settings.json" <<JSON
           {"language":"ar","level":"advanced","ask_level":false,"wizard_at_start":false,"tips_done":true,
-           "sheet_key":"32 × 48 cm (320 × 480)",
+           "sheet_key":"${{ inputs.sheet_key }}",
            "settings":{"mode":"repeat","sheet_w":320.0,"sheet_h":480.0,"safe":5.0,
                        "crop_marks":true,"margin":10.0,"orientation":"auto","rotation":"auto",
-                       "fit_sheet":false}}
+                       "fit_sheet":false,"cols":${{ inputs.cols }},"rows":${{ inputs.rows }}}}
           JSON
           done
           cat "$HOME/.config/imprimo/settings.json"
@@ -44,7 +57,7 @@ jobs:
           export DISPLAY=:99 LANG=ar_EG.UTF-8 SLINT_BACKEND=winit-software
           ./target/release/imprimo examples/11_zbornik_A6_obalka.pdf &
           sleep 30
-          import -window root shot-32x48.png
+          import -window root shot-main.png
           # open the tools menu and the cover dialog (item 2 of that menu)
           xdotool mousemove 308 23 click 1
           sleep 1
@@ -55,5 +68,5 @@ jobs:
           ls -l shot-*.png
       - uses: actions/upload-artifact@v4
         with:
-          name: arabic-ui-32x48
+          name: shot-${{ inputs.tag }}
           path: shot-*.png

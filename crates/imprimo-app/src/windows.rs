@@ -40,6 +40,12 @@ pub fn cover(ui: &AppWindow) {
     d.set_presets(ModelRc::new(VecModel::from(presets)));
     d.set_w(((w * 10.0).round() / 10.0) as f32);
     d.set_h(((h * 10.0).round() / 10.0) as f32);
+    let idx = DESIGN_PRESETS
+        .iter()
+        .position(|(_, pw, ph)| (pw - w).abs() < 0.05 && (ph - h).abs() < 0.05)
+        .map(|i| i as i32)
+        .unwrap_or(DESIGN_PRESETS.len() as i32); // custom
+    d.set_preset(idx);
     d.set_pages((pages + pages % 2).max(4) as f32);
     d.set_caliper(caliper(PAPERS[0].1, PAPERS[0].2) as f32);
     d.set_bleed(bleed as f32);

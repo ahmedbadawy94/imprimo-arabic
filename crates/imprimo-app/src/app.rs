@@ -358,6 +358,8 @@ impl App {
     /// Lists that depend on the language (preset names, ICC names, languages, recent files).
     pub fn build_texts(&mut self, ui: &AppWindow) {
         ui.global::<crate::T>().set_decimal_comma(get_language() == "sk");
+        // Arabic reads right to left: right-aligned labels and mirrored rows
+        ui.global::<crate::Theme>().set_rtl(get_language() == "ar");
         let choices = language_choices();
         let chosen = self.store.str("language", "system");
         ui.set_languages(model(choices.iter().map(|(_, n)| ss(n.as_str())).collect()));
@@ -497,6 +499,8 @@ impl App {
             sheet_h: f.sheet_h as f64,
             orientation: pick(&["auto", "portrait", "landscape"], f.orientation),
             margin: f.margin as f64,
+            safe: f.safe as f64,
+            img_front: if f.img_front == 1 { "left".into() } else { "right".into() },
             cols: if manual { f.cols as i64 } else { 0 },
             rows: if manual { f.rows as i64 } else { 0 },
             gutter_x: f.gutter_x as f64,
@@ -595,6 +599,8 @@ impl App {
         f.sheet_h = s.sheet_h as f32;
         f.orientation = idx(&["auto", "portrait", "landscape"], &s.orientation).unwrap_or(0);
         f.margin = s.margin as f32;
+        f.safe = s.safe as f32;
+        f.img_front = if s.img_front == "left" { 1 } else { 0 };
         let manual = s.cols > 0 && s.rows > 0;
         f.manual = manual;
         if manual {
@@ -5142,8 +5148,29 @@ impl App {
     pub fn open_any(&mut self, ui: &AppWindow, path: &str) {
         if path.to_lowercase().ends_with(".imprimo") {
             self.open_project(ui, path);
+        } else if crate::import::is_image(path) {
+            self.open_image(ui, path);
         } else {
             self.open_file(ui, path);
+        }
+    }
+
+    /// A design that arrives as a picture (JPEG or PNG): the front and the back in one wide
+    /// picture (a spread) or one side alone. It becomes a PDF page of the closest common trim
+    /// size, so the client's artwork is imposed like any other file.
+    pub fn open_image(&mut self, ui: &AppWindow, path: &str) {
+        let dir = std::env::temp_dir().join("imprimo-import");
+        let _ = std::fs::create_dir_all(&dir);
+        let front_left = ui.get_form().img_front == 1;
+        match crate::import::convert(path, &dir, front_left) {
+            Ok(c) => {
+                self.open_file(ui, &c.pdf);
+                let w = format!("{}", (c.w_mm * 10.0).round() / 10.0);
+                let h = format!("{}", (c.h_mm * 10.0).round() / 10.0);
+                let msg = tf("img_imported", &[("pages", &c.pages), ("w", &w), ("h", &h)]);
+                self.status(ui, &msg, 14);
+            }
+            Err(e) => self.status(ui, &tf("cant_open", &[("err", &e)]), 14),
         }
     }
 
@@ -5157,17 +5184,17 @@ impl App {
             self.batch_add(ui, paths);
             return;
         }
-        let pdfs: Vec<String> = paths.into_iter().filter(|p| is_pdf(p)).collect();
-        if pdfs.is_empty() {
+        let files: Vec<String> = paths.into_iter().filter(|p| is_pdf(p) || crate::import::is_image(p)).collect();
+        if files.is_empty() {
             return;
         }
-        if self.src.is_some() && MODES[ui.get_form().mode as usize] == "gang" {
-            self.add_jobs(ui, pdfs);
+        if self.src.is_some() && MODES[ui.get_form().mode as usize] == "gang" && files.iter().all(|p| is_pdf(p)) {
+            self.add_jobs(ui, files);
             return;
         }
-        // every dropped PDF in its own tab
-        for p in pdfs {
-            self.open_in_tab(ui, |a| a.open_file(ui, &p));
+        // every dropped file in its own tab
+        for p in files {
+            self.open_in_tab(ui, |a| a.open_any(ui, &p));
         }
     }
 
@@ -5317,6 +5344,7 @@ pub fn language_choices() -> Vec<(String, String)> {
     let mut v = vec![("system".to_string(), t("lang_system"))];
     v.push(("en".into(), "English".into()));
     v.push(("sk".into(), "Slovenčina".into()));
+    v.push(("ar".into(), "العربية".into()));
     v
 }
 
@@ -5324,10 +5352,16 @@ pub fn language_choices() -> Vec<(String, String)> {
 /// English for everything else.
 pub fn effective_language(choice: &str) -> String {
     match choice {
-        "sk" | "en" => choice.to_string(),
+        "sk" | "en" | "ar" => choice.to_string(),
         _ => {
             let first = sys_locale::get_locales().next().unwrap_or_default().to_lowercase();
-            if first.starts_with("sk") || first.starts_with("cs") { "sk".into() } else { "en".into() }
+            if first.starts_with("sk") || first.starts_with("cs") {
+                "sk".into()
+            } else if first.starts_with("ar") {
+                "ar".into()
+            } else {
+                "en".into()
+            }
         }
     }
 }

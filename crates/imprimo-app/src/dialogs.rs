@@ -316,6 +316,7 @@ pub fn open_pdfs(title: &str, dir: &str) -> Vec<String> {
         .set_title(title)
         .set_directory(dir)
         .add_filter("PDF", &["pdf", "PDF"])
+        .add_filter("PDF or picture", &["pdf", "PDF", "jpg", "jpeg", "JPG", "JPEG", "png", "PNG"])
         .pick_files())
         .unwrap_or_default()
         .into_iter()

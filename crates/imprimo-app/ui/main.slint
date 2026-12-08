@@ -21,6 +21,8 @@ export struct Form {
     sheet-h: float,
     orientation: int,    // auto | portrait | landscape
     margin: float,
+    safe: float,          // safety area inside the trim (mm), a guide only
+    img-front: int,       // a wide picture: 0 = right half is the front, 1 = left half
     manual: bool,
     cols: float,
     rows: float,
@@ -2668,7 +2670,7 @@ export component AppWindow inherits Window {
                             label: T.t("sheet_format");
                             ComboBox {
                                 model: ["SRA3 (320 × 450)", "A3+ (330 × 487)", "A3 (297 × 420)", "SRA4 (225 × 320)", "A4 (210 × 297)",
-                                        "B3 (353 × 500)", "SRA2 (450 × 640)", "B2 (500 × 707)", T.t("sheet_custom"), T.t("sheet_fit")];
+                                        "B3 (353 × 500)", "SRA2 (450 × 640)", "B2 (500 × 707)", "32 × 48 cm (320 × 480)", T.t("sheet_custom"), T.t("sheet_fit")];
                                 current-index <=> root.form.sheet;
                                 selected => { root.sheet-changed(); }
                             }
@@ -2690,6 +2692,24 @@ export component AppWindow inherits Window {
                                 minimum: 20;
                                 enabled: root.st.sheet-editable;
                                 edited => { root.changed(); }
+                            }
+                        }
+                        Row {
+                            label: T.t("safe_margin");
+                            NumField {
+                                value <=> root.form.safe;
+                                minimum: 0;
+                                maximum: 50;
+                                step: 0.5;
+                                edited => { root.changed(); }
+                            }
+                        }
+                        Row {
+                            label: T.t("img_front");
+                            ComboBox {
+                                model: [T.t("img_front_right"), T.t("img_front_left")];
+                                current-index <=> root.form.img-front;
+                                selected => { root.changed(); }
                             }
                         }
                         Row {

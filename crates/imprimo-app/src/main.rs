@@ -51,6 +51,7 @@ mod hotfolder;
 mod macos_open;
 mod dialogs;
 mod preview;
+mod import;
 mod seps;
 mod store;
 mod windows;

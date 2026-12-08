@@ -27,41 +27,43 @@ export global T {
 export global Theme {
     // light or dark as the app shows it (Palette follows the system or the View menu choice)
     out property <bool> dark: Palette.background.to-hsv().value < 0.5;
-    // palette: neutral grays (no tint) and one accent – Imprimo violet or blue (Settings)
+    // palette: cool neutral surfaces and one accent – Imprimo indigo or blue (Settings)
     in-out property <bool> blue: false;
-    out property <color> workspace: self.dark ? #111112 : #E6E6E8;
-    out property <color> panel: self.dark ? #1E1E20 : #F8F8F9;
-    out property <color> control: self.dark ? #2A2A2D : #FFFFFF;
-    out property <color> control-hover: self.dark ? #333337 : #F0F0F2;
-    out property <color> control-press: self.dark ? #26262A : #E6E6E9;
-    out property <color> border: self.dark ? #38383C : #DCDCE0;
-    out property <color> divider: self.dark ? #2C2C30 : #E6E6E9;
-    out property <color> text: self.dark ? #ECECEE : #1C1C1F;
-    out property <color> text-dim: self.dark ? #A6A6AB : #56565C;
-    out property <color> text-faint: self.dark ? #6E6E74 : #8C8C93;
+    // Arabic: texts align to the right and label/value rows are mirrored
+    in-out property <bool> rtl: false;
+    out property <color> workspace: self.dark ? #0F1013 : #EEF0F4;
+    out property <color> panel: self.dark ? #17191E : #FAFBFC;
+    out property <color> control: self.dark ? #23262E : #FFFFFF;
+    out property <color> control-hover: self.dark ? #2C3039 : #F1F2F6;
+    out property <color> control-press: self.dark ? #1D2028 : #E7E9EF;
+    out property <color> border: self.dark ? #31353F : #DDE0E7;
+    out property <color> divider: self.dark ? #24272F : #E8EAEF;
+    out property <color> text: self.dark ? #EDEFF4 : #14161B;
+    out property <color> text-dim: self.dark ? #A6ADBB : #525863;
+    out property <color> text-faint: self.dark ? #757C8B : #888F9B;
     // accent: buttons, links, frames; selected: background of a chosen item, its text on top
-    out property <color> accent: self.blue ? (self.dark ? #3D8BF2 : #1F6FE0) : (self.dark ? #7275F0 : #5B5EDB);
-    out property <color> accent-hover: self.blue ? (self.dark ? #529AF5 : #3480EA) : (self.dark ? #8285F4 : #6C6FE3);
+    out property <color> accent: self.blue ? (self.dark ? #3D8BF2 : #1F6FE0) : (self.dark ? #6D6DF2 : #4F46E5);
+    out property <color> accent-hover: self.blue ? (self.dark ? #529AF5 : #3480EA) : (self.dark ? #8080F6 : #5F57EA);
     out property <color> accent-text: #FFFFFF;
-    out property <color> selected: self.blue ? (self.dark ? #16304F : #E2EDFD) : (self.dark ? #25264F : #E8E8FC);
-    out property <color> selected-text: self.blue ? (self.dark ? #7AB3FF : #1A5FC4) : (self.dark ? #A9ABFF : #4A4CC4);
-    out property <color> ok: self.dark ? #6FCF8E : #2E9D55;
-    out property <color> warn: self.dark ? #F2B65A : #C27A00;
-    out property <color> error: self.dark ? #F07A70 : #D0392E;
+    out property <color> selected: self.blue ? (self.dark ? #16304F : #E2EDFD) : (self.dark ? #24254E : #EAE9FD);
+    out property <color> selected-text: self.blue ? (self.dark ? #7AB3FF : #1A5FC4) : (self.dark ? #B0B1FF : #4338CA);
+    out property <color> ok: self.dark ? #5FD08A : #17864A;
+    out property <color> warn: self.dark ? #F0B45C : #B36A00;
+    out property <color> error: self.dark ? #F5827A : #C9342B;
     // details
-    out property <color> track: self.dark ? #0C0C0D : #E4E4E7;
-    out property <color> track-border: self.dark ? #2A2A2D : #D8D8DC;
-    out property <color> tooltip: self.dark ? #0C0C0D : #2A2A2D;
+    out property <color> track: self.dark ? #0A0B0D : #E3E5EA;
+    out property <color> track-border: self.dark ? #23262E : #D8DBE2;
+    out property <color> tooltip: self.dark ? #0A0B0D : #23262E;
     out property <color> tooltip-text: #F2F3F5;
-    out property <color> shadow: self.dark ? #00000080 : #00000030;
+    out property <color> shadow: self.dark ? #00000090 : #0F172A22;
     // older names still used by the views
     out property <color> hint: self.text-faint;
     out property <color> preview-bg: self.workspace;
     out property <color> panel-line: self.border;
     out property <color> body-bg: self.panel;
     // sizes
-    out property <length> h: 26px;
-    out property <length> radius: 5px;
+    out property <length> h: 28px;
+    out property <length> radius: 7px;
     out property <length> font: 12px;
     out property <length> font-small: 11px;
 }
@@ -103,12 +105,14 @@ export component Hint inherits Text {
     wrap: word-wrap;
     horizontal-stretch: 1;
     min-width: 0px;
+    horizontal-alignment: Theme.rtl ? right : left;
 }
 
 export component Label inherits Text {
     color: Theme.text-dim;
     font-size: Theme.font;
     vertical-alignment: center;
+    horizontal-alignment: Theme.rtl ? right : left;
 }
 
 export component StepHeader inherits HorizontalLayout {
@@ -179,12 +183,13 @@ export component Section inherits VerticalLayout {
                 font-size: 12px;
                 font-weight: 600;
                 vertical-alignment: center;
+                horizontal-alignment: Theme.rtl ? right : left;
             }
             Text {
                 text: root.open ? "" : root.summary;
                 color: Theme.text-faint;
                 font-size: Theme.font-small;
-                horizontal-alignment: right;
+                horizontal-alignment: Theme.rtl ? left : right;
                 vertical-alignment: center;
                 overflow: elide;
                 horizontal-stretch: 1;
@@ -489,6 +494,7 @@ export component CheckBox inherits Rectangle {
             vertical-alignment: center;
             wrap: word-wrap;
             horizontal-stretch: 1;
+            horizontal-alignment: Theme.rtl ? right : left;
         }
     }
     ta := TouchArea {

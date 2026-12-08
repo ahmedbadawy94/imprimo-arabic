@@ -712,6 +712,7 @@ impl Worker {
         self.overlay(frame, side, &mut pix, s2w)?;
         draw_problems(&mut pix, frame, side, &corr);
         draw_number_boxes(&mut pix, frame, side, &corr);
+        draw_safe_area(&mut pix, frame, side, &corr);
         let t2 = std::time::Instant::now();
         if timing() {
             let st = &self.stats;
@@ -1031,6 +1032,40 @@ fn draw_number_boxes(pix: &mut Pixmap, frame: &Frame, side: usize, s2w: &Matrix)
                 pix.stroke_path(&path, &under, &Stroke { width: 2.0, ..Default::default() }, Transform::identity(), None);
                 pix.stroke_path(&path, &line, &dash, Transform::identity(), None);
             }
+        }
+    }
+}
+
+/// The safe area of every piece: 5 mm inside the trim, where texts, logos and other
+/// important content should stay. Preview only – never printed.
+fn draw_safe_area(pix: &mut Pixmap, frame: &Frame, side: usize, s2w: &Matrix) {
+    use tiny_skia::{PathBuilder, Stroke, StrokeDash};
+    let safe_mm = frame.settings.safe.max(0.0);
+    if !frame.guides || safe_mm <= 0.0 {
+        return;
+    }
+    let Some(sd) = frame.plan.sides.get(side) else { return };
+    let safe = safe_mm * 72.0 / 25.4;
+    let mut line = Paint::default();
+    line.set_color_rgba8(58, 158, 122, 200);
+    line.anti_alias = true;
+    let dash = Stroke { width: 1.0, dash: StrokeDash::new(vec![4.0, 3.0], 0.0), ..Default::default() };
+    for it in &sd.items {
+        let (x0, y0) = (it.trim[0] + safe, it.trim[1] + safe);
+        let (x1, y1) = (it.trim[2] - safe, it.trim[3] - safe);
+        if x1 - x0 < 2.0 || y1 - y0 < 2.0 {
+            continue;
+        }
+        let p = |x: f64, y: f64| ((s2w[0] * x + s2w[2] * y + s2w[4]) as f32, (s2w[1] * x + s2w[3] * y + s2w[5]) as f32);
+        let c = [p(x0, y0), p(x1, y0), p(x1, y1), p(x0, y1)];
+        let mut pb = PathBuilder::new();
+        pb.move_to(c[0].0, c[0].1);
+        for q in &c[1..] {
+            pb.line_to(q.0, q.1);
+        }
+        pb.close();
+        if let Some(path) = pb.finish() {
+            pix.stroke_path(&path, &line, &dash, Transform::identity(), None);
         }
     }
 }

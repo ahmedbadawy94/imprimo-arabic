@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 pub const MODES: [&str; 7] = ["repeat", "sequential", "cutstack", "booklet", "signatures", "tile", "gang"];
 
 /// Sheets in portrait orientation (width × height in mm)
-pub const SHEET_PRESETS: [(&str, f64, f64); 8] = [
+pub const SHEET_PRESETS: [(&str, f64, f64); 9] = [
     ("SRA3 (320 × 450)", 320.0, 450.0),
     ("A3+ (330 × 487)", 330.0, 487.0),
     ("A3 (297 × 420)", 297.0, 420.0),
@@ -15,7 +15,26 @@ pub const SHEET_PRESETS: [(&str, f64, f64); 8] = [
     ("B3 (353 × 500)", 353.0, 500.0),
     ("SRA2 (450 × 640)", 450.0, 640.0),
     ("B2 (500 × 707)", 500.0, 707.0),
+    // the long sheet of a digital press (32 × 48 cm)
+    ("32 × 48 cm (320 × 480)", 320.0, 480.0),
 ];
+
+/// Common trim sizes of a piece (mm): what a client's design is, and what the cover presets
+/// are built from. The full cover spread of a book = 2 × width + the spine.
+pub const DESIGN_PRESETS: [(&str, f64, f64); 9] = [
+    ("A4 (210 × 297)", 210.0, 297.0),
+    ("A5 (148 × 210)", 148.0, 210.0),
+    ("A6 (105 × 148)", 105.0, 148.0),
+    ("17 × 24", 170.0, 240.0),
+    ("20 × 20", 200.0, 200.0),
+    ("21 × 21", 210.0, 210.0),
+    ("29.7 × 42", 297.0, 420.0),
+    ("Business card (90 × 50)", 90.0, 50.0),
+    ("32 × 48 cm (320 × 480)", 320.0, 480.0),
+];
+
+/// The spine width a cover preset starts with (mm) – editable in the cover dialog.
+pub const SPINE_DEFAULT: f64 = 10.0;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
@@ -41,6 +60,11 @@ pub struct Settings {
     pub back_dy: f64,  // … up (mm)
     pub back_rot: f64, // … turn it counter-clockwise (degrees)
     pub crop_marks: bool,
+    /// Safety area inside the trim (mm): a guide in the preview where texts and logos should
+    /// stay. Never printed.
+    pub safe: f64,
+    /// Which half of a wide picture is the front cover: "right" (Arabic books) or "left".
+    pub img_front: String,
     pub mark_offset: f64,
     pub mark_length: f64,
     pub mark_weight: f64, // pt
@@ -243,6 +267,8 @@ impl Default for Settings {
             back_dy: 0.0,
             back_rot: 0.0,
             crop_marks: true,
+            safe: 5.0,
+            img_front: "right".into(),
             mark_offset: 3.0,
             mark_length: 5.0,
             mark_weight: 0.25,

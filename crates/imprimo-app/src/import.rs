@@ -173,9 +173,10 @@ pub fn convert(path: &str, out_dir: &Path, front_left: bool) -> Result<Converted
         add_page(&mut doc, pages_id, &img, w_mm, h_mm);
     }
     let kids = PAGES.with(|p| p.borrow().clone());
+    let page_count = kids.len();
     let mut pages = Dictionary::new();
     pages.set("Type", name("Pages"));
-    pages.set("Count", Object::Integer(kids.len() as i64));
+    pages.set("Count", Object::Integer(page_count as i64));
     pages.set("Kids", Object::Array(kids.into_iter().map(Object::Reference).collect()));
     doc.objects.insert(pages_id, Object::Dictionary(pages));
     let mut cat = Dictionary::new();
@@ -189,7 +190,7 @@ pub fn convert(path: &str, out_dir: &Path, front_left: bool) -> Result<Converted
     doc.save(&out).map_err(|e| e.to_string())?;
     Ok(Converted {
         pdf: out.to_string_lossy().into_owned(),
-        pages: kids.len(),
+        pages: page_count,
         w_mm,
         h_mm,
         spread,

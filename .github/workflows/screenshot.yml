@@ -17,8 +17,6 @@ jobs:
             libfontconfig1-dev libasound2-dev libxkbcommon-dev libwayland-dev \
             libxcb1-dev libx11-dev xvfb x11-apps xdotool imagemagick fonts-noto-core fonts-hosny-amiri
       - name: Build with the software renderer
-        env:
-          CARGO_PROFILE_RELEASE_LTO: "false"
         run: |
           sed -i 's/features = \["unstable-winit-030"\]/features = ["unstable-winit-030", "renderer-software"]/' crates/imprimo-app/Cargo.toml
           cargo build --release -p imprimo-app

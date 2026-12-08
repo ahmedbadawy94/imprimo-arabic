@@ -10,7 +10,9 @@ on:
         type: boolean
         default: false
   push:
-    tags: ["v*"]
+    # Only tags ending in -ci build here, so cutting a release tag (v0.9.0-ar.1)
+    # does not rebuild what the dispatch already produced.
+    tags: ["v*-ci"]
 
 jobs:
   build:

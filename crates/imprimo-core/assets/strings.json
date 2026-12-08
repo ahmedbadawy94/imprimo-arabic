@@ -1013,7 +1013,10 @@
    "safe_margin": "Safety area:",
    "img_front": "Picture, front side:",
    "img_front_right": "Right half (Arabic books)",
-   "img_front_left": "Left half (Latin books)"
+   "img_front_left": "Left half (Latin books)",
+   "cover_preset": "Book preset:",
+   "cover_spine": "Spine (0 = auto):",
+   "cover_preset_custom": "Custom…"
   },
   "sk": {
    "about_action": "O aplikácii Imprimo…",
@@ -2023,7 +2026,10 @@
    "safe_margin": "Bezpečná zóna:",
    "img_front": "Obrázok, predná strana:",
    "img_front_right": "Pravá polovica (arabské knihy)",
-   "img_front_left": "Ľavá polovica (latinské knihy)"
+   "img_front_left": "Ľavá polovica (latinské knihy)",
+   "cover_preset": "Predvoľba knihy:",
+   "cover_spine": "Chrbát (0 = auto):",
+   "cover_preset_custom": "Vlastné…"
   },
   "ar": {
    "about_action": "عن Imprimo…",
@@ -3033,7 +3039,10 @@
    "safe_margin": "منطقة الأمان:",
    "img_front": "الصورة، الوش فين:",
    "img_front_right": "النص اليمين (كتب عربية)",
-   "img_front_left": "النص الشمال (كتب لاتينية)"
+   "img_front_left": "النص الشمال (كتب لاتينية)",
+   "cover_preset": "مقاس الكتاب الجاهز:",
+   "cover_spine": "الكعب (0 = تلقائي):",
+   "cover_preset_custom": "مخصص…"
   }
  }
 }

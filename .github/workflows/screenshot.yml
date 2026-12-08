@@ -45,8 +45,15 @@ jobs:
           ./target/release/imprimo examples/11_zbornik_A6_obalka.pdf &
           sleep 30
           import -window root shot-32x48.png
-          ls -l shot-32x48.png
+          # open the tools menu and the cover dialog (item 2 of that menu)
+          xdotool mousemove 308 23 click 1
+          sleep 1
+          import -window root shot-menu.png
+          xdotool mousemove 330 91 click 1
+          sleep 2
+          import -window root shot-cover.png
+          ls -l shot-*.png
       - uses: actions/upload-artifact@v4
         with:
           name: arabic-ui-32x48
-          path: shot-32x48.png
+          path: shot-*.png

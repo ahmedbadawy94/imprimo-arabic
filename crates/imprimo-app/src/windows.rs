@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use imprimo_core::cover::{caliper, crease_positions, num_txt, prepare, spine_width, write_template, PAPERS};
 use imprimo_core::i18n::{get_language, t, tf};
+use imprimo_core::settings::{DESIGN_PRESETS, SPINE_DEFAULT};
 use imprimo_core::spots::{ase_bytes, SPOTS};
 use imprimo_core::{APP_NAME, VERSION};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
@@ -34,13 +35,23 @@ pub fn cover(ui: &AppWindow) {
         .collect();
     papers.push(ss(t("cover_paper_custom")));
     d.set_papers(ModelRc::new(VecModel::from(papers)));
+    let mut presets: Vec<SharedString> = DESIGN_PRESETS.iter().map(|(n, _, _)| ss(*n)).collect();
+    presets.push(ss(t("cover_preset_custom")));
+    d.set_presets(ModelRc::new(VecModel::from(presets)));
     d.set_w(((w * 10.0).round() / 10.0) as f32);
     d.set_h(((h * 10.0).round() / 10.0) as f32);
     d.set_pages((pages + pages % 2).max(4) as f32);
     d.set_caliper(caliper(PAPERS[0].1, PAPERS[0].2) as f32);
     d.set_bleed(bleed as f32);
 
-    let spine = |d: &CoverDlg| (spine_width(d.get_pages() as usize, d.get_caliper() as f64) * 10.0).round() / 10.0;
+    let spine = |d: &CoverDlg| {
+        let o = d.get_spine_override() as f64;
+        if o > 0.0 {
+            (o * 10.0).round() / 10.0
+        } else {
+            (spine_width(d.get_pages() as usize, d.get_caliper() as f64) * 10.0).round() / 10.0
+        }
+    };
     let update = move |d: &CoverDlg| {
         let s = spine(d);
         let (w, h, b) = (d.get_w() as f64, d.get_h() as f64, d.get_bleed() as f64);
@@ -53,6 +64,23 @@ pub fn cover(ui: &AppWindow) {
     update(&d);
     let uw = ui.as_weak();
     d.on_update(move || {
+        if let Some(ui) = uw.upgrade() {
+            update(&ui.global::<CoverDlg>());
+        }
+    });
+    let uw = ui.as_weak();
+    d.on_preset_chosen(move |i| {
+        let Some(ui) = uw.upgrade() else { return };
+        let d = ui.global::<CoverDlg>();
+        if let Some((_, w, h)) = DESIGN_PRESETS.get(i as usize) {
+            d.set_w(*w as f32);
+            d.set_h(*h as f32);
+            d.set_spine_override(SPINE_DEFAULT as f32);
+        }
+        update(&d);
+    });
+    let uw = ui.as_weak();
+    d.on_spine_edited(move || {
         if let Some(ui) = uw.upgrade() {
             update(&ui.global::<CoverDlg>());
         }

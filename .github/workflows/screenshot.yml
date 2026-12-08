@@ -1,0 +1,42 @@
+# Temporary: renders the app under Xvfb and uploads a screenshot, so the Arabic
+# UI can be checked without a GPU. Manual only.
+name: Screenshot
+
+on:
+  workflow_dispatch:
+
+jobs:
+  shot:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: System packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libfontconfig1-dev libasound2-dev libxkbcommon-dev libwayland-dev \
+            libxcb1-dev libx11-dev xvfb x11-apps imagemagick fonts-noto-core fonts-noto-naskh-arabic
+      - name: Build with the software renderer
+        env:
+          CARGO_PROFILE_RELEASE_LTO: "false"
+        run: |
+          sed -i 's/features = \["unstable-winit-030"\]/features = ["unstable-winit-030", "renderer-software"]/' crates/imprimo-app/Cargo.toml
+          cargo build --release -p imprimo-app
+      - name: Render and capture
+        run: |
+          set -x
+          Xvfb :99 -screen 0 1440x900x24 &
+          sleep 3
+          export DISPLAY=:99
+          export LANG=ar_EG.UTF-8
+          export SLINT_BACKEND=winit-software
+          export IMPRIMO_CONFIG_DIR=/tmp/imprimo-cfg
+          ./target/release/imprimo &
+          sleep 25
+          xdotool getactivewindow >/dev/null 2>&1 || true
+          import -window root shot-arabic-ui.png
+          ls -l shot-arabic-ui.png
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arabic-ui-screenshot
+          path: shot-arabic-ui.png

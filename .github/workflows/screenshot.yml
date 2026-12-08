@@ -28,7 +28,7 @@ jobs:
           for d in "$HOME/.config/imprimo" "$HOME/.config/Imprimo"; do
             mkdir -p "$d"
             cat > "$d/settings.json" <<'JSON'
-          {"language":"ar","level":"advanced","ask_level":false,"wizard_at_start":false,
+          {"language":"ar","level":"advanced","ask_level":false,"wizard_at_start":false,"tips_done":true,
            "sheet_key":"32 × 48 cm (320 × 480)",
            "settings":{"mode":"repeat","sheet_w":320.0,"sheet_h":480.0,"safe":5.0,
                        "crop_marks":true,"margin":10.0,"orientation":"auto","rotation":"auto",

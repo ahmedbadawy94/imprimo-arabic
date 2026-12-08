@@ -1,5 +1,6 @@
 # Temporary: renders the app under Xvfb and uploads a screenshot, so the Arabic
-# UI can be checked without a GPU. Manual only.
+# UI can be checked without a GPU. Manual only. Mirrors the release build's
+# environment (pdfium fetch plus MuPDF's renamed libjpeg symbols).
 name: Screenshot
 
 on:
@@ -13,11 +14,13 @@ jobs:
       - name: System packages
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libfontconfig1-dev libasound2-dev libxkbcommon-dev libwayland-dev \
-            libxcb1-dev libx11-dev xvfb x11-apps xdotool imagemagick fonts-noto-core fonts-hosny-amiri
+          sudo apt-get install -y libfontconfig1-dev libxkbcommon-dev libwayland-dev libxkbcommon-x11-dev \
+            xvfb x11-apps xdotool imagemagick fonts-noto-core fonts-hosny-amiri
       - name: Build with the software renderer
         run: |
+          tools/fetch_pdfium.sh linux-x64
+          SYMS=$(grep -v '^#' tools/mupdf-jpeg-symbols.txt)
+          export CFLAGS="$(for s in $SYMS; do printf -- '-D%s=mupdf_%s ' "$s" "$s"; done)"
           sed -i 's/features = \["unstable-winit-030"\]/features = ["unstable-winit-030", "renderer-software"]/' crates/imprimo-app/Cargo.toml
           cargo build --release -p imprimo-app
       - name: Render and capture
@@ -25,13 +28,10 @@ jobs:
           set -x
           Xvfb :99 -screen 0 1440x900x24 &
           sleep 3
-          export DISPLAY=:99
-          export LANG=ar_EG.UTF-8
-          export SLINT_BACKEND=winit-software
-          export IMPRIMO_CONFIG_DIR=/tmp/imprimo-cfg
-          ./target/release/imprimo &
-          sleep 25
-          xdotool getactivewindow >/dev/null 2>&1 || true
+          export DISPLAY=:99 LANG=ar_EG.UTF-8 SLINT_BACKEND=winit-software IMPRIMO_CONFIG_DIR=/tmp/imprimo-cfg
+          ls examples/
+          ./target/release/imprimo examples/*.pdf &
+          sleep 30
           import -window root shot-arabic-ui.png
           ls -l shot-arabic-ui.png
       - uses: actions/upload-artifact@v4

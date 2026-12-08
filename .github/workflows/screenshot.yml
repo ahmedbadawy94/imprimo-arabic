@@ -23,18 +23,30 @@ jobs:
           export CFLAGS="$(for s in $SYMS; do printf -- '-D%s=mupdf_%s ' "$s" "$s"; done)"
           sed -i 's/features = \["unstable-winit-030"\]/features = ["unstable-winit-030", "renderer-software"]/' crates/imprimo-app/Cargo.toml
           cargo build --release -p imprimo-app
+      - name: Seed settings for the 32 x 48 sheet
+        run: |
+          for d in "$HOME/.config/imprimo" "$HOME/.config/Imprimo"; do
+            mkdir -p "$d"
+            cat > "$d/settings.json" <<'JSON'
+          {"language":"ar","level":"advanced","ask_level":false,"wizard_at_start":false,
+           "sheet_key":"32 × 48 cm (320 × 480)",
+           "settings":{"mode":"repeat","sheet_w":320.0,"sheet_h":480.0,"safe":5.0,
+                       "crop_marks":true,"margin":10.0,"orientation":"auto","rotation":"auto",
+                       "fit_sheet":false}}
+          JSON
+          done
+          cat "$HOME/.config/imprimo/settings.json"
       - name: Render and capture
         run: |
           set -x
           Xvfb :99 -screen 0 1440x900x24 &
           sleep 3
-          export DISPLAY=:99 LANG=ar_EG.UTF-8 SLINT_BACKEND=winit-software IMPRIMO_CONFIG_DIR=/tmp/imprimo-cfg
-          ls examples/
-          ./target/release/imprimo examples/*.pdf &
+          export DISPLAY=:99 LANG=ar_EG.UTF-8 SLINT_BACKEND=winit-software
+          ./target/release/imprimo examples/11_zbornik_A6_obalka.pdf &
           sleep 30
-          import -window root shot-arabic-ui.png
-          ls -l shot-arabic-ui.png
+          import -window root shot-32x48.png
+          ls -l shot-32x48.png
       - uses: actions/upload-artifact@v4
         with:
-          name: arabic-ui-screenshot
-          path: shot-arabic-ui.png
+          name: arabic-ui-32x48
+          path: shot-32x48.png
